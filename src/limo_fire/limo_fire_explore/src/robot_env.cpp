@@ -270,6 +270,12 @@ int RobotEnv::prime_map(const int8_t* occ, int w, int h, float res, float ox, fl
       else if (v <= free_thresh) L = l_free;
       else continue;
       ++n;
+      // 채운 칸도 "건드린 칸 범위"(kb — 계획 · 프론티어 요약이 이 안만 봄)에 넣음: 안 넣으면 라이다가 아직 못 본 방(가구에 가려 문 너머가 안 보이는 자리)의
+      // 목표는 저장 지도가 있어도 경로 없음 (Webots 7 차 끼인 자세 재현 S3 — 소파 곁에서 출발, 문 너머 목표 둘이 경로 없음으로 실패)
+      e_.kb_x0 = std::min(e_.kb_x0, cx);
+      e_.kb_y0 = std::min(e_.kb_y0, cy);
+      e_.kb_x1 = std::max(e_.kb_x1, cx);
+      e_.kb_y1 = std::max(e_.kb_y1, cy);
     }
   }
   if (n > 0) {   // 칸 판정 기억(프론티어)은 바뀐 칸을 모르므로 처음부터 다시 (값은 같음 — 다시 셀 뿐)
@@ -300,11 +306,44 @@ void RobotEnv::set_wall_ring(const int8_t* occ, int w, int h, float res, float o
     }
 }
 
+uint8_t RobotEnv::lidar_bits() const {
+  // 라이다 면 높이(lidar_z)를 품은 높이 칸 비트 — 라이다가 보는 높이에 걸친 표시만 지움 칸들의 대상 (매달린 판 · 바닥 전선처럼 라이다 면 밖에만 있는 것은 안 지움)
+  const int k = sim::cam_voxel(b_.cfg, b_.cfg.lidar_z);
+  return k < 0 ? (uint8_t)0 : (uint8_t)(1u << k);
+}
+
+void RobotEnv::set_track_mask(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, int free_thresh, float margin, bool on) {
+  if (!on || !occ) { b_.trk_mask = nullptr; return; }
+  const sim::EnvCfg& c = b_.cfg;
+  trk_mask_.assign((size_t)c.size * c.size, 0);
+  const auto val = [&](int cx, int cy) -> int {   // 로봇 지도 칸 (cx, cy) 가운데가 든 /map 칸 값 (밖 −1)
+    const float x = m_.ox + ((float)cx + 0.5f) * c.res, y = m_.oy + ((float)cy + 0.5f) * c.res;
+    const int mx = (int)std::floor((x - ox) / res), my = (int)std::floor((y - oy) / res);
+    return (mx < 0 || my < 0 || mx >= w || my >= h) ? -1 : occ[(size_t)my * w + mx];
+  };
+  // 빈 칸 표 → 막힘에서 margin 안 칸은 뺌 (자세 추정 오차만큼 가구 · 벽 점이 빈 칸에 떨어져 움직이는 것으로 잡히지 않게)
+  std::vector<uint8_t> occ_cell((size_t)m_.gw * m_.gh, 0);
+  for (int cy = 0; cy < m_.gh; ++cy)
+    for (int cx = 0; cx < m_.gw; ++cx) occ_cell[(size_t)cy * m_.gw + cx] = val(cx, cy) >= occ_thresh ? 1 : 0;
+  const int R = std::max(1, (int)std::ceil(margin / c.res));
+  for (int cy = R; cy + R < m_.gh; ++cy)
+    for (int cx = R; cx + R < m_.gw; ++cx) {
+      const int v = val(cx, cy);
+      bool ok = v >= 0 && v <= free_thresh;
+      for (int dy = -R; dy <= R && ok; ++dy)
+        for (int dx = -R; dx <= R && ok; ++dx)
+          if ((float)(dx * dx + dy * dy) * c.res * c.res <= margin * margin + 1e-6f) ok = !occ_cell[(size_t)(cy + dy) * m_.gw + cx + dx];
+      trk_mask_[(size_t)cy * c.size + cx] = ok ? 1 : 0;
+    }
+  b_.trk_mask = trk_mask_.data();
+}
+
 int RobotEnv::mask_cam_wall() {
   if (cvox_.empty() || wall_ring_.empty()) return 0;
+  const uint8_t lb = lidar_bits();
   int n = 0;
   for (size_t i = 0; i < cvox_.size(); ++i)
-    if (wall_ring_[i] && cvox_[i]) { cvox_[i] = 0; ++n; }
+    if (wall_ring_[i] && (cvox_[i] & lb)) { cvox_[i] = 0; ++n; }
   if (n > 0) keep_.valid = false;
   return n;
 }
@@ -314,11 +353,12 @@ int RobotEnv::mask_cam_near_occ(float r, float win) {
   const sim::EnvCfg& c = b_.cfg;
   const int k = (int)std::ceil(r / c.res), W = (int)std::ceil(win / c.res);
   int rcx = (int)std::floor((e_.x - m_.ox) / c.res), rcy = (int)std::floor((e_.y - m_.oy) / c.res);
+  const uint8_t lb = lidar_bits();
   int n = 0;
   for (int cy = std::max(0, rcy - W); cy <= std::min(m_.gh - 1, rcy + W); ++cy)
     for (int cx = std::max(0, rcx - W); cx <= std::min(m_.gw - 1, rcx + W); ++cx) {
       uint8_t& v = cvox_[(size_t)cy * c.size + cx];
-      if (!v) continue;
+      if (!(v & lb)) continue;
       bool near = false;
       for (int dy = -k; dy <= k && !near; ++dy)
         for (int dx = -k; dx <= k && !near; ++dx) {
@@ -332,18 +372,125 @@ int RobotEnv::mask_cam_near_occ(float r, float win) {
   return n;
 }
 
-int RobotEnv::clear_cam_cells(const float* xy, int n) {
+int RobotEnv::clear_cam_cells(const float* xy, int n, const float* keep, int nk) {
   if (cvox_.empty()) return 0;
   const sim::EnvCfg& c = b_.cfg;
+  uint8_t ground = 0;   // 라이다 면 아래 높이 칸 (바닥에 닿은 것 — 다리 · 상자 · 번짐)
+  for (int k = 0; k < c.cam_nz; ++k)
+    if (c.cam_min_h + k * (c.cam_max_h - c.cam_min_h) / c.cam_nz < c.lidar_z) ground |= (uint8_t)(1u << k);
+  const auto cell = [&](float x, float y) -> int {
+    const int cx = (int)std::floor((x - m_.ox) / c.res), cy = (int)std::floor((y - m_.oy) / c.res);
+    return (cx < 0 || cy < 0 || cx >= m_.gw || cy >= m_.gh) ? -1 : cy * c.size + cx;
+  };
+  keep_cells_.clear();
+  for (int i = 0; i < nk; ++i) {
+    const int ci = cell(keep[2 * i], keep[2 * i + 1]);
+    if (ci >= 0) keep_cells_.push_back(ci);
+  }
+  std::sort(keep_cells_.begin(), keep_cells_.end());
   int k = 0;
   for (int i = 0; i < n; ++i) {
-    const int cx = (int)std::floor((xy[2 * i] - m_.ox) / c.res), cy = (int)std::floor((xy[2 * i + 1] - m_.oy) / c.res);
-    if (cx < 0 || cy < 0 || cx >= m_.gw || cy >= m_.gh) continue;
-    uint8_t& v = cvox_[(size_t)cy * c.size + cx];
-    if (v) { v = 0; ++k; }
+    const int ci = cell(xy[2 * i], xy[2 * i + 1]);
+    if (ci < 0) continue;
+    uint8_t& v = cvox_[(size_t)ci];
+    if (!(v & ground) || std::binary_search(keep_cells_.begin(), keep_cells_.end(), ci)) continue;
+    v = 0;
+    ++k;
   }
   if (k > 0) keep_.valid = false;
   return k;
+}
+
+int RobotEnv::clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk) {
+  if (cvox_.empty() || n <= 0) return 0;
+  const sim::EnvCfg& c = b_.cfg;
+  keep_cells_.clear();
+  for (int i = 0; i < nk; ++i) {
+    const int cx = (int)std::floor((keep[2 * i] - m_.ox) / c.res), cy = (int)std::floor((keep[2 * i + 1] - m_.oy) / c.res);
+    if (cx >= 0 && cy >= 0 && cx < m_.gw && cy < m_.gh) keep_cells_.push_back(cy * c.size + cx);
+  }
+  std::sort(keep_cells_.begin(), keep_cells_.end());
+  const int R = (int)std::ceil(r / c.res);
+  int k = 0;
+  for (int i = 0; i < n; ++i) {
+    const int cx = (int)std::floor((xy[2 * i] - m_.ox) / c.res), cy = (int)std::floor((xy[2 * i + 1] - m_.oy) / c.res);
+    for (int dy = -R; dy <= R; ++dy)
+      for (int dx = -R; dx <= R; ++dx) {
+        const int u = cx + dx, v = cy + dy;
+        if (u < 0 || v < 0 || u >= m_.gw || v >= m_.gh || (float)(dx * dx + dy * dy) * c.res * c.res > r * r) continue;
+        const int ci = v * c.size + u;
+        uint8_t& w = cvox_[(size_t)ci];
+        if (!w || std::binary_search(keep_cells_.begin(), keep_cells_.end(), ci)) continue;
+        w = 0;
+        ++k;
+      }
+  }
+  if (k > 0) keep_.valid = false;
+  return k;
+}
+
+int RobotEnv::clear_cam_by_lidar(float range) {
+  if (cvox_.empty()) return 0;
+  const sim::EnvCfg& c = b_.cfg;
+  const uint8_t lb = lidar_bits();
+  if (!lb) return 0;
+  const float px = e_.x + e_.ex, py = e_.y + e_.ey;
+  const float co = std::cos(e_.th + e_.eth), si = std::sin(e_.th + e_.eth);
+  const float sx = px + co * c.mount_x - si * c.mount_y, sy = py + si * c.mount_x + co * c.mount_y;   // 라이다 (지도)
+  const float* R = b_.lidar_ring + (size_t)e_.lid_head * mdp::obs::LIDAR_BINS;
+  int n = 0;
+  for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
+    const float r = std::min(R[k], range);   // 맞음이 없으면(최대 거리) range 까지 비었음
+    const float a = mdp::obs::kLidarMin + ((float)k + 0.5f) * mdp::obs::kLidarBin + e_.th + e_.eth;
+    const float dx = std::cos(a), dy = std::sin(a);
+    // 맞은 칸 바로 앞 칸까지만 (맞은 칸 · 그 한 칸 앞은 그 물체 몫) — 반 칸 간격
+    for (float t = 0.5f * c.res; t < r - 1.5f * c.res; t += 0.5f * c.res) {
+      const int cx = (int)std::floor((sx + t * dx - m_.ox) / c.res), cy = (int)std::floor((sy + t * dy - m_.oy) / c.res);
+      if (cx < 0 || cy < 0 || cx >= m_.gw || cy >= m_.gh) break;
+      uint8_t& v = cvox_[(size_t)cy * c.size + cx];
+      if (v & lb) { v = 0; ++n; }
+    }
+  }
+  if (n > 0) keep_.valid = false;
+  return n;
+}
+
+bool RobotEnv::path_ahead_blocked(float from, float dist) const {
+  const sim::EnvCfg& c = b_.cfg;
+  const sim::EnvState& e = e_;
+  if (e.p_n <= 0 || e.p_mode == 3) return false;   // 작은 반경으로 짠 길(좁은 곳 — hier_path.h (e))은 늘 반경 안이라 안 봄
+  const mdp::Robot rb = sim::path_rb_plan(c, mdp::obsgen::reach_robot(c));
+  const float px = e.x + e.ex, py = e.y + e.ey;
+  int rcx, rcy;
+  sim::cell_of(c, m_, px, py, &rcx, &rcy);
+  const auto wx = [&](int i) { return m_.ox + ((float)e.wp[2 * i] + 0.5f) * c.res; };
+  const auto wy = [&](int i) { return m_.oy + ((float)e.wp[2 * i + 1] + 0.5f) * c.res; };
+  float ax = px, ay = py, run = 0.f;
+  int last = -1;
+  for (int i = std::max(0, e.p_i + 1); i < e.p_n && run < dist; ++i) {
+    const float bx = wx(i), by = wy(i), L = std::hypot(bx - ax, by - ay);
+    const int n = std::max(1, (int)std::ceil(L / (0.5f * c.res)));
+    for (int q = 1; q <= n && run < dist; ++q) {
+      const float t = (float)q / (float)n, x = ax + t * (bx - ax), y = ay + t * (by - ay);
+      run = (float)(std::hypot(x - px, y - py));
+      if (run < from) continue;
+      int gx, gy;
+      if (sim::cell_of(c, m_, x, y, &gx, &gy) < 0) continue;
+      const int cell = gy * m_.gw + gx;
+      if (cell == last) continue;
+      last = cell;
+      for (int dy = -rb.r; dy <= rb.r; ++dy)
+        for (int dx = -rb.r; dx <= rb.r; ++dx) {
+          if (dx * dx + dy * dy > rb.r2) continue;
+          const int u = gx + dx, v = gy + dy;
+          if (u < 0 || v < 0 || u >= m_.gw || v >= m_.gh) continue;
+          if (sim::path_lethal(b_, e, 0, u, v, rcx, rcy)) return true;
+        }
+    }
+    ax = bx;
+    ay = by;
+  }
+  return false;
 }
 
 void RobotEnv::clear_gaveup() {

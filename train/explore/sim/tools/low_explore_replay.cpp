@@ -134,6 +134,7 @@ int main(int argc, char** argv) {
   bool use_fuel = true;
   bool use_cand = false;   // --upper cand
   float cam_pitch = NAN, cam_z = NAN;
+  std::string cam_cfg;
   fu::Opt fo;   // 실물 노드 기본 (config/explorer.yaml)
   fo.time = fo.global = fo.vp = true;
   fo.v_eff = 0.981f;
@@ -154,6 +155,7 @@ int main(int argc, char** argv) {
       }
       else if (a == "--cam-pitch") cam_pitch = std::stof(nx());
       else if (a == "--cam-z") cam_z = std::stof(nx());
+      else if (a == "--cam-cfg") cam_cfg = nx();   // 깊이 층 높이 띠(min · max · z_voxels · low_band)를 이 env.yaml 값으로 (녹화 머리의 옛 띠 대신 — 바닥이 찍히는지 지금 설정으로)
       else if (a == "--fuel-v") fo.v_eff = std::stof(nx());
       else if (a == "--fuel-w") fo.w_eff = std::stof(nx());
       else if (a == "--fuel-t0") fo.t0 = std::stof(nx());
@@ -180,6 +182,13 @@ int main(int argc, char** argv) {
     lowrec::Reader rd(argv[1]);
     if (std::isfinite(cam_pitch)) { rd.hc.cfg.cam_cp = std::cos(cam_pitch); rd.hc.cfg.cam_sp = std::sin(cam_pitch); }
     if (std::isfinite(cam_z)) rd.hc.cfg.cam_z = cam_z;
+    if (!cam_cfg.empty()) {
+      const sim::EnvHostCfg nc = sim::load_env_cfg(cam_cfg);
+      sim::EnvCfg& k = rd.hc.cfg;
+      k.cam_min_h = nc.cfg.cam_min_h; k.cam_max_h = nc.cfg.cam_max_h; k.cam_nz = nc.cfg.cam_nz;
+      k.cam_low_h = nc.cfg.cam_low_h; k.cam_low_range = nc.cfg.cam_low_range;
+      std::printf("깊이 층 띠: %s 값 [%.3f, %.3f] m · 높이 칸 %d · %.3f m 아래는 %.2f m 안만\n", cam_cfg.c_str(), k.cam_min_h, k.cam_max_h, k.cam_nz, k.cam_low_h, k.cam_low_range);
+    }
     limo_fire_explore::RobotEnv robot(rd.hc);
     const sim::EnvCfg& c = robot.cfg();
     lxc::Params lp = lxc::Params::from_cfg(c);
@@ -266,7 +275,7 @@ int main(int argc, char** argv) {
             const int kv = sim::cam_voxel(c, bz);
             if (kv < 0) continue;
             const float lh = std::hypot(bx - c.cam_x, by - c.cam_y);
-            if (lh > c.cam_obs_range) continue;
+            if (lh > c.cam_obs_range || (bz < c.cam_low_h && lh > c.cam_low_range)) continue;   // 표시 규칙과 같게 (hier_path.h cam_pixel)
             dh[std::min(5, (int)(lh / 0.5f))][kv] += 1;
           }
         if (floor_fit) ffit.add(c, dep.data());

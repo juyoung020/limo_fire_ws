@@ -36,6 +36,8 @@
 #include <nav_msgs/msg/odometry.hpp>
 #include <nav2_msgs/action/navigate_to_pose.hpp>
 #include <nav_msgs/msg/occupancy_grid.hpp>
+#include <nav_msgs/msg/path.hpp>
+#include <geometry_msgs/msg/polygon_stamped.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_action/rclcpp_action.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
@@ -263,6 +265,19 @@ class ExplorerNode : public rclcpp::Node {
       instr_ = tsk::Instr(tp);
     }
     pub_goal_status_ = create_publisher<std_msgs::msg::String>("goal_status", tl, latched);
+    // 계획 지도 · 경로 · 궤적 · 발자국 (통합 뷰어 limo_fire.rviz "우리 회피·탐사"): 지역 계획기 · A* 가 실제로 쓰는 막힘을 층별 값으로 —
+    // 100 라이다 지도 막힘 · 99 약한 막힘(3 m 안 맞음 > 지나감) · 90 깊이 낮은 층(라이다 면 아래 — 낮은 물체·전선) · 70 깊이 높은 층(라이다 면 위 — 매달린 것) ·
+    // 50 깊이 층(라이다 면 높이 포함) · 30 사람 예측 칸(지평 동안 예측 중심 둘레) · 0 빈 칸 · −1 모름. 로봇 둘레 viz_range_m 만, viz_period_s 마다 (Jetson 부하 — 기본 0.5 s)
+    viz_on_ = declare_parameter<bool>("viz", true);
+    viz_period_s_ = declare_parameter<double>("viz_period_s", 0.5);
+    viz_range_m_ = declare_parameter<double>("viz_range_m", 4.0);
+    if (viz_on_) {
+      pub_plan_map_ = create_publisher<nav_msgs::msg::OccupancyGrid>("plan_map", 1);
+      pub_plan_path_ = create_publisher<nav_msgs::msg::Path>("plan_path", 1);
+      pub_lp_traj_ = create_publisher<nav_msgs::msg::Path>("lp_traj", 1);
+      pub_footprint_ = create_publisher<geometry_msgs::msg::PolygonStamped>("footprint", 1);
+      env_->set_lp_viz(true);
+    }
     obj_stale_s_ = declare_parameter<double>("decider_obj_stale_s", 600.0);   // 이보다 오래 안 본 물체는 물체 후보에서 뺌 (s)
     sub_goal_ = create_subscription<std_msgs::msg::String>("goal", 10, [this](std_msgs::msg::String::ConstSharedPtr m) { on_goal(m->data); });
     // 물체 지도 (limo_fire_perception object_map): 지시가 있을 때 판단 모델 글에 아는 물체를 넣음.
@@ -286,6 +301,11 @@ class ExplorerNode : public rclcpp::Node {
       nav_prog_s_ = declare_parameter<double>("nav_progress_s", 15.0);  // 이 동안 진척이 없으면 못 감 (s — Nav2 movement_time_allowance 10 s 보다 길게: 막힘 처리·물러나기 시간)
       nav_timeout_s_ = declare_parameter<double>("nav_timeout_s", 0.0); // 목표 하나 시간 한도 (s, 0 = 없음 — 부르는 쪽(BT)이 정함)
       np.nopath_s = (float)declare_parameter<double>("nav_nopath_s", 5.0);           // 경로 없음이 이만큼 이어지면 못 감
+      // 받아들이는 띠 (구석 붙기 — task_sup.h band_s): 허용 안에 들어와도 감속하며 더 다가가다가 nav_reach_m 안 · 아래층이 경로 끝 · nav_band_s 동안
+      // nav_band_gain_m 더 못 가까워지면 끝. 아래층 경로 끝 허용도 nav_reach_m (LowCmd::goal_tol — 지역 계획기가 approach scaling 으로 다가감)
+      np.band_s = (float)declare_parameter<double>("nav_band_s", 1.0);
+      np.band_gain_m = (float)declare_parameter<double>("nav_band_gain_m", 0.01);
+      np.reach_m = (float)declare_parameter<double>("nav_reach_m", 0.05);
       nav_ = tsk::Goto(np);
       nav_face_ = declare_parameter<bool>("nav_face_goal", true);
       nav_dump_dir_ = declare_parameter<std::string>("nav_dump_dir", "");   // 진단: 못 간 목표마다 둘레 로봇 지도 PGM (비면 안 씀)
@@ -293,15 +313,48 @@ class ExplorerNode : public rclcpp::Node {
       // 저장 지도 벽 둘레 이 거리(m) 안의 깊이 카메라 층 표시는 지움 — 벽은 라이다·저장 지도가 알고, 깊이 표시는 자세 흔들림(AMCL 수 cm)만큼 문틈으로 번져
       // 0.70 m 문이 지도에서 약 0.45 m 로 좁아졌다 (2026-11-20 시뮬 limo_fire_obstacles, nav_dump_dir 그림). 벽에 붙은 낮은 물체는 못 봄 — 0 = 끔
       nav_wall_ring_m_ = declare_parameter<double>("nav_wall_ring_m", 0.15);
-      nav_np_backup_s_ = declare_parameter<double>("nav_nopath_backup_s", 1.0);
+      nav_stuck_replan_s_ = declare_parameter<double>("nav_stuck_replan_s", 1.0);   // 경로 없음 · 충돌 검사 막힘 · 회전 막힘이 이만큼 이어지면 다시 계획 (물러나기 없음)
       // 라이다 지도 막힘 칸 둘레 이 거리(m) 안 깊이 표시는 지움 (0 = 끔) — 그 물체는 라이다가 알고, 깊이 표시는 자세 흔들림만큼 둘레로 번져
       // 문(0.70 m)과 문 앞 상자 사이 0.60 m 틈을 지도에서 닫았다 (2026-11-21 nav_dump: 깊이 층을 빼면 이어지고 넣으면 끊김)
       nav_occ_ring_m_ = declare_parameter<double>("nav_occ_ring_m", 0.15);
-      nav_floor_tol_ = declare_parameter<double>("nav_floor_tol", 0.02);      // 바닥 위 이 높이(m) 안 깊이 점 = 바닥 → 그 칸 깊이 표시 지움 (0 = 끔)
-      nav_floor_range_ = declare_parameter<double>("nav_floor_range", 2.5);   // 그 점까지 깊이 (m)   // 경로 없음이 이만큼 이어지면 물러나기
-      nav_backup_max_ = (int)declare_parameter<int>("nav_backups", 3);            // 목표 하나에 노드가 시키는 물러나기 수
-      // 끼여 못 간 자리에서 다음 목표가 오면 계획 전에 먼저 물러나기 (이 거리 m 안이면 같은 자리, 0 = 끔) — 같은 끼임으로 다음 목표들이 줄줄이 실패하던 것
-      nav_same_spot_m_ = declare_parameter<double>("nav_same_spot_m", 0.15);
+      // 바닥 위 이 높이(m) 안 깊이 점 = 바닥 → 그 칸의 라이다 면 높이 표시를 지움 (0 = 끔). 깊이 층 띠 아래 끝(env.yaml min_obstacle_height 0.02 — 전선)보다
+      // 작아야 함 (같거나 크면 전선 점이 바닥으로도 읽힘 → 띠 아래 끝 − 0.002 로 자름). 0.02 → 0.018 (7 차, 잠정 — 0.012 로는 Webots 에서 달리며 몸통이
+      // 기울 때 바닥 점이 거름 밖으로 나가 지나간 사람 자취를 못 지웠음. 실물은 깊이 σ · 숙임 오차로 다시)
+      nav_floor_tol_ = declare_parameter<double>("nav_floor_tol", 0.018);
+      if (env_->cfg().cam_on && nav_floor_tol_ >= env_->cfg().cam_min_h) {
+        RCLCPP_WARN(get_logger(), "nav_floor_tol %.3f ≥ 깊이 층 띠 아래 끝 %.3f — %.3f 로 자름", nav_floor_tol_, env_->cfg().cam_min_h, env_->cfg().cam_min_h - 0.002);
+        nav_floor_tol_ = env_->cfg().cam_min_h - 0.002;
+      }
+      nav_floor_range_ = declare_parameter<double>("nav_floor_range", 2.5);   // 그 점까지 깊이 (m)
+      nav_retry_max_ = (int)declare_parameter<int>("nav_retries", 3);
+      // 라이다 빔이 이 거리(m) 안에서 지나간 칸의 라이다 면 높이 깊이 표시를 지움 (0 = 끔) — 지나간 사람 자취가 사람 길을 막아 막다른 칸 · 구석으로 가는 경로가
+      // 없던 것 (Webots 7 차 T4). 라이다 obstacle_max_range 3 m 와 같게
+      nav_lidar_clear_m_ = declare_parameter<double>("nav_lidar_clear_m", 3.0);
+      // 주행 목표 동안 지역 계획기 "그 자리 섬" 궤적 켬 (사람 길에서 앞 · 회전으로 비켜 선 뒤 기다림 — 탐사는 env.yaml predict_moving.hold 그대로)
+      nav_people_hold_ = declare_parameter<bool>("nav_people_hold", true);
+      // 주행 목표 동안 지역 계획기 "먼저 돌기" 켬 (당근이 90° 넘게 벗어나면 제자리 회전 먼저 — 좁은 틈 · 전선 끝에서 맴돌던 것, 탐사는 env.yaml turn_first 끔)
+      nav_turn_first_ = declare_parameter<bool>("nav_turn_first", true);
+      // 주행 목표 동안 사람 추적 점을 저장 지도(/map)가 빈 칸으로 아는 칸으로 거름 (false = 로봇 지도로 — 탐사와 같음). 같은 길을 오가는 사람 칸은 로봇 지도에서
+      // 막힘으로 올라 추적에서 빠졌음 (Webots 7 차 T7: 사람 곁을 지날 때 움직이는 추적이 걸음의 8 % 만)
+      nav_track_static_ = declare_parameter<bool>("nav_track_static_map", true);
+      // 그 칸 중 저장 지도 막힘에서 이 거리(m) 안은 뺌 — 자세 추정이 어긋나면 탁자 · 소파 모서리 점이 빈 칸에 떨어지고 자세 보정 때 옮겨져 움직이는 것으로 잡혔음
+      // (Webots 7 차 O7: 탁자 · 소파 곁에 1 m/s 쯤의 가짜 사람 예측). 벽 · 가구에 0.25 m 안으로 붙어 걷는 사람은 추적 못 함 — 거리 장(라이다 점)은 그대로 피함
+      nav_track_margin_m_ = declare_parameter<double>("nav_track_margin_m", 0.25);
+      // 추적한 사람이 nav_trail_from_s ~ nav_trail_to_s 전에 있던 자리 둘레 nav_trail_r_m 안 깊이 표시를 지움 (0 = 끔) — 사람 반지름 0.2 ~ 0.3 + 여유
+      nav_trail_r_m_ = declare_parameter<double>("nav_trail_r_m", 0.35);
+      // 주행 목표 동안 지역 계획기 무게 (음수 = env.yaml 값 그대로): 평균 속도 무게 · 틈 비용 무게 · 막힘 곁 감속 거리 (m)
+      nav_lp_w_v_ = declare_parameter<double>("nav_lp_speed_weight", -1.0);
+      nav_lp_w_clr_ = declare_parameter<double>("nav_lp_clearance_weight", -1.0);
+      nav_lp_slow_ = declare_parameter<double>("nav_lp_slow_dist", -1.0);
+      nav_trail_from_s_ = declare_parameter<double>("nav_trail_from_s", 0.5);
+      nav_trail_to_s_ = declare_parameter<double>("nav_trail_to_s", 3.0);
+      // 경로 없음이 nav_stuck_replan_s 이어지면 목표 쪽을 바라봄 (최대 nav_look_s 동안, 목표 하나에 nav_looks 번) — 카메라 시야 밖 깊이 표시를 보고 걷어내게
+      nav_look_s_ = declare_parameter<double>("nav_look_s", 3.0);
+      nav_look_max_ = (int)declare_parameter<int>("nav_looks", 3);           // 아래층이 막힘 복구를 다 쓰고 포기해도 포기 목록을 비우고 다시 짜는 수 (목표 하나에)
+      // 경로 미리 보기 (RobotEnv::path_ahead_blocked): nav_check_s 마다 로봇에서 경로를 따라 nav_check_from_m ~ nav_check_dist_m 사이가 새로 막혔으면 바로 다시 계획
+      nav_check_s_ = declare_parameter<double>("nav_check_s", 0.2);
+      nav_check_from_m_ = declare_parameter<double>("nav_check_from_m", 0.3);
+      nav_check_dist_m_ = declare_parameter<double>("nav_check_dist_m", 2.0);
       // 주행 목표 동안 경로 무게 경계 (m, 0 = env.yaml weight_mid_dist 그대로 0.3). 0.25: 문(0.70 m) 앞 상자 사이 0.60 m 틈의 가운데 띠가 무게 2 가 되어
       // 경로가 틈 앞에서 지그재그로 꺾이지 않음 (2026-11-21 시뮬). 탐사에 같은 값을 쓰면 표준 묶음 AUC180 −0.05 라 주행 목표에만
       nav_weight_mid_ = declare_parameter<double>("nav_weight_mid_dist", 0.25);
@@ -423,6 +476,8 @@ class ExplorerNode : public rclcpp::Node {
       if (n > 0) RCLCPP_INFO(get_logger(), "저장 지도(/map)로 모르는 칸 %d 개를 채움", n);
       env_->set_wall_ring(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x, (float)mi.origin.position.y, 65,
                           (float)nav_wall_ring_m_);
+      env_->set_track_mask(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x, (float)mi.origin.position.y, 65, 25,
+                           (float)nav_track_margin_m_, nav_track_static_);
     } else if (nav_prime_) {
       RCLCPP_WARN(get_logger(), "/map 이 아직 없음 — 본 곳만으로 경로를 짬 (안 본 곳 목표는 못 갈 수 있음)");
     }
@@ -438,24 +493,35 @@ class ExplorerNode : public rclcpp::Node {
     nav_at_ = now().seconds();
     env_->clear_gaveup();
     if (nav_weight_mid_ > 0.0) env_->set_weight_mid((float)nav_weight_mid_);
+    env_->set_goal_far((float)nav_.params().arrive_far_m);
+    env_->set_people_hold(nav_people_hold_);
+    env_->set_turn_first(nav_turn_first_);
+    {
+      const sim::LpCfg& L0 = hc_.cfg.lp;
+      env_->set_lp_speed(nav_lp_w_v_ >= 0.0 ? (float)nav_lp_w_v_ : L0.w_v, nav_lp_w_clr_ >= 0.0 ? (float)nav_lp_w_clr_ : L0.w_clr,
+                         nav_lp_slow_ >= 0.0 ? (float)nav_lp_slow_ : L0.slow_dist);
+    }   // 계획기가 받아들이는 먼 허용 = 노드 도착 판정 (B1 — 경로 끝이 그 사이면 아래층은 도착 · 위층은 아님으로 15 s 섰다)
     nav_gave0_ = env_->state().p_gaveup;
-    nav_backups_ = 0;
+    nav_retries_ = 0;
+    nav_looks_ = 0;
+    nav_look_until_ = -1;
     nav_np_from_ = -1;
     nav_cphase_ = 0;
     nav_kick_ = -1000000;
     apply_nav_cmd();
-    // 앞 목표가 이 자리에서 끼여 못 감: 같은 끼임에서 다시 시작하지 않게 먼저 물러남 (Nav2 복구 사다리 — 끼임에 맞는 것은 BackUp, 이 목표의 물러나기 하나로 셈)
-    if (nav_fail_stuck_ && nav_same_spot_m_ > 0.0 && std::hypot(env_->state().x - nav_fail_x_, env_->state().y - nav_fail_y_) < nav_same_spot_m_) {
-      env_->start_backup();
-      ++nav_backups_;
-      RCLCPP_INFO(get_logger(), "주행 목표: 앞 목표가 이 자리에서 끼여 못 감 — 먼저 물러나기 (%d/%d)", nav_backups_, nav_backup_max_);
-    }
-    nav_fail_stuck_ = false;
   }
   void apply_nav_cmd() {
-    const sim::LowCmd c = nav_.cmd([this](float x, float y) { return xy_cell(x, y); });
+    if (nav_look_until_ >= 0) {   // 목표 쪽 바라보기 (경로 없음 복구): 목표 칸 없이 목표 쪽으로 돌아 섬
+      sim::LowCmd c{-1, 1};
+      c.face = xy_cell(nav_.gx(), nav_.gy());
+      const sim::LowCmd& cur = env_->low_cmd();
+      if (c.target != cur.target || c.face != cur.face) env_->set_cmd(c);
+      return;
+    }
+    sim::LowCmd c = nav_.cmd([this](float x, float y) { return xy_cell(x, y); });
+    if (nav_.params().band_s > 0.f) c.goal_tol = nav_.params().reach_m;   // 경로 끝 허용을 작게 — 지역 계획기가 감속하며 끝까지 다가감
     const sim::LowCmd& cur = env_->low_cmd();
-    if (c.target != cur.target || c.follow != cur.follow || c.face != cur.face) {
+    if (c.target != cur.target || c.follow != cur.follow || c.face != cur.face || c.goal_tol != cur.goal_tol) {
       env_->set_cmd(c);
       publish_goal(c.target);
     }
@@ -464,7 +530,13 @@ class ExplorerNode : public rclcpp::Node {
   void nav_result(bool ok, const std::string& why) {
     if (!nav_gh_) return;
     nav_cphase_ = 0;
+    nav_look_until_ = -1;
     env_->set_weight_mid(hc_.cfg.path_r_mid);   // 탐사 값으로 되돌림
+    env_->set_goal_far(hc_.cfg.path_goal_far);
+    env_->set_people_hold(hc_.cfg.lp.ppl_hold != 0);
+    env_->set_turn_first(hc_.cfg.lp.turn_first != 0);
+    env_->set_track_mask(nullptr, 0, 0, 0.f, 0.f, 0.f, 0, 0, 0.f, false);
+    env_->set_lp_speed(hc_.cfg.lp.w_v, hc_.cfg.lp.w_clr, hc_.cfg.lp.slow_dist);
     auto res = std::make_shared<Nav::Result>();
     const char* how = "못 감";
     if (nav_gh_->is_canceling()) {
@@ -523,7 +595,9 @@ class ExplorerNode : public rclcpp::Node {
     }
   }
   // 주행 목표 모드: 깊이 영상에서 바닥이 보인 칸은 비었다고 보고 깊이 층 표시를 지움 (그 칸에 선 물체가 있으면 바닥이 안 보임).
-  // 깊이 층은 띠 안 점으로만 지워서(Nav2 VoxelLayer 와 같음) 지나간 사람 자취·자세 흔들림 번짐이 열린 바닥에 남아 길을 막았다 (2026-11-20 시뮬, nav_dump 그림)
+  // 깊이 층은 띠 안 점으로만 지워서(Nav2 VoxelLayer 와 같음) 지나간 사람 자취·자세 흔들림 번짐이 열린 바닥에 남아 길을 막았다 (2026-11-20 시뮬, nav_dump 그림).
+  // 7 차: 같은 장에서 띠 안 점이 든 칸(지금 보이는 물체 — 전선 곁 바닥 · 책상 밑 바닥)은 안 지우고, 바닥에 닿은 표시(라이다 면 아래 높이 칸이 켜진 칸 —
+  // 사람 다리 자취 · 번짐)만 지움. 바닥에 안 닿은 표시(책상 상판 · 선반 밑처럼 매달린 것)는 바닥이 보여도 남음 (RobotEnv::clear_cam_cells)
   void clear_floor_cells() {
     if (nav_floor_tol_ <= 0.0 || !depth_ || !info_) return;
     int step = 0;
@@ -534,6 +608,7 @@ class ExplorerNode : public rclcpp::Node {
     const float fx = (float)info_->k[0], fy = (float)info_->k[4], cx = (float)info_->k[2], cy = (float)info_->k[5];
     const float cp = c.cam_cp, sp = c.cam_sp, ct = std::cos(e.th), st = std::sin(e.th);
     floor_xy_.clear();
+    band_xy_.clear();
     const int w = (int)depth_->width, h = (int)depth_->height, S = 4;
     for (int v = S / 2; v < h; v += S)
       for (int u = S / 2; u < w; u += S) {
@@ -544,18 +619,38 @@ class ExplorerNode : public rclcpp::Node {
         const float xb = Z, yb = -X, zb = -Y;              // 카메라 몸 틀 (x 앞, y 왼쪽, z 위)
         const float xr = xb * cp + zb * sp, zr = -xb * sp + zb * cp;   // 숙임 (아래로 +)
         const float hgt = c.cam_z + zr;                    // 바닥 위 높이
-        if (std::fabs(hgt) > nav_floor_tol_) continue;
+        const bool fl = std::fabs(hgt) <= nav_floor_tol_, band = hgt >= c.cam_min_h && hgt <= c.cam_max_h;
+        if (!fl && !band) continue;
         const float bx = c.cam_x + xr, by = c.cam_y + yb;
-        floor_xy_.push_back(e.x + ct * bx - st * by);
-        floor_xy_.push_back(e.y + st * bx + ct * by);
+        std::vector<float>& V = fl ? floor_xy_ : band_xy_;
+        V.push_back(e.x + ct * bx - st * by);
+        V.push_back(e.y + st * bx + ct * by);
       }
-    env_->clear_cam_cells(floor_xy_.data(), (int)(floor_xy_.size() / 2));
+    env_->clear_cam_cells(floor_xy_.data(), (int)(floor_xy_.size() / 2), band_xy_.data(), (int)(band_xy_.size() / 2));
+  }
+  // 추적한 사람이 지나간 자리의 깊이 표시를 걷어냄: 믿을 만한 움직이는 추적 중심을 걸음마다 기억해, nav_trail_from_s ~ nav_trail_to_s 전 자리 둘레
+  // nav_trail_r_m 안 표시를 지움 (지금 장에 보이는 띠 안 점 칸은 빼고 — clear_floor_cells 가 모은 band_xy_). 사람이 서 있던 자리 · 다리 자취가 사람 길을 막아
+  // 막다른 칸 · 북쪽 방 서쪽으로 경로가 없던 것 (Webots 7 차 T4 · T6). 깊이 층은 띠 안 점으로만 지우고(Nav2 VoxelLayer) 바닥 점은 지우기 광선을 안 쏘므로
+  // 사람 다리 높이 표시는 라이다 면 높이 칸이 없으면 다른 지움으로도 안 지워짐
+  void clear_mover_trails() {
+    if (nav_trail_r_m_ <= 0.0) return;
+    const sim::EnvState& e = env_->state();
+    const sim::LpCfg& L = env_->cfg().lp;
+    std::vector<float> now;
+    for (int i = 0; i < sim::kTrk; ++i) {
+      float x, y, vx, vy;
+      if (sim::lp_mover(L, e.trk, i, &x, &y, &vx, &vy)) { now.push_back(x); now.push_back(y); }
+    }
+    trail_hist_.push_back({e.step, now});
+    const int from = (int)std::lround(nav_trail_from_s_ / dt()), to = (int)std::lround(nav_trail_to_s_ / dt());
+    while (!trail_hist_.empty() && e.step - trail_hist_.front().first > to) trail_hist_.pop_front();
+    trail_xy_.clear();
+    for (const auto& h : trail_hist_)
+      if (e.step - h.first >= from) trail_xy_.insert(trail_xy_.end(), h.second.begin(), h.second.end());
+    env_->clear_cam_discs(trail_xy_.data(), (int)(trail_xy_.size() / 2), (float)nav_trail_r_m_, band_xy_.data(), (int)(band_xy_.size() / 2));
   }
   void nav_end(bool ok, const std::string& why) {
     if (!ok) nav_dump(why);
-    nav_fail_stuck_ = !ok && nav_backups_ > 0;   // 끼임 복구를 쓰고도 못 감 — 다음 목표가 같은 자리에서 오면 먼저 물러남
-    nav_fail_x_ = env_->state().x;
-    nav_fail_y_ = env_->state().y;
     nav_result(ok, why);
     stop("idle", std::string("주행 목표 끝: ") + why, true);
   }
@@ -890,16 +985,29 @@ class ExplorerNode : public rclcpp::Node {
     const auto t2 = clk::now();
     // 규칙 추종기: 경로 계획 후보 (combine_run 의 act[0] — 다음 결정까지 그대로). 따라가기 · 물체로 가기는 목표 칸을 노드가 줌 — 행동 칸 0 (low_follow 의 그 칸)
     env_->set_slot(follower_.active() || goto_.active() || nav_gh_ ? 0 : ctl_->slot());   // 주행 목표도 노드가 목표 칸을 쥠
-    if (nav_gh_) {   // 주행 목표: 저장 지도 벽 둘레 · 라이다 막힘 둘레 · 바닥이 보인 칸의 깊이 표시를 걷어내고 계획 (nav_wall_ring_m · nav_occ_ring_m · nav_floor_tol)
+    if (nav_gh_) {   // 주행 목표: 저장 지도 벽 둘레 · 라이다 막힘 둘레 · 바닥이 보인 칸 · 라이다 빔이 지나간 칸의 깊이 표시를 걷어내고 계획
+      // (nav_wall_ring_m · nav_occ_ring_m · nav_floor_tol · nav_lidar_clear_m — 앞 둘 · 마지막은 라이다 면 높이에 걸친 표시만)
       env_->mask_cam_wall();
       env_->mask_cam_near_occ((float)nav_occ_ring_m_, 3.0f);
+      if (nav_lidar_clear_m_ > 0.0) env_->clear_cam_by_lidar((float)nav_lidar_clear_m_);
       clear_floor_cells();
     }
     env_->low_prepare();
     if (nav_gh_) {
       env_->mask_cam_wall();
       env_->mask_cam_near_occ((float)nav_occ_ring_m_, 3.0f);
+      if (nav_lidar_clear_m_ > 0.0) env_->clear_cam_by_lidar((float)nav_lidar_clear_m_);
       clear_floor_cells();
+      clear_mover_trails();
+      // 경로 미리 보기: 지금 경로 앞쪽이 새로 막혔으면(깊이로 막 본 낮은·매달린 것 · 사람) 다음 계획 차례를 기다리지 않고 바로 다시 짬
+      if (nav_.active() && env_->steps() - nav_check_at_ >= (int)std::lround(nav_check_s_ / dt())) {
+        nav_check_at_ = env_->steps();
+        if (env_->path_ahead_blocked((float)nav_check_from_m_, (float)nav_check_dist_m_)) {
+          env_->force_replan();
+          env_->low_prepare();
+          ++nav_checks_;
+        }
+      }
     }
     add_sonar();
     const double obs_ms = ms_since(t2);
@@ -912,27 +1020,31 @@ class ExplorerNode : public rclcpp::Node {
       // 끼임 원인 칸: 지금 패딩 발자국이 걸림 · 물러나기 검사 통과 · 제자리 회전 두 쪽 막힘 · 앞 틈 · 닿음 신호(s_kind)
       const int now_hit = sim::path_now_hits(b, e, 0) ? 1 : 0, bk_ok = sim::path_backup_ok(b, e, 0, 0.1f) ? 1 : 0;
       const int rp = sim::path_imminent(b, e, 0, 0.f, b.cfg.rot_w, 1e9f) ? 1 : 0, rn = sim::path_imminent(b, e, 0, 0.f, -b.cfg.rot_w, 1e9f) ? 1 : 0;
-      // 지역 계획기 거리 장으로 지금 자세의 앞·뒤 원 · 가운데 틈 (local_planner.h lp_follow 와 같은 창)
+      // 지역 계획기 거리 장으로 지금 자세의 가운데 틈 (막힘 표면까지, local_planner.h lp_follow 와 같은 창) · 믿을 만한 움직이는 추적 수
       float lf = -1.f, lr = -1.f, lc = -1.f;
       if (b.cfg.lp.on) {
         const sim::MapDev& m = env_->map();
         const sim::EnvCfg& c = b.cfg;
-        const float px = e.x + e.ex, py = e.y + e.ey, pth = e.th + e.eth, co = std::cos(pth), si = std::sin(pth), a = 0.5f * c.half_len;
-        sim::LpWin lw;
-        lw.gx0 = dm::floor_div(px + c.lp.fwd_off * co - m.ox, c.res, c.inv_res) - sim::kLpW / 2;
-        lw.gy0 = dm::floor_div(py + c.lp.fwd_off * si - m.oy, c.res, c.inv_res) - sim::kLpW / 2;
-        std::vector<uint8_t> D(sim::kLpW * sim::kLpW);
+        const float px = e.x + e.ex, py = e.y + e.ey, pth = e.th + e.eth;
+        const sim::LpWin lw = sim::lp_window(c, m, px, py, pth);
+        std::vector<float> D(sim::kLpW * sim::kLpW);
         sim::lp_field(b, e, 0, lw, D.data());
         bool o = false;
-        lf = sim::lp_dist(c, m, lw, D.data(), px + a * co, py + a * si, &o);
-        lr = sim::lp_dist(c, m, lw, D.data(), px - a * co, py - a * si, &o);
         lc = sim::lp_dist(c, m, lw, D.data(), px, py, &o);
+        lf = c.lp.hard_r;
+        int nm = 0;
+        for (int i = 0; i < sim::kTrk; ++i) {
+          float a, b2, cc, d;
+          nm += sim::lp_mover(c.lp, e.trk, i, &a, &b2, &cc, &d) ? 1 : 0;
+        }
+        lr = (float)nm;
       }
       std::fprintf(nav_log_, "%d\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d\t%d%d\t%.3f\t%d\t%d\t%.3f\t%.3f\t%.3f\t%.3f\t%.3f\n", e.step, e.x, e.y, e.th, v, w,
                    (int)env_->low_ep().kind, e.p_n, e.goal_cell, e.p_blk, e.p_rec, nav_cphase_, nav_gh_ ? 1 : 0, now_hit, bk_ok, rp, rn,
                    sim::front_gap(b, e, 0), e.contact, e.s_kind, e.ex, e.ey, lf, lr, lc);
     }
     publish_cmd(m->header.stamp, v, w);
+    publish_plan_viz(m->header.stamp);
     if (nav_gh_ && nav_.active() && env_->steps() % 2 == 0) {
       auto fb = std::make_shared<Nav::Feedback>();
       const sim::EnvState& e = env_->state();
@@ -947,6 +1059,112 @@ class ExplorerNode : public rclcpp::Node {
       nav_gh_->publish_feedback(fb);
     }
     publish_status(step_ms, obs_ms, dec_ms, v, w);
+  }
+
+  // 계획 지도 · 경로 · 지역 계획기 궤적 · 발자국 (머리말 viz). 궤적 · 발자국은 걸음마다(작음), 지도 · 경로는 viz_period_s 마다
+  void publish_plan_viz(const builtin_interfaces::msg::Time& stamp) {
+    if (!viz_on_ || !env_) return;
+    const sim::EnvState& e = env_->state();
+    const sim::EnvBatch& b = env_->batch();
+    const sim::EnvCfg& c = b.cfg;
+    const sim::MapDev& m = env_->map();
+    {   // 발자국 (지도 자세)
+      geometry_msgs::msg::PolygonStamped fp;
+      fp.header.frame_id = map_frame_;
+      fp.header.stamp = stamp;
+      const float co = std::cos(e.th + e.eth), si = std::sin(e.th + e.eth), hl = c.half_len, hw = c.half_wid;
+      const float cx[4] = {hl, -hl, -hl, hl}, cy[4] = {hw, hw, -hw, -hw};
+      for (int k = 0; k < 4; ++k) {
+        geometry_msgs::msg::Point32 q;
+        q.x = e.x + e.ex + co * cx[k] - si * cy[k];
+        q.y = e.y + e.ey + si * cx[k] + co * cy[k];
+        fp.polygon.points.push_back(q);
+      }
+      pub_footprint_->publish(fp);
+    }
+    if (const float* V = env_->lp_viz()) {   // 고른 궤적
+      nav_msgs::msg::Path P;
+      P.header.frame_id = map_frame_;
+      P.header.stamp = stamp;
+      const int n = running() ? (int)V[0] : 0;
+      for (int k = 0; k < n; ++k) {
+        geometry_msgs::msg::PoseStamped q;
+        q.header = P.header;
+        q.pose.position.x = V[1 + 2 * k];
+        q.pose.position.y = V[2 + 2 * k];
+        q.pose.orientation.w = 1.0;
+        P.poses.push_back(q);
+      }
+      pub_lp_traj_->publish(P);
+    }
+    if (env_->steps() - viz_at_ < (int)std::lround(viz_period_s_ / dt())) return;
+    viz_at_ = env_->steps();
+    {   // A* 경로 (웨이포인트)
+      nav_msgs::msg::Path P;
+      P.header.frame_id = map_frame_;
+      P.header.stamp = stamp;
+      for (int k = std::max(0, e.p_i); k < e.p_n; ++k) {
+        geometry_msgs::msg::PoseStamped q;
+        q.header = P.header;
+        q.pose.position.x = m.ox + (e.wp[2 * k] + 0.5f) * c.res;
+        q.pose.position.y = m.oy + (e.wp[2 * k + 1] + 0.5f) * c.res;
+        q.pose.orientation.w = 1.0;
+        P.poses.push_back(q);
+      }
+      pub_plan_path_->publish(P);
+    }
+    // 계획 지도 (로봇 둘레 창)
+    int rcx, rcy;
+    sim::cell_of(c, m, e.x + e.ex, e.y + e.ey, &rcx, &rcy);
+    const int R = (int)std::lround(viz_range_m_ / c.res);
+    const int x0 = std::max(0, rcx - R), y0 = std::max(0, rcy - R), x1 = std::min(m.gw - 1, rcx + R), y1 = std::min(m.gh - 1, rcy + R);
+    if (x1 < x0 || y1 < y0) return;
+    nav_msgs::msg::OccupancyGrid g;
+    g.header.frame_id = map_frame_;
+    g.header.stamp = stamp;
+    g.info.resolution = c.res;
+    g.info.width = x1 - x0 + 1;
+    g.info.height = y1 - y0 + 1;
+    g.info.origin.position.x = m.ox + x0 * c.res;
+    g.info.origin.position.y = m.oy + y0 * c.res;
+    g.info.origin.orientation.w = 1.0;
+    g.data.assign((size_t)g.info.width * g.info.height, 0);
+    const uint8_t lb = env_->lidar_bits();
+    uint8_t below = 0;   // 라이다 면 아래 높이 칸 비트
+    for (int k = 0; k < c.cam_nz; ++k)
+      if (c.cam_min_h + (k + 1) * (c.cam_max_h - c.cam_min_h) / c.cam_nz <= c.lidar_z) below |= (uint8_t)(1u << k);
+    const uint8_t* V = env_->cam_layer();
+    for (int y = y0; y <= y1; ++y)
+      for (int x = x0; x <= x1; ++x) {
+        const int16_t l = b.lmap[(size_t)y * c.size + x];
+        int8_t v = mdp::cell_class(l) == mdp::kUnk ? -1 : 0;
+        if (mdp::cell_class(l) == mdp::kOcc) v = 100;
+        else if (sim::path_lethal(b, e, 0, x, y, rcx, rcy) && (!V || !V[(size_t)y * c.size + x])) v = 99;
+        else if (V && V[(size_t)y * c.size + x]) {
+          const uint8_t bits = V[(size_t)y * c.size + x];
+          v = (bits & lb) ? 50 : ((bits & ~below) == 0 ? 90 : 70);
+        }
+        g.data[(size_t)(y - y0) * g.info.width + (x - x0)] = v;
+      }
+    {   // 사람 예측 칸: 믿을 만한 움직이는 추적의 지평 동안 예측 중심 (0.1 s 마다) 둘레 사람 반지름 0.25 m
+      const float T = (float)c.lp.n_steps * dt();
+      for (int i = 0; i < sim::kTrk; ++i) {
+        float px, py, vx, vy;
+        if (!sim::lp_mover(c.lp, e.trk, i, &px, &py, &vx, &vy)) continue;
+        for (float t = 0.f; t <= T + 1e-3f; t += (float)dt()) {
+          const float qx = px + vx * t, qy = py + vy * t;
+          for (int dy = -5; dy <= 5; ++dy)
+            for (int dx = -5; dx <= 5; ++dx) {
+              if ((dx * dx + dy * dy) * c.res * c.res > 0.0625f) continue;
+              int gx, gy;
+              if (sim::cell_of(c, m, qx + dx * c.res, qy + dy * c.res, &gx, &gy) < 0 || gx < x0 || gy < y0 || gx > x1 || gy > y1) continue;
+              int8_t& d = g.data[(size_t)(gy - y0) * g.info.width + (gx - x0)];
+              if (d < 30) d = 30;
+            }
+        }
+      }
+    }
+    pub_plan_map_->publish(g);
   }
 
   Scan to_scan(const sensor_msgs::msg::LaserScan& m, const geometry_msgs::msg::TransformStamped& T) const {
@@ -984,8 +1202,8 @@ class ExplorerNode : public rclcpp::Node {
     const bool nav_on = nav_gh_ != nullptr;   // 주행 목표 중: 탐사 판 끝(닫힘 · 진척 없음 · 대충 다 앎)은 안 봄
     // 닿음 (시뮬 contact.h sense_step — e.contact = 닿음 신호 & con_mask): 멈추고 끔
     if (e.contact && running() && nav_gh_ && nav_contacts_ < nav_contact_max_) {   // 목표를 받은 첫 걸음(아직 nav_begin 전)도
-      // 주행 목표: 닿으면 목표를 버리지 않고 멈춤 → 닿음 신호가 nav_contact_clear_s 동안 없으면(사람이 비킴 등) 물러나기 → 다시 계획
-      // (Nav2 기본 BT 복구 차례 ClearCostmap → Spin → Wait 5 s → BackUp 0.30 m 중 기다림 · 물러나기 · 다시 계획과 같은 뜻). 목표 하나에 nav_contacts 번까지
+      // 주행 목표: 닿으면 목표를 버리지 않고 멈춤 → 닿음 신호가 nav_contact_clear_s 동안 없으면(사람이 비킴 등) 다시 계획 — 뒤로 물러나지 않음
+      // (Nav2 기본 BT 복구 차례 ClearCostmap → Spin → Wait 5 s → BackUp 중 기다림 · 다시 계획. 지역 계획기가 제자리 회전 · 앞으로 빠져나옴). 목표 하나에 nav_contacts 번까지
       if (nav_cphase_ != 1) {
         ++nav_contacts_;
         nav_cphase_ = 1;
@@ -1015,29 +1233,26 @@ class ExplorerNode : public rclcpp::Node {
         const bool clear = nav_cclear_ >= (int)std::lround(nav_contact_clear_s_ / dt());
         const bool timeout = e.step - nav_cwait_from_ >= (int)std::lround(nav_contact_wait_s_ / dt());
         if (clear || timeout) {
-          env_->start_backup();   // Nav2 BackUp 꼴 (뒤가 막히면 아래층이 그만)
-          nav_cphase_ = 2;
-          RCLCPP_INFO(get_logger(), "주행 목표: 닿음 %s — 물러나기", clear ? "원인이 사라짐" : "기다림 시간 끝");
+          env_->force_replan();
+          nav_cphase_ = 0;
+          RCLCPP_INFO(get_logger(), "주행 목표: 닿음 %s — 다시 계획", clear ? "원인이 사라짐" : "기다림 시간 끝");
         }
-      } else if (nav_cphase_ == 2 && e.p_rec <= 0) {
-        env_->force_replan();
-        nav_cphase_ = 0;
-        RCLCPP_INFO(get_logger(), "주행 목표: 물러나기 끝 — 다시 계획");
       }
     }
     if (nav_.active() && running()) {   // 주행 목표: 닿으면 목표 방향으로 돈 뒤 끝, 못 가면(막힘 · 경로 없음) 못 감
       const tsk::Ev ev = nav_.step(now().seconds(), e.x + e.ex, e.y + e.ey, e.th + e.eth, e.goal_cell >= 0 && e.p_n <= 0,
-                                   tsk::path_end(e, world_.ox, world_.oy, env_->cfg().res, env_->cfg().goal_tol));
+                                   tsk::path_end(e, world_.ox, world_.oy, env_->cfg().res,
+                                                 nav_.params().band_s > 0.f ? nav_.params().reach_m + 0.02f : env_->cfg().goal_tol));
       const double tn = now().seconds();
       if (std::hypot(e.x - nav_ax_, e.y - nav_ay_) > nav_prog_m_) { nav_ax_ = e.x; nav_ay_ = e.y; nav_at_ = tn; }
       if (ev == tsk::kArrived) nav_end(true, "도착");
-      else if (e.p_gaveup > nav_gave0_ && nav_backups_ >= nav_backup_max_) nav_end(false, "아래층이 막힘 복구(다시 계획 · 물러나기)를 다 쓰고 포기");
-      else if (e.p_gaveup > nav_gave0_) {   // 아래층은 포기했지만 노드 물러나기가 남음 — 포기 목록을 비우고 물러나 다시
+      else if (e.p_gaveup > nav_gave0_ && nav_retries_ >= nav_retry_max_) nav_end(false, "아래층이 막힘 복구(다시 계획 · 회전)를 다 쓰고 포기");
+      else if (e.p_gaveup > nav_gave0_) {   // 아래층은 포기했지만 다시 짤 수가 남음 — 포기 목록을 비우고 다시
         env_->clear_gaveup();
         nav_gave0_ = e.p_gaveup;
-        env_->start_backup();
-        ++nav_backups_;
-        RCLCPP_INFO(get_logger(), "주행 목표: 아래층 포기 — 물러나 다시 (%d/%d)", nav_backups_, nav_backup_max_);
+        env_->force_replan();
+        ++nav_retries_;
+        RCLCPP_INFO(get_logger(), "주행 목표: 아래층 포기 — 다시 계획 (%d/%d)", nav_retries_, nav_retry_max_);
       }
       else if (tn - nav_at_ > nav_prog_s_) nav_end(false, "진척 없음 (움직인 거리)");
       else if (nav_timeout_s_ > 0.0 && tn - nav_t0_.seconds() > nav_timeout_s_) nav_end(false, "시간 한도");
@@ -1045,20 +1260,35 @@ class ExplorerNode : public rclcpp::Node {
     }
     if (nav_on) {
       // 아래층 결정이 끝나 쉬는데(경로 끝 · 막힘 신호) 목표에 못 닿았으면 다시 결정하게 함 — 탐사에서는 위층이 새 목표로 이 일을 함
-      // 경로 없음 · 충돌 검사 막힘 · 회전 막힘이 nav_nopath_backup_s 이어지면 (문틀·가구 모서리에 붙음 — 출발 칸이 계획 반경 안이거나 돌 자리가 없음) 물러나기 한 번 뒤 다시 계획.
-      // 목표 하나에 nav_backups 번까지 — 탐사에서는 위층이 다른 목표를 골라 빠져나오는 자리
-      const int lk = env_->low_ep().kind;   // 경로 없음 · 충돌 검사에 막힘 · 제자리 회전이 뒤로 막힘 — 벽·가구 모서리에 붙어 끼임
+      // 경로 없음 · 충돌 검사 막힘 · 회전 막힘이 nav_stuck_replan_s 이어지면 다시 계획 (물러나기 없음 — 지역 계획기는 제자리에서 돌 수 있는 곳에만 서므로
+      // 돌아서 앞으로 빠져나옴, local_planner.h 불변 조건)
+      const int lk = env_->low_ep().kind;
       if (lk == sim::kLowNoPath || lk == sim::kLowImm || lk == sim::kLowRotBlocked) {
         if (nav_np_from_ < 0) nav_np_from_ = e.step;
-        if (e.step - nav_np_from_ >= (int)std::lround(nav_np_backup_s_ / dt()) && nav_backups_ < nav_backup_max_ && e.p_rec <= 0) {
-          env_->start_backup();
-          ++nav_backups_;
+        if (e.step - nav_np_from_ >= (int)std::lround(nav_stuck_replan_s_ / dt())) {
           nav_np_from_ = -1;
-          nav_at_ = now().seconds();   // 물러나는 동안은 진척 시계를 새로
-          RCLCPP_INFO(get_logger(), "주행 목표: 끼임(아래층 분류 %d) %.1f s — 물러나기 (%d/%d)", lk, nav_np_backup_s_, nav_backups_, nav_backup_max_);
+          if (lk == sim::kLowNoPath && nav_looks_ < nav_look_max_ && nav_look_until_ < 0) {
+            // 경로 없음: 목표 쪽을 바라봄 (Nav2 BT Spin 복구 자리) — 깊이 층은 카메라가 본 곳만 지우므로, 카메라 시야 밖(옆 · 뒤)에 남은 지나간 사람 자취 ·
+            // 번짐이 길을 막으면 그쪽을 봐야 바닥 칸 지움이 걷어냄 (Webots 7 차 첫 판: 막다른 칸 입구의 사람 자취로 경로 없음 15 s)
+            nav_look_until_ = e.step + (int)std::lround(nav_look_s_ / dt());
+            ++nav_looks_;
+            RCLCPP_INFO(get_logger(), "주행 목표: 경로 없음 %.1f s — 목표 쪽 바라보기 (%d/%d)", nav_stuck_replan_s_, nav_looks_, nav_look_max_);
+          } else {
+            env_->force_replan();
+            RCLCPP_INFO(get_logger(), "주행 목표: 막힘(아래층 분류 %d) %.1f s — 다시 계획", lk, nav_stuck_replan_s_);
+          }
         }
       } else {
         nav_np_from_ = -1;
+      }
+      if (nav_look_until_ >= 0) {
+        nav_at_ = now().seconds();   // 바라보는 동안은 진척 시계를 새로
+        const float err = std::remainder(std::atan2(nav_.gy() - (e.y + e.ey), nav_.gx() - (e.x + e.ex)) - (e.th + e.eth), 6.2831853f);
+        if (e.step >= nav_look_until_ || std::fabs(err) < env_->cfg().face_tol) {   // 다 봤으면 다시 계획
+          nav_look_until_ = -1;
+          apply_nav_cmd();
+          env_->force_replan();
+        }
       }
       // 1 s 에 한 번까지 (다시 짜도 못 가면 path_recovery 의 막힘 판정이 쌓여 물러나기 → 포기 → 못 감)
       if (nav_.active() && running() && (env_->low_ep().hold != 0 || env_->low_rl().stall) && e.step - nav_kick_ >= lp_.decide_steps) {
@@ -1719,18 +1949,31 @@ class ExplorerNode : public rclcpp::Node {
   std::deque<Pend> scans_;
   int scan_queue_max_ = 3;
   // 주행 목표 서버
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr pub_plan_map_;
+  rclcpp::Publisher<nav_msgs::msg::Path>::SharedPtr pub_plan_path_, pub_lp_traj_;
+  rclcpp::Publisher<geometry_msgs::msg::PolygonStamped>::SharedPtr pub_footprint_;
+  bool viz_on_ = true;
+  double viz_period_s_ = 0.5, viz_range_m_ = 4.0;
+  int viz_at_ = -1000000;
   rclcpp_action::Server<Nav>::SharedPtr nav_srv_;
   std::shared_ptr<NavGH> nav_gh_;
   tsk::Goto nav_;
   bool nav_pending_ = false, nav_face_ = true, nav_prime_ = true;
   std::string nav_dump_dir_;
   double nav_occ_ring_m_ = 0.15;
-  double nav_wall_ring_m_ = 0.15, nav_np_backup_s_ = 1.0, nav_floor_tol_ = 0.02, nav_floor_range_ = 2.5;
-  std::vector<float> floor_xy_;
-  int nav_backup_max_ = 3, nav_backups_ = 0, nav_np_from_ = -1;
-  bool nav_fail_stuck_ = false;
-  double nav_same_spot_m_ = 0.15, nav_fail_x_ = 0, nav_fail_y_ = 0;
-  int nav_contact_max_ = 3, nav_contacts_ = 0, nav_cphase_ = 0, nav_cwait_from_ = 0, nav_cclear_ = 0;   // 닿음 뒤 재출발: 단계 0 없음 · 1 멈춰 기다림 · 2 물러남
+  double nav_wall_ring_m_ = 0.15, nav_stuck_replan_s_ = 1.0, nav_floor_tol_ = 0.018, nav_floor_range_ = 2.5;
+  double nav_check_s_ = 0.2, nav_check_from_m_ = 0.3, nav_check_dist_m_ = 2.0, nav_lidar_clear_m_ = 3.0;
+  bool nav_people_hold_ = true, nav_track_static_ = true, nav_turn_first_ = true;
+  double nav_track_margin_m_ = 0.25;
+  double nav_trail_r_m_ = 0.35, nav_trail_from_s_ = 0.5, nav_trail_to_s_ = 3.0;
+  double nav_lp_w_v_ = -1.0, nav_lp_w_clr_ = -1.0, nav_lp_slow_ = -1.0;
+  int nav_check_at_ = -1000000, nav_checks_ = 0, nav_retries_ = 0, nav_retry_max_ = 3;
+  int nav_looks_ = 0, nav_look_max_ = 3, nav_look_until_ = -1;
+  double nav_look_s_ = 3.0;
+  std::vector<float> floor_xy_, band_xy_, trail_xy_;
+  std::deque<std::pair<int, std::vector<float>>> trail_hist_;
+  int nav_np_from_ = -1;
+  int nav_contact_max_ = 3, nav_contacts_ = 0, nav_cphase_ = 0, nav_cwait_from_ = 0, nav_cclear_ = 0;   // 닿음 뒤 재출발: 단계 0 없음 · 1 멈춰 기다림
   double nav_contact_clear_s_ = 1.0, nav_contact_wait_s_ = 5.0, nav_weight_mid_ = 0.25;
   FILE* nav_log_ = nullptr;
   int nav_gave0_ = 0, nav_kick_ = -1000000;   // 마지막으로 다시 짜게 한 걸음

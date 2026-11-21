@@ -1,31 +1,69 @@
-// 아래층 지역 계획기 (local planner — EnvCfg::lp, env.yaml action.path.local_planner, 설계·근거 reports/local_planner_design.md).
+// 아래층 지역 계획기 (local planner — EnvCfg::lp, env.yaml action.path.local_planner, 설계·근거 reports/local_planner_design.md · obstacle_nav.md 15 절).
 // A* 전역 경로(웨이포인트 — 결정·재계획 때 hier_path.h 가 짬)는 길잡이로 두고, 걸음(0.1 s)마다 궤적 묶음을 섀시 실측 모형으로 굴려 비용이 가장 낮은 것의
 // 첫 명령을 낸다 — Nav2 DWB 처럼 결정적 묶음에서 최솟값을 고르고(같으면 번호 작은 것 — CPU·GPU·실물 노드 비트 같음), 비용 항은 Nav2 MPPI critics 꼴.
 // 길에 막힘이 보이면 서지 않고 다른 궤적으로 비켜 간다. 가장 좋은 궤적도 block_steps 안에 부딪히면(진짜 끼임) 그 걸음을 충돌 검사 막힘으로 넘긴다
-// (env.h path_step_b 의 기존 가지 — 뒤가 비면 물러나기, 막힘 판정 창 · 복구).
+// (env.h path_step_b — 물러나기 없음이면 제자리 회전). 궤적은 모두 앞으로 · 제자리 회전 · 섬뿐이다 (뒤로 가는 궤적 없음 — 라이다 뒤 140° 사각).
 //
 // 입력은 실물에서도 같은 값만: 로봇 지도(막힘 + 3 m 안 약한 막힘 — path_lethal), 깊이 카메라 층, 지금 라이다 장 끝점, 깊이 열 점(cpts), 지도 자세,
 // 지난 명령(cmd_v·cmd_w)·velocity_smoother 상태(vs·ws), 웨이포인트. 정답 격자·참값 속도는 안 씀.
 //
-// 거리 장: 로봇 앞 fwd_off 로 민 kLpW × kLpW 칸 창, 막힘 칸 0 → 3-4 chamfer 두 번 훑기 (칸 / 3 단위, uint8 — 85 칸에서 포화).
-// 발자국: 몸통 사각형을 덮는 원 둘 (가운데 ±half_len/2, 반지름 √((half_len/2)² + half_wid²)) — 단단한 충돌 = 장 거리 < 반지름 + margin.
+// 거리 장 (2026-11-21 7 차, reports/obstacle_nav.md 15 절): 로봇 앞 fwd_off 로 민 kLpW × kLpW 칸 창에서 막힘 칸 가운데까지 **정확한 유클리드 거리**
+// (Felzenszwalb · Huttenlocher 2012 "Distance Transforms of Sampled Functions" — 열 · 줄 1 차원 포물선 아래 껍질 두 번, 정수 칸² 라 float 로 정확).
+// 질의는 칸 가운데 값의 쌍선형 보간 − 칸 반 (막힘 칸 표면 기준). 옛 3-4 chamfer · 칸 값 그대로 질의(오차 ±0.07 m)는 칸 반 대각 + 근사 오차가 여유보다 커서
+// 6 차의 "붙어 있으면 한 눈금 아래 허용" 땜질이 필요했다 — 이 판에서 그 땜질과 가운데 틈 래칫은 뺐다.
+// 단단한 충돌 (불변 조건 — 끼이지 않게): 로봇 가운데 ↔ 막힘 표면 < 제자리 회전 반지름(몸통 외접원 0.194 m) + margin.
+//   어느 자세든 제자리에서 돌 수 있는 곳에만 서므로, 막다른 곳에서도 돌아서 앞으로 빠져나온다 (제자리 회전 검사 path_imminent 는 패딩 발자국이 이미 걸려 있으면
+//   몸통으로 봄 — 같은 뜻. 계획 반경 0.222 m(칸 가운데끼리 — 표면으로 약 0.197)도 같은 값).
+//   지금 자세가 이미 그 안이면(사람이 다가옴 · 자세 흔들림 · 새로 본 물체) 그 걸음부터 거리가 줄어드는 걸음만 충돌 — 멀어지거나 나란히는 됨.
 // 섀시 모형 굴리기 (걸음 = 행동 주기): 명령은 velocity_smoother 와 같은 식(env.h path_step_b — 가속 a_max · alpha_max), ω 명령 = vκ / turn_gain(v)
 // (w_max 자름 — hier_path.h path_follow 의 돌며 가기와 같은 식), 몸통 = lag_mix · 이번 명령 + (1 − lag_mix) · 지난 명령 (섀시 지연 60–80 ms),
 // 몸통 ω = turn_gain(|몸통 v|) × 명령 ω (drive.h drive_step 과 같은 몫).
-// 맞추기 장면에서 더한 것 (reports/local_planner_design.md 사다리): 가운데 틈 하한(center_clear — 위층 후보·닫힘의 설 수 있는 칸 밖으로 안 나감,
-// 벽에 붙으면 후보 찾기가 막혀 '닫힘' 으로 일찍 끝나던 것), 직전 라이다 장 기억(뒤 사각), 막힘 곁 감속(slow_dist — RPP cost 감속 꼴),
-// 걸음마다 경로 옆 거리 비용, 도는 쪽 뒤집기 비용(좁은 곳에서 좌우로 떨며 서 있던 것), 움직이는 점 등속 예측(사람 — predict_moving).
+// 사람 (lp_track): 지금 라이다 장 중 로봇 지도가 빈 칸으로 아는 칸(둘레 8 칸 막힘 없음)의 점을 이웃 거리로 군집 → 군집 중심을 등속 칼만 필터로 추적 (가까운 짝부터 연결 —
+// leg_tracker / Leigh 외 2015 꼴). 처음 잡힌 자리에서 min_travel 넘게 옮긴 믿을 만한 추적만 움직이는 것 — 그 추적의 예측 중심을 궤적과 견줘 hard_time 안이면 충돌, 뒤는 비용. 추적이 있으면 "섬" 궤적도 넣어
+// 사람 길 밖에 비켜 선 뒤 기다리게 한다 (서 있는 자리가 예측 길 위면 그 궤적이 충돌 → 앞으로 · 돌며 비킴).
+// 주행 목표 (LowCmd::goal_tol > 0): 경로 끝 허용을 작게 받고 그 안 approach_dist 부터 RPP approach scaling 꼴로 감속하며 끝까지 다가감 (구석 붙기).
 // 이 헤더는 namespace sim 안에서 넣는다 (env.h — hier_path.h 뒤).
 #pragma once
 
-constexpr int kLpW = 64;    // 거리 장 창 (칸)
+constexpr int kLpW = 64;          // 거리 장 창 (칸)
+constexpr float kLpInf = 4.0e6f;  // 막힘 없음 (칸², float 정수가 정확한 2^24 안 — 창 안 최대 2 · 63² 보다 큼)
 
 struct LpWin {
   int gx0, gy0;   // 창 왼쪽 아래 칸 (지도 칸 번호)
 };
 
-// 거리 장 (D[kLpW · kLpW], 칸 / 3 단위)
-DEV void lp_field(const EnvBatch& b, const EnvState& e, int env, const LpWin& w, uint8_t* D) {
+// 1 차원 제곱 거리 변환 (Felzenszwalb · Huttenlocher 2012, 알고리즘 1): F[off + q · stride] (칸², 막힘 0 · 없음 kLpInf) 를 제자리에서
+DEV void lp_edt_line(float* F, int off, int stride) {
+  float f[kLpW], z[kLpW + 1];
+  int v[kLpW];
+  for (int q = 0; q < kLpW; ++q) f[q] = F[off + q * stride];
+  int k = 0;
+  v[0] = 0;
+  z[0] = -kLpInf;
+  z[1] = kLpInf;
+  for (int q = 1; q < kLpW; ++q) {
+    float s;
+    for (;;) {
+      const int p = v[k];
+      s = ((f[q] + (float)(q * q)) - (f[p] + (float)(p * p))) / (float)(2 * (q - p));
+      if (s <= z[k] && k > 0) { --k; continue; }
+      break;
+    }
+    ++k;
+    v[k] = q;
+    z[k] = s;
+    z[k + 1] = kLpInf;
+  }
+  k = 0;
+  for (int q = 0; q < kLpW; ++q) {
+    while (z[k + 1] < (float)q) ++k;
+    const int p = v[k];
+    F[off + q * stride] = (float)((q - p) * (q - p)) + f[p];
+  }
+}
+
+// 거리 장 D[kLpW · kLpW]: 칸 가운데 ↔ 가장 가까운 막힘 칸 가운데 거리 (m, 막힘이 창에 없으면 큰 값)
+DEV void lp_field(const EnvBatch& b, const EnvState& e, int env, const LpWin& w, float* D) {
   const EnvCfg& c = b.cfg;
   const MapDev& m = b.maps[e.map];
   const float px = e.x + e.ex, py = e.y + e.ey;
@@ -35,11 +73,11 @@ DEV void lp_field(const EnvBatch& b, const EnvState& e, int env, const LpWin& w,
     for (int i = 0; i < kLpW; ++i) {
       const int gx = w.gx0 + i, gy = w.gy0 + j;
       const bool out = gx < 0 || gy < 0 || gx >= m.gw || gy >= m.gh;
-      D[j * kLpW + i] = (out || path_lethal(b, e, env, gx, gy, rcx, rcy)) ? 0 : 255;
+      D[j * kLpW + i] = (out || path_lethal(b, e, env, gx, gy, rcx, rcy)) ? 0.f : kLpInf;
     }
   const auto mark = [&](float x, float y) {
     const int i = dm::floor_div(x - m.ox, c.res, c.inv_res) - w.gx0, j = dm::floor_div(y - m.oy, c.res, c.inv_res) - w.gy0;
-    if (i >= 0 && j >= 0 && i < kLpW && j < kLpW) D[j * kLpW + i] = 0;
+    if (i >= 0 && j >= 0 && i < kLpW && j < kLpW) D[j * kLpW + i] = 0.f;
   };
   {   // 지금 라이다 장 끝점 (사람·지도에 아직 없는 것)
     float s, co;
@@ -72,38 +110,185 @@ DEV void lp_field(const EnvBatch& b, const EnvState& e, int env, const LpWin& w,
     const float* Q = b.cpts + (size_t)env * mdp::obs::DEPTH_W * 2;
     for (int i = 0; i < mdp::obs::DEPTH_W && Q[2 * i] != kCamNone; ++i) mark(Q[2 * i], Q[2 * i + 1]);
   }
-  const auto relax = [&](int idx, int nb, int add) {
-    const int v = (int)D[nb] + add;
-    if (v < (int)D[idx]) D[idx] = (uint8_t)v;
-  };
-  for (int j = 0; j < kLpW; ++j)
-    for (int i = 0; i < kLpW; ++i) {
-      const int idx = j * kLpW + i;
-      if (D[idx] == 0) continue;
-      if (i > 0) relax(idx, idx - 1, 3);
-      if (j > 0) {
-        relax(idx, idx - kLpW, 3);
-        if (i > 0) relax(idx, idx - kLpW - 1, 4);
-        if (i + 1 < kLpW) relax(idx, idx - kLpW + 1, 4);
-      }
-    }
-  for (int j = kLpW - 1; j >= 0; --j)
-    for (int i = kLpW - 1; i >= 0; --i) {
-      const int idx = j * kLpW + i;
-      if (D[idx] == 0) continue;
-      if (i + 1 < kLpW) relax(idx, idx + 1, 3);
-      if (j + 1 < kLpW) {
-        relax(idx, idx + kLpW, 3);
-        if (i + 1 < kLpW) relax(idx, idx + kLpW + 1, 4);
-        if (i > 0) relax(idx, idx + kLpW - 1, 4);
-      }
-    }
+  for (int i = 0; i < kLpW; ++i) lp_edt_line(D, i, kLpW);   // 열
+  for (int j = 0; j < kLpW; ++j) lp_edt_line(D, j * kLpW, 1);   // 줄
+  for (int i = 0; i < kLpW * kLpW; ++i) D[i] = D[i] >= kLpInf ? 1e3f : sqrtf(D[i]) * c.res;
 }
-// 점 (지도 좌표)의 막힘까지 거리 (m). 창 밖이면 *out = true
-DEV float lp_dist(const EnvCfg& c, const MapDev& m, const LpWin& w, const uint8_t* D, float x, float y, bool* out) {
-  const int i = dm::floor_div(x - m.ox, c.res, c.inv_res) - w.gx0, j = dm::floor_div(y - m.oy, c.res, c.inv_res) - w.gy0;
-  if (i < 0 || j < 0 || i >= kLpW || j >= kLpW) { *out = true; return 1e9f; }
-  return (float)D[j * kLpW + i] * (c.res * (1.f / 3.f));
+// 점 (지도 좌표)의 막힘 표면까지 거리 (m): 칸 가운데 값 넷의 쌍선형 보간 − 칸 반. 창 가장자리 칸 가운데 밖이면 *out = true
+DEV float lp_dist(const EnvCfg& c, const MapDev& m, const LpWin& w, const float* D, float x, float y, bool* out) {
+  const float u = (x - m.ox) / c.res - (float)w.gx0 - 0.5f, v = (y - m.oy) / c.res - (float)w.gy0 - 0.5f;
+  if (!(u >= 0.f && v >= 0.f && u <= (float)(kLpW - 1) && v <= (float)(kLpW - 1))) { *out = true; return 1e9f; }
+  int i = (int)u, j = (int)v;
+  i = i > kLpW - 2 ? kLpW - 2 : i;
+  j = j > kLpW - 2 ? kLpW - 2 : j;
+  const float fx = u - (float)i, fy = v - (float)j;
+  const float* r0 = D + j * kLpW + i;
+  const float* r1 = r0 + kLpW;
+  const float d = (1.f - fy) * ((1.f - fx) * r0[0] + fx * r0[1]) + fy * ((1.f - fx) * r1[0] + fx * r1[1]);
+  return d - 0.5f * c.res;
+}
+// 창 (로봇 앞 fwd_off 로 민 가운데)
+DEV LpWin lp_window(const EnvCfg& c, const MapDev& m, float px, float py, float pth) {
+  float s, co;
+  dm::sincosf_d(pth, &s, &co);
+  LpWin w;
+  w.gx0 = dm::floor_div(px + c.lp.fwd_off * co - m.ox, c.res, c.inv_res) - kLpW / 2;
+  w.gy0 = dm::floor_div(py + c.lp.fwd_off * s - m.oy, c.res, c.inv_res) - kLpW / 2;
+  return w;
+}
+// 제자리 회전 반지름 (몸통 사각형 외접원 — 가운데 ↔ 막힘 표면이 이 밖이면 어느 방향이든 몸통이 돌 수 있음). 단단한 반지름 = 이것 + margin (EnvCfg::lp.hard_r)
+DEV float lp_rot_r(const EnvCfg& c) { return sqrtf(c.half_len * c.half_len + c.half_wid * c.half_wid); }
+
+// ---------- 움직이는 것 추적 (사람) ----------
+// 한 걸음 (path_step_a 앞, 지역 계획기를 쓰든 안 쓰든 걸음마다): 예측 → 군집 → 연결 → 칼만 갱신 → 새 추적 · 지움
+DEV void lp_track(const EnvBatch& b, EnvState& e, int env) {
+  const EnvCfg& c = b.cfg;
+  const LpCfg& L = c.lp;
+  if (!L.on || !L.ppl) return;
+  const MapDev& m = b.maps[e.map];
+  LpTracks& T = e.trk;
+  const float dt = (float)c.substeps * c.dt;
+  const float q = L.trk_q, R2 = L.trk_r * L.trk_r;
+  for (int i = 0; i < kTrk; ++i) {   // 예측 (등속, 축마다 [위치, 속도] — 흰 가속 잡음)
+    if (T.hit[i] <= 0) continue;
+    T.x[i] += T.vx[i] * dt;
+    T.y[i] += T.vy[i] * dt;
+    const float p0 = T.p0[i], p1 = T.p1[i], p2 = T.p2[i];
+    T.p0[i] = p0 + 2.f * dt * p1 + dt * dt * p2 + q * dt * dt * dt * dt * 0.25f;
+    T.p1[i] = p1 + dt * p2 + q * dt * dt * dt * 0.5f;
+    T.p2[i] = p2 + q * dt * dt;
+  }
+  // 군집: 라이다 각도 차례 · 깊이 열 차례로 이웃 점 사이 trk_gap 안이면 이어 붙임 (로봇 지도가 빈 칸으로 아는 칸의 점만 — add)
+  constexpr int kCl = 16;
+  float cx[kCl], cy[kCl];
+  int n_cl = 0;
+  {
+    float sx = 0.f, sy = 0.f, x0 = 0.f, y0 = 0.f, lx = 0.f, ly = 0.f, bx0 = 0.f, by0 = 0.f, bx1 = 0.f, by1 = 0.f;
+    int n = 0;
+    const auto flush = [&]() {
+      if (n >= 3 && n_cl < kCl) {
+        const float wx = bx1 - bx0, wy = by1 - by0;
+        if (wx * wx + wy * wy <= L.trk_wmax * L.trk_wmax) {
+          cx[n_cl] = x0 + sx / (float)n;   // 첫 점 기준 평균 (멀리 떨어진 지도 좌표의 반올림 줄임)
+          cy[n_cl] = y0 + sy / (float)n;
+          ++n_cl;
+        }
+      }
+      n = 0;
+    };
+    const auto add = [&](float x, float y) {
+      int gx, gy;
+      const int ci = cell_of(c, m, x, y, &gx, &gy);
+      // 로봇 지도가 빈 칸으로 아는 칸(로그 오즈 ≤ 0 — 전에 지나간 바닥)에 맞은 점만: 벽·가구(막힘)와 막 보인 모르는 칸의 물체(로봇이 움직이며 보는 쪽이 바뀌어
+      // 군집 중심이 움직이는 것처럼 보임)는 뺌. 사람이 오래 서 있으면 그 칸이 막힘 쪽으로 올라 빠지지만, 서 있는 것은 거리 장이 맡음
+      const int16_t* Lm = b.lmap + (size_t)env * c.size * c.size;
+      bool ok = ci >= 0 && gx > 0 && gy > 0 && gx + 1 < m.gw && gy + 1 < m.gh;
+      if (ok && b.trk_mask) {
+        ok = b.trk_mask[(size_t)gy * c.size + gx] != 0;
+      } else if (ok) {
+        const int16_t l = Lm[(size_t)gy * c.size + gx];
+        ok = l != mdp::kUnknownL && l <= 0;
+        for (int dy = -1; dy <= 1 && ok; ++dy)   // 둘레 8 칸에도 막힘 없음 — 벽 면 칸(스치는 광선으로 빈 칸 쪽에 머문 칸)에 맞은 점은 뺌
+          for (int dx = -1; dx <= 1 && ok; ++dx) ok = mdp::cell_class(Lm[(size_t)(gy + dy) * c.size + gx + dx]) != mdp::kOcc;
+      }
+      if (!ok) { flush(); return; }
+      if (n > 0 && (x - lx) * (x - lx) + (y - ly) * (y - ly) > L.trk_gap * L.trk_gap) flush();
+      if (n == 0) { sx = sy = 0.f; x0 = x; y0 = y; bx0 = bx1 = x; by0 = by1 = y; }
+      sx += x - x0;
+      sy += y - y0;
+      bx0 = dm::minf(bx0, x); bx1 = dm::maxf(bx1, x); by0 = dm::minf(by0, y); by1 = dm::maxf(by1, y);
+      lx = x;
+      ly = y;
+      ++n;
+    };
+    const float px = e.x + e.ex, py = e.y + e.ey;
+    float s, co;
+    dm::sincosf_d(e.th + e.eth, &s, &co);
+    for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
+      float x, y, r;
+      if (!scan_point(b, e, env, k, &x, &y, &r) || r > L.trk_range) { flush(); continue; }
+      add(px + (co * x - s * y), py + (s * x + co * y));
+    }
+    flush();
+    // 깊이 열 점(cpts)은 안 씀: 열마다 "가장 가까운 띠 안 점" 이라 로봇이 움직이면 같은 물체에서도 다른 표면 점이 뽑혀 군집 중심이 크게 옮겨 다님
+    // (Webots 7 차 첫 판 — 책상 상판 · 전선이 움직이는 것으로 잡혀 섰음). 깊이로만 보이는 사람(라이다 면 위 · 아래만)은 거리 장이 막힘으로 피함
+  }
+  // 연결: 예측 중심 ↔ 군집 중심, trk_gate 안 가장 가까운 짝부터 (추적 · 군집 번호가 작은 쪽이 같은 거리면 먼저)
+  bool used_t[kTrk], used_c[kCl];
+  for (int i = 0; i < kTrk; ++i) used_t[i] = T.hit[i] <= 0;
+  for (int j = 0; j < n_cl; ++j) used_c[j] = false;
+  for (;;) {
+    float bd = L.trk_gate * L.trk_gate;
+    int bi = -1, bj = -1;
+    for (int i = 0; i < kTrk; ++i) {
+      if (used_t[i]) continue;
+      for (int j = 0; j < n_cl; ++j) {
+        if (used_c[j]) continue;
+        const float dx = cx[j] - T.x[i], dy = cy[j] - T.y[i], d2 = dx * dx + dy * dy;
+        if (d2 < bd) { bd = d2; bi = i; bj = j; }
+      }
+    }
+    if (bi < 0) break;
+    used_t[bi] = used_c[bj] = true;
+    // 칼만 갱신 (축마다 같은 이득)
+    const float S = T.p0[bi] + R2, k0 = T.p0[bi] / S, k1 = T.p1[bi] / S;
+    const float rx = cx[bj] - T.x[bi], ry = cy[bj] - T.y[bi];
+    T.x[bi] += k0 * rx;
+    T.y[bi] += k0 * ry;
+    T.vx[bi] += k1 * rx;
+    T.vy[bi] += k1 * ry;
+    const float p0 = T.p0[bi], p1 = T.p1[bi], p2 = T.p2[bi];
+    T.p0[bi] = (1.f - k0) * p0;
+    T.p1[bi] = (1.f - k0) * p1;
+    T.p2[bi] = p2 - k1 * p1;
+    T.hit[bi] += 1;
+    T.miss[bi] = 0;
+  }
+  for (int i = 0; i < kTrk; ++i)
+    if (T.hit[i] > 0 && !used_t[i] && ++T.miss[i] > L.trk_miss) T.hit[i] = T.miss[i] = 0;
+  for (int j = 0; j < n_cl; ++j) {   // 짝 없는 군집 → 빈 칸에 새 추적 (빈 칸이 없으면 버림)
+    if (used_c[j]) continue;
+    for (int i = 0; i < kTrk; ++i) {
+      if (T.hit[i] > 0) continue;
+      T.x[i] = T.x0[i] = cx[j];
+      T.y[i] = T.y0[i] = cy[j];
+      T.vx[i] = T.vy[i] = 0.f;
+      T.p0[i] = R2;
+      T.p1[i] = 0.f;
+      T.p2[i] = L.trk_v0;
+      T.hit[i] = 1;
+      T.miss[i] = 0;
+      break;
+    }
+  }
+}
+// 믿을 만한 움직이는 추적 i (지금 위치 · 속도, 속도는 ppl_vmax 로 자름)
+DEV bool lp_mover(const LpCfg& L, const LpTracks& T, int i, float* x, float* y, float* vx, float* vy) {
+  if (T.hit[i] < L.trk_hits || T.miss[i] > 0) return false;
+  const float mx = T.x[i] - T.x0[i], my = T.y[i] - T.y0[i];
+  if (mx * mx + my * my < L.trk_travel * L.trk_travel) return false;
+  float ux = T.vx[i], uy = T.vy[i];
+  const float sp = sqrtf(ux * ux + uy * uy);
+  if (sp < L.ppl_vmin) return false;
+  if (sp > L.ppl_vmax) { ux *= L.ppl_vmax / sp; uy *= L.ppl_vmax / sp; }
+  *x = T.x[i]; *y = T.y[i]; *vx = ux; *vy = uy;
+  return true;
+}
+
+// 몸통 사각형 둘레 12 점(꼭짓점 · 변 가운데 · 긴 변 ¼)의 막힘 표면까지 거리 최솟값 (m) — 단단한 반지름 안(외접원이 막힘에 걸림)에 들어와 있을 때 실제 몸통 틈
+DEV float lp_body_clear(const EnvCfg& c, const MapDev& m, const LpWin& w, const float* D, float x, float y, float th) {
+  float s, co;
+  dm::sincosf_d(th, &s, &co);
+  const float hl = c.half_len, hw = c.half_wid;
+  const float U[12] = {hl, hl, hl, 0.5f * hl, 0.f, -0.5f * hl, -hl, -hl, -hl, -0.5f * hl, 0.f, 0.5f * hl};
+  const float V[12] = {hw, 0.f, -hw, -hw, -hw, -hw, -hw, 0.f, hw, hw, hw, hw};
+  float best = 1e9f;
+  for (int i = 0; i < 12; ++i) {
+    bool o = false;
+    const float d = lp_dist(c, m, w, D, x + co * U[i] - s * V[i], y + s * U[i] + co * V[i], &o);
+    best = d < best ? d : best;
+  }
+  return best;
 }
 
 // 웨이포인트 꺾은선 (지도 좌표)과 누적 호 길이
@@ -140,7 +325,7 @@ DEV void lp_proj(const LpPath& P, float px, float py, float s_lim, float* s, flo
   if (seg) *seg = bi;
 }
 
-// 지역 계획기 한 번: 쓰면 true (vc · wc = velocity_smoother 앞 목표 명령, *block = 진짜 끼임). 도착(goal_tol 안)·목표 없음·경로 없음이면 false —
+// 지역 계획기 한 번: 쓰면 true (vc · wc = velocity_smoother 앞 목표 명령, *block = 진짜 끼임). 도착(경로 끝 허용 안)·목표 없음·경로 없음이면 false —
 // 아무 상태도 안 바꾸고 부르는 쪽(env.h path_step_a)이 RPP 추종기를 그대로 부른다
 // w_want (있으면): 막힘(*block)일 때도 가장 좋은 궤적이 돌려던 쪽 (그 첫 ω, 거의 0 이면 경로 방향 − 지금 방향) — 막히면 회전(EnvCfg::imm_rot)이 쓸 쪽
 DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* wc_o, int* block, PathWhy* why, float* w_want = nullptr) {
@@ -161,9 +346,12 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     }
   }
   P.total = P.cum[P.n - 1];
+  const float gtol = path_goal_tol(b, env);
+  const bool approach = gtol < c.goal_tol;   // 주행 목표: 끝까지 감속하며 다가감
+  const float gex = P.x[P.n - 1], gey = P.y[P.n - 1];
   {
-    const float gx = P.x[P.n - 1] - px, gy = P.y[P.n - 1] - py;
-    if (sqrtf(gx * gx + gy * gy) <= c.goal_tol) return false;   // 도착: 추종기의 도착 회전
+    const float gx = gex - px, gy = gey - py;
+    if (sqrtf(gx * gx + gy * gy) <= gtol) return false;   // 도착: 추종기의 도착 회전
   }
   const float pv = path_vmax(b, env);
   const float dt = (float)c.substeps * c.dt;
@@ -176,86 +364,50 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
   e.p_i = seg0;
   P.i0 = seg0;
   const float s_lim = s0 + pv * (float)N * dt + 1.f;
-  // 거리 장
-  LpWin w;
-  {
-    float s, co;
-    dm::sincosf_d(pth, &s, &co);
-    w.gx0 = dm::floor_div(px + L.fwd_off * co - m.ox, c.res, c.inv_res) - kLpW / 2;
-    w.gy0 = dm::floor_div(py + L.fwd_off * s - m.oy, c.res, c.inv_res) - kLpW / 2;
-  }
-  uint8_t D[kLpW * kLpW];
-  lp_field(b, e, env, w, D);
-  const float a = 0.5f * c.half_len;
-  const float r0 = sqrtf(a * a + c.half_wid * c.half_wid);
-  float r_h = r0 + L.margin;
-  float r_c = L.center_min;   // 가운데 점 틈 하한 — 위층 후보·계획이 쓰는 "설 수 있는 칸"(반경 0.2 m) 밖으로 안 나가게 (벽에 붙으면 후보 찾기·회전이 막힘)
-  {   // 지금 자세가 단단한 반지름에 붙어 있으면 (안 · 또는 거리 장 한 눈금 q 안 밖) 지금보다 더 가까워지는 것만 충돌로 — 빠져나오게.
-    // 거리 장은 칸 가운데끼리 chamfer 값(눈금 q = 칸 / 3)이라, 막힘을 곁에 두고 나란히 지나가면 실제로는 멀어져도 다음 칸 값이 한 눈금 작아질 수 있다.
-    // 반지름 바로 밖(q 안)에 서 있으면 그 한 눈금 때문에 모든 궤적이 막혀 섰다 (주행 목표 끼임 — reports/obstacle_nav.md 14 절). 그래서 붙어 있을 때는 한 눈금 더
-    // 내려가는 것까지 허용하되, 몸 원은 F = 반지름 − q − 0.005 에서 멈춤 (원 둘 발자국 반지름 r0 위 — 걸음마다 한 눈금씩 파고들지 않게). F 아래에 이미 있으면 옛 규칙 그대로.
-    // 가운데 틈(설 수 있는 칸 하한 — 충돌 아님, 몸은 위 원 둘이 지킴)은 붙어 있으면 늘 지금보다 한 눈금 아래까지 (뜬 판 곁을 나란히 지나갈 때 그 한 눈금에 막혀 섰다)
-    float s, co;
-    dm::sincosf_d(pth, &s, &co);
-    bool o1 = false, o2 = false;
-    const float q = c.res * (1.f / 3.f);
-    const float d0 = dm::minf(lp_dist(c, m, w, D, px + a * co, py + a * s, &o1), lp_dist(c, m, w, D, px - a * co, py - a * s, &o2));
-    if (d0 < r_h + q) r_h = dm::maxf(dm::minf(r_h - q - 0.005f, d0 - 0.005f), dm::minf(r_h, d0 - q - 0.005f));
-    r_h = dm::maxf(0.f, r_h);
-    const float dc = lp_dist(c, m, w, D, px, py, &o1);
-    if (dc < r_c + q) r_c = dm::maxf(0.f, dm::minf(r_c, dc) - q - 0.005f);
-  }
-  // 움직이는 점 (사람): 지금 장에서 로봇 지도가 막힘으로 굳히지 않은 칸(사람이 지나는 바닥 — 한 장 맞아 로그 오즈가 0 을 조금 넘어도)에 맞은 점 ↔
-  // 링의 가장 오래된 장(0.4 s 전)의 같은 꼴 점, 최근접 짝으로 속도. 벽 점과 짝 짓지 않게 옛 점도 같은 거름
-  constexpr int kDyn = 64;
-  float dqx[kDyn], dqy[kDyn], dvx[kDyn], dvy[kDyn];
-  int n_dyn = 0;
-  if (L.ppl) {
-    const int f = kLidarRing - 1;
-    const int so = (e.lid_head - f + kLidarRing) % kLidarRing;
-    const float Dt = (float)f * dt;
-    const auto dyn_ok = [&](float wx, float wy) {
-      int gx, gy;
-      if (cell_of(c, m, wx, wy, &gx, &gy) < 0) return false;
-      const int16_t l = b.lmap[(size_t)env * c.size * c.size + (size_t)gy * c.size + gx];
-      return mdp::cell_class(l) != mdp::kOcc && !cam_lethal(b, env, gx, gy);
-    };
-    float s, co;
-    dm::sincosf_d(pth, &s, &co);
-    const float* Ro = b.lidar_ring + ((size_t)env * kLidarRing + so) * mdp::obs::LIDAR_BINS;
-    const float ofx = e.lid_pose[3 * so], ofy = e.lid_pose[3 * so + 1];
-    float ofs, ofc;
-    dm::sincosf_d(e.lid_pose[3 * so + 2], &ofs, &ofc);
-    for (int k = 0; k < mdp::obs::LIDAR_BINS && n_dyn < kDyn; k += 2) {   // 칸 하나 걸러 (사람 하나에 점 여럿)
-      float bx, by, r;
-      if (!scan_point(b, e, env, k, &bx, &by, &r) || r > 3.f) continue;
-      const float wx = px + (co * bx - s * by), wy = py + (s * bx + co * by);
-      if (!dyn_ok(wx, wy)) continue;
-      float bd = 0.36f, qx = wx, qy = wy;   // 짝 반경 0.6 m (0.4 s · 1.5 m/s)
-      for (int j = 0; j < mdp::obs::LIDAR_BINS; ++j) {
-        const float ro = Ro[j];
-        if (!(ro < c.map_max_range) || ro > 3.5f) continue;
-        const float an = mdp::obs::kLidarMin + ((float)j + 0.5f) * mdp::obs::kLidarBin;
-        float sa, ca;
-        dm::sincosf_d(an, &sa, &ca);
-        const float ox = c.mount_x + ro * ca, oy = c.mount_y + ro * sa;
-        const float ux = ofx + (ofc * ox - ofs * oy), uy = ofy + (ofs * ox + ofc * oy);
-        const float d2 = (ux - wx) * (ux - wx) + (uy - wy) * (uy - wy);
-        if (d2 < bd && dyn_ok(ux, uy)) { bd = d2; qx = ux; qy = uy; }
+  // 먼저 돌기 (RPP rotate_to_heading 꼴): 경로를 따라 lookahead 앞 점(당근) 쪽이 지금 방향에서 rotate_to_heading_min_angle 넘게 벗어나 있으면 제자리 회전 궤적의
+  // 덧비용(w_rot)을 앞으로 가는 궤적에 대신 붙임 — 좁은 곳에서 가장 느린 속도 · 가장 큰 곡률 호로 맴돌며 틈에 줄을 못 맞추던 것 (Webots 7 차 O7 전선 끝 · 문 앞)
+  bool turn_first = false;
+  if (L.turn_first) {
+    const float sc = s0 + c.lookahead;
+    float cx = P.x[P.n - 1], cy = P.y[P.n - 1];
+    for (int i = P.i0; i + 1 < P.n; ++i)
+      if (P.cum[i + 1] >= sc) {
+        const float L2 = P.cum[i + 1] - P.cum[i], t = L2 > 0.f ? (sc - P.cum[i]) / L2 : 0.f, tt = t < 0.f ? 0.f : (t > 1.f ? 1.f : t);
+        cx = P.x[i] + tt * (P.x[i + 1] - P.x[i]);
+        cy = P.y[i] + tt * (P.y[i + 1] - P.y[i]);
+        break;
       }
-      float vx = (wx - qx) / Dt, vy = (wy - qy) / Dt;
-      const float sp = sqrtf(vx * vx + vy * vy);
-      if (sp < L.ppl_vmin) continue;
-      if (sp > L.ppl_vmax) { vx *= L.ppl_vmax / sp; vy *= L.ppl_vmax / sp; }
-      dqx[n_dyn] = wx; dqy[n_dyn] = wy; dvx[n_dyn] = vx; dvy[n_dyn] = vy;
-      ++n_dyn;
-    }
+    turn_first = L.turn_first && dm::absf(dm::wrap_pi(dm::atan2f_d(cy - py, cx - px) - pth)) > c.rot_min_angle;
   }
+  // 거리 장
+  const LpWin w = lp_window(c, m, px, py, pth);
+  float D[kLpW * kLpW];
+  lp_field(b, e, env, w, D);
+  const float r_rot = L.hard_r;               // 단단한 반지름 (가운데 ↔ 막힘 표면) — 몸통 외접원 + margin: 어느 방향이든 제자리에서 돌 수 있음
+  const float r_h = r_rot;                    // 틈 비용이 시작되는 반지름
+  float d0;
+  {
+    bool o = false;
+    d0 = lp_dist(c, m, w, D, px, py, &o);
+  }
+  // 이미 단단한 반지름 안 (사람이 다가옴 · 자세 흔들림 · 새로 본 물체 · 멈추며 미끄러짐): 외접원은 그대로 두고 실제 몸통 틈으로도 봄 — 몸통 둘레가 body_tol 안에서
+  // 처음보다 inside_dip 넘게 줄거나 가운데가 그만큼 더 들어가는 걸음만 충돌 (외접원 기준이면 앞으로 가며 돌아 빠져나오는 첫 걸음도 외접원 거리가 조금 줄어 모두 막힘 —
+  // Webots 7 차 소파 모서리 끼임)
+  const bool inside = d0 < L.hard_r;
+  const float bc0 = inside ? lp_body_clear(c, m, w, D, px, py, pth) : 0.f;
+  // 움직이는 것 (lp_track 이 이번 걸음에 갱신한 추적)
+  float dqx[kTrk], dqy[kTrk], dvx[kTrk], dvy[kTrk];
+  int n_dyn = 0;
+  if (L.ppl)
+    for (int i = 0; i < kTrk; ++i)
+      if (lp_mover(L, e.trk, i, &dqx[n_dyn], &dqy[n_dyn], &dvx[n_dyn], &dvy[n_dyn])) ++n_dyn;
   const int k_hard = (int)(L.ppl_hard_t / dt + 0.5f);
   const float sv = c.a_max * dt, sw = c.alpha_max * dt;
   const int n_lat = L.n_v * L.n_k1 * L.n_k2;
-  const int n_all = n_lat + (L.rot_on ? 2 : 0);
-  // 제자리 회전 둘: 추종기와 같은 RPP 회전 검사(패딩 발자국을 돌려 지도·깊이 층 막힘 — hier_path.h path_imminent)에 걸리면 뺌 (원 둘 근사는 벽에 붙어 돌 때 모서리를 놓침)
+  const int n_rot = L.rot_on ? 2 : 0;
+  const int n_hold = (L.ppl_hold && n_dyn > 0) ? 1 : 0;   // 섬 (추적한 사람이 있을 때만 — 없으면 늘 막힘 · 회전 복구가 맡음)
+  const int n_all = n_lat + n_rot + n_hold;
+  // 제자리 회전 둘: 추종기와 같은 RPP 회전 검사(패딩 발자국을 돌려 지도·깊이 층 막힘 — hier_path.h path_imminent)에 걸리면 뺌
   bool rot_bad[2] = {false, false};
   if (L.rot_on) {
     rot_bad[0] = path_imminent(b, e, env, 0.f, c.rot_w, 1e9f);
@@ -264,12 +416,12 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
   float best = 3e38f, b_vc = 0.f, b_wc = 0.f, b_k1 = 0.f, b_clr = 0.f, b_vt = 0.f;
   int b_idx = -1, b_coll = -1;
   for (int idx = 0; idx < n_all; ++idx) {
-    const bool rot = idx >= n_lat;
+    const bool rot = idx >= n_lat && idx < n_lat + n_rot, hold = idx >= n_lat + n_rot;
     float vt = 0.f, k1 = 0.f, k2 = 0.f, wr = 0.f;
     if (rot) {
       if (rot_bad[idx - n_lat]) continue;
       wr = idx == n_lat ? c.rot_w : -c.rot_w;
-    } else {
+    } else if (!hold) {
       const int iv = idx / (L.n_k1 * L.n_k2), r = idx % (L.n_k1 * L.n_k2);
       vt = dm::minf(L.v[iv], pv);
       k1 = L.k1[r / L.n_k2];
@@ -277,20 +429,24 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     }
     float x = px, y = py, th = pth;
     float vs = e.vs, ws = e.ws, vp = e.cmd_v, wp = e.cmd_w;
-    float vsum = 0.f, clr = 0.f, devs = 0.f, pcost = 0.f, f_vc = 0.f, f_wc = 0.f;
+    float vsum = 0.f, clr = 0.f, devs = 0.f, pcost = 0.f, f_vc = 0.f, f_wc = 0.f, dprev = d0;
     int coll = -1, steps = 0;
     for (int k = 0; k < N; ++k) {
       // 목표 명령 → velocity_smoother (path_step_b 와 같은 식)
       float vtk, wtk;
-      if (rot) {
+      if (rot || hold) {
         vtk = 0.f;
         wtk = wr;
       } else {
         vtk = vt;
+        bool o = false;
         if (L.slow_dist > 0.f) {   // 막힘 곁 감속 (RPP use_cost_regulated_linear_velocity_scaling 꼴 — 센서가 못 본 낮은·높은 가구 곁을 천천히): 가운데 틈 / slow_dist 배
-          bool o = false;
-          const float dcen = lp_dist(c, m, w, D, x, y, &o);
-          if (dcen < L.slow_dist) vtk = dm::minf(vtk, dm::maxf(L.slow_min, pv * dcen / L.slow_dist));
+          const float g = lp_dist(c, m, w, D, x, y, &o);
+          if (g < L.slow_dist) vtk = dm::minf(vtk, dm::maxf(L.slow_min, pv * dm::maxf(0.f, g) / L.slow_dist));
+        }
+        if (approach && c.approach_dist > 0.f) {   // 경로 끝 감속 (RPP approach scaling — 주행 목표만)
+          const float dg = sqrtf((gex - x) * (gex - x) + (gey - y) * (gey - y));
+          if (dg < c.approach_dist) vtk = dm::minf(vtk, dm::maxf(c.approach_min_v, pv * dg / c.approach_dist));
         }
         const float kap = k < L.k_switch ? k1 : k2;
         const float vn = vs + dm::maxf(-sv, dm::minf(sv, dm::maxf(-c.path_v, dm::minf(c.path_v, vtk)) - vs));
@@ -298,7 +454,7 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
         wtk = dm::maxf(-c.w_max, dm::minf(c.w_max, wtk));
       }
       if (k == 0) { f_vc = vtk; f_wc = wtk; }
-      const float vt2 = dm::maxf(-c.path_v, dm::minf(c.path_v, vtk));
+      const float vt2 = dm::maxf(0.f, dm::minf(c.path_v, vtk));
       const float dv = vt2 - vs, dw = wtk - ws;
       vs = vs + (dv > sv ? sv : (dv < -sv ? -sv : dv));
       ws = ws + (dw > sw ? sw : (dw < -sw ? -sw : dw));
@@ -310,12 +466,17 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
       float s, co;
       dm::sincosf_d(th + 0.5f * wb * dt, &s, &co);
       const float nx = x + vb * co * dt, ny = y + vb * s * dt, nth = th + wb * dt;
-      dm::sincosf_d(nth, &s, &co);
       bool out = false;
-      const float d = dm::minf(lp_dist(c, m, w, D, nx + a * co, ny + a * s, &out), lp_dist(c, m, w, D, nx - a * co, ny - a * s, &out));
+      const float d = lp_dist(c, m, w, D, nx, ny, &out);
       if (out) break;   // 창 밖: 그 앞까지로 셈
-      if (d < r_h || lp_dist(c, m, w, D, nx, ny, &out) < r_c) { coll = k; break; }
-      if (n_dyn > 0) {   // 움직이는 점 예측 자리 (걸음 k 끝 시각)
+      if (inside && d < r_rot) {   // 안에서: 몸통 틈(body_tol 안일 때)이나 가운데 거리가 처음보다 inside_dip 넘게 줄면 충돌 — 돌며 빠져나오는 호의 잠깐 줄어듦만 허용
+        // (몸통 틈만 보면 몸통 폭은 들어가지만 돌 수 없는 좁은 틈으로 계속 밀고 들어가 끼였음 — Webots 7 차 O7 소파 · 상자 사이 0.35 m. 걸음마다 줄지 않음으로 보면
+        //  자세 추정이 0.14 m 어긋나 몸통이 지도 막힘에 겹친 채 시작한 끼인 자세 재현(S0)에서 모서리가 처음 걸음에 조금 더 들어가 모든 궤적이 막혔음)
+        const float bc = lp_body_clear(c, m, w, D, nx, ny, nth);
+        if ((bc < L.body_tol && bc < bc0 - L.inside_dip) || d < d0 - L.inside_dip) { coll = k; break; }
+      } else if (d < r_rot && d < dprev) { coll = k; break; }   // 제자리 회전 반지름 안으로 · 또는 그 안에서 더 가까이 (멀어지거나 같은 거리는 됨)
+      dprev = d < dprev ? d : dprev;
+      if (n_dyn > 0) {   // 움직이는 것 예측 중심 (걸음 k 끝 시각)
         const float tk = (float)(k + 1) * dt;
         float dmin2 = 1e9f;
         for (int q = 0; q < n_dyn; ++q) {
@@ -332,8 +493,8 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
       y = ny;
       th = nth;
       vsum += vb;
-      const float q = dm::maxf(0.f, r_h + L.r_soft - d) / L.r_soft;
-      clr += q * q;
+      const float qd = dm::maxf(0.f, r_h + L.r_soft - d) / L.r_soft;
+      clr += qd * qd;
       {   // 걸음마다 경로 옆 거리 (경로를 크게 벗어나 도는 호보다 제자리 회전 뒤 경로 위로 — 경로가 아는 막힘에서 가장 넓은 길)
         float sk, lk, tk;
         lp_proj(P, x, y, s_lim, &sk, &lk, &tk, nullptr);
@@ -350,34 +511,66 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     const float dev = dm::maxf(0.f, late - L.dev_free);
     cost += L.w_dev * (dev * dev + devs / (float)N);
     if (f_wc * e.ws < 0.f && dm::absf(e.ws) > 0.1f) cost += L.w_flip;   // 도는 쪽 뒤집기 (제자리에서 좌우로 떨기 막기)
-    {
+    if (!hold) {
       float s, co;
       dm::sincosf_d(dm::wrap_pi(th - tane), &s, &co);
       cost += L.w_head * (1.f - co);
     }
     cost += L.w_clr * clr / (float)N + L.w_ppl * pcost / (float)N;
-    if (rot) cost += L.w_rot;
-    else if (e.lp_n > 0) cost += L.w_hys * dm::absf(k1 - e.lp_k1);
+    if (rot) cost += turn_first ? 0.f : L.w_rot;   // 제자리 회전 덧비용 — 먼저 돌기면 앞으로 가는 궤적(섬 제외)에 대신
+    else if (!hold) cost += (turn_first ? L.w_rot : 0.f) + (e.lp_n > 0 ? L.w_hys * dm::absf(k1 - e.lp_k1) : 0.f);
     if (cost < best) {
       best = cost;
       b_idx = idx;
       b_vc = f_vc;
       b_wc = f_wc;
-      b_k1 = rot ? 0.f : k1;
+      b_k1 = (rot || hold) ? 0.f : k1;
       b_coll = coll;
       b_clr = steps > 0 ? clr / (float)steps : 0.f;
       b_vt = vt;
     }
   }
-  const bool rot = b_idx >= n_lat;
+  const bool rot = b_idx >= n_lat && b_idx < n_lat + n_rot;
   *block = (b_coll >= 0 && b_coll < L.block_steps) ? 1 : 0;
   *vc_o = *block ? 0.f : b_vc;
   *wc_o = *block ? 0.f : b_wc;
   if (w_want) *w_want = dm::absf(b_wc) > 1e-3f ? b_wc : dm::wrap_pi(tan0 - pth);
   e.lp_k1 = b_k1;
   e.lp_n = 1;
+  if (b.lp_viz && b_idx >= 0) {   // 보기용: 고른 궤적을 다시 굴림 (같은 식 — 첫 명령만이 아니라 지평 전체 자취)
+    float* V = b.lp_viz;
+    V[0] = 0.f;
+    const bool hold = b_idx >= n_lat + n_rot;
+    float vt = 0.f, k1 = 0.f, k2 = 0.f, wr = 0.f;
+    if (rot) wr = b_idx == n_lat ? c.rot_w : -c.rot_w;
+    else if (!hold) {
+      const int iv = b_idx / (L.n_k1 * L.n_k2), r = b_idx % (L.n_k1 * L.n_k2);
+      vt = dm::minf(L.v[iv], pv);
+      k1 = L.k1[r / L.n_k2];
+      k2 = L.k2[r % L.n_k2];
+    }
+    float x = px, y = py, th = pth, vs = e.vs, ws = e.ws, vp = e.cmd_v, wp = e.cmd_w;
+    for (int k = 0; k < N && (b_coll < 0 || k < b_coll); ++k) {
+      const float vtk = (rot || hold) ? 0.f : vt;
+      const float kap = k < L.k_switch ? k1 : k2;
+      const float vn = vs + dm::maxf(-sv, dm::minf(sv, vtk - vs));
+      float wtk = (rot || hold) ? wr : ((c.drive.n_tg > 0) ? vn * kap / dm::maxf(turn_gain(c.drive, vn), 0.05f) : vn * kap);
+      wtk = dm::maxf(-c.w_max, dm::minf(c.w_max, wtk));
+      const float dv = vtk - vs, dw = wtk - ws;
+      vs = vs + (dv > sv ? sv : (dv < -sv ? -sv : dv));
+      ws = ws + (dw > sw ? sw : (dw < -sw ? -sw : dw));
+      const float vb = L.lag_mix * vs + (1.f - L.lag_mix) * vp, wb = turn_gain(c.drive, vb) * (L.lag_mix * ws + (1.f - L.lag_mix) * wp);
+      vp = vs; wp = ws;
+      float s, co;
+      dm::sincosf_d(th + 0.5f * wb * dt, &s, &co);
+      x += vb * co * dt; y += vb * s * dt; th += wb * dt;
+      const int n = (int)V[0];
+      V[1 + 2 * n] = x; V[2 + 2 * n] = y;
+      V[0] = (float)(n + 1);
+    }
+  }
   if (why) {
-    const float gx = P.x[P.n - 1] - px, gy = P.y[P.n - 1] - py;
+    const float gx = gex - px, gy = gey - py;
     why->kind = rot ? kWhyRot : kWhyGo;
     why->bind = b_vt >= 0.9f * pv ? kLowFull : (b_clr > 0.f ? kLowCost : kLowCurv);
     why->vc = *vc_o;

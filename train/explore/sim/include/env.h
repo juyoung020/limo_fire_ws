@@ -169,6 +169,9 @@ struct EnvCfg {
   float spin_v;        // 그때 앞 속도 (m/s, action.path.turn_drive_v)
   int32_t rough_wait;  // 위층 '대충 다 앎' 끝: 후보 0 · 남은 덩어리 모두 구멍·버림이 이 걸음 이어지면 끝 (action.path.rough_done_wait s — scripts/low_explore_ctl.h rough_steps).
                        //   0 = close_idle_s (10 s, 옛 동작)
+  // 깊이 층 낮은 띠 (2026-11-21 7 차, env.yaml camera_obstacles.low_band): cam_low_h 아래 점은 센서에서 수평 cam_low_range 안만 표시 (바닥 위 전선 —
+  // 먼 바닥 깊이 · 숙임 오차 거름). 0 = 옛 동작 (녹화 판 9 이하). 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 10)
+  float cam_low_h, cam_low_range;
 };
 
 // 칸 격자 비트 (MapDev::grid, World::grid — env_host.cpp build_world)
@@ -255,6 +258,7 @@ struct EnvState {
   int32_t p_blk_win, p_blk_pad;   // 지난 판정 뒤 걸음 수 (막힘 판정 창 — EnvCfg::rec_win) · 8 바이트 맞춤
   float lp_k1;                     // 지역 계획기가 지난 걸음에 고른 앞 곡률 (떨림 막기 항 — local_planner.h)
   int32_t lp_n;                    // 0 = 아직 고른 적 없음 (판 시작)
+  LpTracks trk;                    // 지역 계획기가 추적하는 움직이는 것 (local_planner.h lp_track — 라이다·깊이 점 군집 중심 등속 칼만)
   int32_t p_bl_cell[kRecBl], p_bl_until[kRecBl];   // 포기한 목표 칸 (−1 없음)·포기 끝 걸음 — 고리 (p_gaveup % kRecBl 자리에 새로)
   // 판 끝 뒤 멈춤 (EnvCfg::end_hold — 녹화용): 1 이면 판이 끝났고 리셋 없이 서 있는 중. 명령은 0, 판 끝 판정 없음 (리셋이 0 으로)
   int32_t halt, pad_halt;
@@ -350,6 +354,11 @@ struct EnvBatch {
   LowCmd* lowcmd;
   // 아래층 걸음 길 (low_rl 일 때만, 아니면 nullptr — include/low_task.h): 걸음 사이 값 [env]
   LowRl* lowrl;
+  // 지역 계획기가 고른 궤적 (보기용, 실물 노드만 — 없으면 nullptr): [0] = 점 수 n, 뒤로 (x, y) n 개 (지도 좌표, kLpN 까지)
+  float* lp_viz;
+  // 사람 추적 점 거름 (실물 노드 주행 목표만 — 없으면 nullptr): [size²] 1 = 저장 지도가 빈 칸으로 아는 칸(막힘 둘레 한 칸 밖). 있으면 lp_track 이 로봇 지도 대신 이것으로
+  // 거름 — 같은 길을 오가는 사람 칸은 로봇 지도에서 막힘으로 올라 추적에서 빠졌음 (Webots 7 차)
+  const uint8_t* trk_mask;
 };
 
 #include "people_sim.h"   // 사람 동작 (EnvState·MapDev 뒤)
@@ -515,6 +524,10 @@ DEV void reset_state(const EnvBatch& b, EnvState& e) {
   e.p_blk_win = e.p_blk_pad = 0;
   e.lp_k1 = 0.f;
   e.lp_n = 0;
+  for (int i = 0; i < kTrk; ++i) {
+    e.trk.x[i] = e.trk.y[i] = e.trk.vx[i] = e.trk.vy[i] = e.trk.p0[i] = e.trk.p1[i] = e.trk.p2[i] = e.trk.x0[i] = e.trk.y0[i] = 0.f;
+    e.trk.hit[i] = e.trk.miss[i] = 0;
+  }
   for (int i = 0; i < kRecBl; ++i) { e.p_bl_cell[i] = -1; e.p_bl_until[i] = 0; }
   people_reset(b, e);   // 사람 놓기 (로봇 자세·world_seed 뒤)
 }
@@ -642,6 +655,7 @@ struct PathStep {
 DEV void path_step_a(const EnvBatch& b, EnvState& e, int env, const PathPre* pre, PathStep& s) {
   s.lp_block = 0;
   s.lp_w = 0.f;
+  lp_track(b, e, env);   // 움직이는 것 추적 (지역 계획기 · predict_moving 을 켰을 때만 — 걸음마다)
   // 지역 계획기 (EnvCfg::lp — 켰을 때만): 쓰면 RPP 추종기·RPP 충돌 검사 대신 (계획기가 궤적마다 충돌을 봄). 도착·목표 없음·경로 없음은 추종기 그대로
   const bool lp = b.cfg.lp.on && lp_follow(b, e, env, &s.vc, &s.wc, &s.lp_block, b.low ? &s.why : nullptr, &s.lp_w);
   if (lp) s.cd = 1e9f;
@@ -657,8 +671,8 @@ DEV void path_step_b(const EnvBatch& b, EnvState& e, int env, bool imm, const Pa
   e.p_blk_win += 1;   // 막힘 판정 창 (hier_path.h path_recovery)
   // RPP 충돌 검사 (hier_path.h path_imminent): 걸리면 Nav2 BT 복구의 BackUp 처럼 물러남 (뒤도 막히면 섬)
   if (e.p_rec > 0) {   // 복구 물러나기 (hier_path.h "복구" — Nav2 BT BackUp): 추종기 대신. 뒤가 막히면 그만
-    // 물러나기를 시킨 쪽이 있으면 recovery.backup(rec_nobk)과 상관없이 물러남: rec_nobk 이면 path_recovery 는 p_rec 를 안 켜므로 탐사에서는 이 가지가 안 돎 —
-    // 켜는 것은 실물 노드 주행 목표의 끼임 복구(RobotEnv::start_backup)뿐. 예전에는 여기서도 rec_nobk 를 봐서 그 물러나기가 한 걸음도 안 움직였다 (reports/obstacle_nav.md 14 절)
+    // p_rec 를 켜는 것은 path_recovery 뿐이고 rec_nobk(recovery.backup false — 탐사 기본)면 안 켬 → 이 가지가 안 돎. 실물 노드 주행 목표가 시키던 물러나기
+    // (6 차 RobotEnv::start_backup)는 7 차에서 뺐다 — 뒤로 가는 명령 없음 (reports/obstacle_nav.md 15 절)
     e.p_rec -= 1;
     s.bkind = 1;
     vc = path_backup_ok(b, e, env, 0.1f) ? -c.path_backup_v : 0.f;

@@ -61,6 +61,7 @@ struct LowCmd {
   float vmax = 0.f;      // 추종기 속도 한도 (m/s, 0 = path_v 그대로)
   int32_t face = -1;     // 목표가 없거나 닿았을 때 이 칸 쪽으로 제자리에서 돌아 섬 (−1 = 예전처럼 rot_w 로 돎)
   float w_idle = 0.f;    // 목표 없을 때(face −1) 제자리 회전 ω (rad/s, 부호 = 방향, 0 = rot_w) — 놓친 사람을 천천히 둘러 찾기
+  float goal_tol = 0.f;  // 경로 끝 도착 허용 (m, 0 = nav2 xy_goal_tolerance 그대로). 주행 목표는 작게 — 지역 계획기가 감속하며 끝까지 다가감 (구석 붙기)
 };
 
 // 판 누적 (환경마다 하나)

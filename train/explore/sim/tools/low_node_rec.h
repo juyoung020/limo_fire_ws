@@ -36,7 +36,7 @@
 
 namespace lowrec {
 constexpr int32_t kMagic = 0x4E574F4C;   // "LOWN"
-constexpr int32_t kVersion = 9;
+constexpr int32_t kVersion = 10;
 // 판 5 꼴 EnvHostCfg (1616 바이트) — 판 6 에서 지운 칸 [시작, 끝) 바이트: finish_declare · max_delay … goal_margin. 나머지는 차례·크기 그대로라 이 자리만 빼면 지금 구조체
 constexpr size_t kV5Size = 1616;
 constexpr std::pair<size_t, size_t> kV5Gone[] = {{788, 792}, {868, 900}};
@@ -57,12 +57,25 @@ constexpr size_t kV6Size = v5_kept();
 constexpr size_t kV7Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, rec_win), kV7Len = sizeof(int32_t);   // EnvCfg::rec_win
 constexpr size_t kV7Size = kV6Size + kV7Len;
 // 판 8 에서 더한 칸 (판 8 꼴 안 자리 = offsetof — EnvCfg 끝에 붙여 앞 칸들은 판 7 과 같은 자리)
-constexpr size_t kV8Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, lp), kV8Len = sizeof(sim::LpCfg);   // EnvCfg::lp
+// 판 8 · 9 꼴 LpCfg (2026-11-21 7 차 전 — 판 10 에서 center_min 을 빼고 추적 칸을 더함). 판 9 → 10 은 이름이 같은 칸을 옮기고 새 칸은 0 (추적 끔과 같음)
+struct LpCfgV9 {
+  int32_t on, n_steps, k_switch, block_steps, rot_on, bumper_scaled, mon_real_w, n_v, n_k1, n_k2;
+  float v[sim::kLpV], k1[sim::kLpK1], k2[sim::kLpK2];
+  int32_t ring, ppl;
+  float ppl_r, ppl_hard_t, ppl_vmin, ppl_vmax, w_ppl, ring_range, slow_dist, slow_min, lag_mix, center_min, margin, r_soft, fwd_off;
+  float w_prog, w_v, w_dev, dev_free, w_head, w_clr, w_hys, w_rot, w_flip;
+};
+static_assert(sizeof(LpCfgV9) == 264, "판 9 LpCfg 꼴");
+constexpr size_t kV8Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, lp), kV8Len = sizeof(LpCfgV9);   // EnvCfg::lp (판 8 · 9 꼴)
 constexpr size_t kV8Size = kV7Size + kV8Len;
-// 판 9 에서 더한 칸 (lp 바로 뒤 — 판 9 꼴 안 자리 = offsetof, 앞 칸들은 판 8 과 같은 자리)
-constexpr size_t kV9Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, rec_nobk), kV9Len = 6 * sizeof(int32_t);   // EnvCfg::rec_nobk · imm_rot · rec_abort · spin_free · spin_v · rough_wait
-static_assert(kV9Off == kV8Off + kV8Len, "판 9 칸은 lp 바로 뒤");
-static_assert(kV8Size + kV9Len == sizeof(sim::EnvHostCfg),
+// 판 9 에서 더한 칸 (lp 바로 뒤 — 판 9 꼴 안 자리 kV8Off + kV8Len, 앞 칸들은 판 8 과 같은 자리)
+constexpr size_t kV9Off = kV8Off + kV8Len, kV9Len = 6 * sizeof(int32_t);   // EnvCfg::rec_nobk · imm_rot · rec_abort · spin_free · spin_v · rough_wait
+constexpr size_t kV9Size = kV8Size + kV9Len;
+// 판 10: lp 가 지금 꼴(sizeof(LpCfg)), EnvCfg 끝(rough_wait 뒤)에 cam_low_h · cam_low_range
+constexpr size_t kV10Lp = sizeof(sim::LpCfg), kV10Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, cam_low_h), kV10Len = 2 * sizeof(float);
+static_assert(offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, rec_nobk) == kV8Off + kV10Lp, "판 9 칸은 lp 바로 뒤");
+static_assert(kV10Off == kV8Off + kV10Lp + kV9Len, "판 10 칸은 rough_wait 바로 뒤");
+static_assert(kV9Size - kV8Len + kV10Lp + kV10Len == sizeof(sim::EnvHostCfg),
               "EnvHostCfg 가 바뀜 — 녹화 판 번호(kVersion)를 올리고 옛 판을 새 구조체로 옮기는 길을 Reader 에 더할 것");
 using Window = limo_fire_explore::RobotEnv::Window;
 // 'A' 사건의 아래층 목적지: 0 없음 · 1 세계 좌표 (x, y) · 2 판 1 녹화 — 지도 자세 기준 (x = 거리 m, y = 방향 rad, 그 걸음 지도 자세에서 셈)
@@ -142,7 +155,7 @@ class Reader {
     if (hd[1] >= 2 && hd[1] <= kVersion) {
       int32_t sz[3];
       r(sz, sizeof(sz));
-      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
+      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 9 ? kV9Size : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
       if (sz[0] != (int32_t)want || sz[1] != (int32_t)sizeof(limo_fire_explore::Proprio) || sz[2] != (int32_t)sizeof(Window))
         throw std::runtime_error("구조체 크기가 녹화와 다름 (소스 판이 다름?)");
       version = hd[1];
@@ -288,10 +301,38 @@ class Reader {
       std::memcpy(d, v7.data(), kV8Off);
       std::memcpy(d + kV8Off + kV8Len, v7.data() + kV8Off, kV7Size - kV8Off);
     }
-    uint8_t* d = reinterpret_cast<uint8_t*>(&hc);   // 판 9 칸(rec_nobk … rough_wait) 자리에 0 — 옛 동작(물러남)
-    std::memcpy(d, v8.data(), kV9Off);
-    std::memset(d + kV9Off, 0, kV9Len);
-    std::memcpy(d + kV9Off + kV9Len, v8.data() + kV9Off, kV8Size - kV9Off);
+    std::vector<uint8_t> v9(kV9Size, 0);
+    if (ver == 9) {
+      std::memcpy(v9.data(), src, kV9Size);
+    } else {
+      uint8_t* d = v9.data();   // 판 9 칸(rec_nobk … rough_wait) 자리에 0 — 옛 동작(물러남)
+      std::memcpy(d, v8.data(), kV9Off);
+      std::memset(d + kV9Off, 0, kV9Len);
+      std::memcpy(d + kV9Off + kV9Len, v8.data() + kV9Off, kV8Size - kV9Off);
+    }
+    from_v9(v9.data());
+  }
+  // 판 9 꼴 바이트 → 지금 구조체: lp 를 이름대로 옮기고(새 칸 0 — 추적 끔), 판 10 칸(cam_low_h · cam_low_range) 0 = 옛 동작
+  void from_v9(const uint8_t* src) {
+    uint8_t* d = reinterpret_cast<uint8_t*>(&hc);
+    std::memset(d, 0, sizeof(hc));
+    std::memcpy(d, src, kV8Off);
+    LpCfgV9 o;
+    std::memcpy(&o, src + kV8Off, sizeof(o));
+    sim::LpCfg& L = hc.cfg.lp;
+    L.on = o.on; L.n_steps = o.n_steps; L.k_switch = o.k_switch; L.block_steps = o.block_steps; L.rot_on = o.rot_on; L.bumper_scaled = o.bumper_scaled;
+    L.mon_real_w = o.mon_real_w; L.n_v = o.n_v; L.n_k1 = o.n_k1; L.n_k2 = o.n_k2;
+    std::memcpy(L.v, o.v, sizeof(o.v)); std::memcpy(L.k1, o.k1, sizeof(o.k1)); std::memcpy(L.k2, o.k2, sizeof(o.k2));
+    L.ring = o.ring; L.ppl = o.ppl; L.ppl_r = o.ppl_r; L.ppl_hard_t = o.ppl_hard_t; L.ppl_vmin = o.ppl_vmin; L.ppl_vmax = o.ppl_vmax; L.w_ppl = o.w_ppl;
+    L.ring_range = o.ring_range; L.slow_dist = o.slow_dist; L.slow_min = o.slow_min; L.lag_mix = o.lag_mix; L.margin = o.margin; L.r_soft = o.r_soft;
+    L.body_tol = 0.f;
+    L.inside_dip = 0.f;
+    L.turn_first = 0;
+    L.hard_r = std::sqrt(hc.cfg.half_len * hc.cfg.half_len + hc.cfg.half_wid * hc.cfg.half_wid) + o.margin;   // 판 10 칸 (env_cfg.cpp 와 같은 식)
+    L.fwd_off = o.fwd_off; L.w_prog = o.w_prog; L.w_v = o.w_v; L.w_dev = o.w_dev; L.dev_free = o.dev_free; L.w_head = o.w_head; L.w_clr = o.w_clr;
+    L.w_hys = o.w_hys; L.w_rot = o.w_rot; L.w_flip = o.w_flip;
+    std::memcpy(d + kV8Off + kV10Lp, src + kV9Off, kV9Len);
+    std::memcpy(d + kV10Off + kV10Len, src + kV9Off + kV9Len, kV9Size - kV9Off - kV9Len);
   }
   // 판 ver(≤ 5) 꼴 → 판 6 꼴 바이트 (d, kV6Size)
   void from_v5(const uint8_t* src, int ver, uint8_t* d) {

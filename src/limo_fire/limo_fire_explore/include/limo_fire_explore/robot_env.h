@@ -101,12 +101,21 @@ class RobotEnv {
   int prime_map(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, int free_thresh, int16_t l_occ, int16_t l_free);
   // 저장 지도 벽(값 ≥ occ_thresh) 둘레 r m 안 칸 표 (wall_ring) — mask_cam_wall 이 씀. r ≤ 0 이면 표를 지움
   void set_wall_ring(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, float r);
+  // 벽 둘레 · 라이다 막힘 둘레 지움은 **라이다 면 높이 칸이 켜진 표시만** 지운다 (lidar_bits — 라이다가 보는 높이에 걸친 물체의 번짐). 라이다 면 밖에만 있는 표시
+  // (탁자 상판 · 선반 밑처럼 매달린 것, 바닥 전선 · 낮은 상자)는 라이다가 모르므로 그대로 둔다 (reports/obstacle_nav.md 15 절)
   // 깊이 카메라 층에서 wall_ring 칸의 표시를 지움 (그 벽은 라이다·저장 지도가 이미 앎 — 자세 흔들림으로 문틈으로 번진 깊이 표시를 걷어냄). 지운 칸 수
   int mask_cam_wall();
-  // 지도 점(x, y 차례로 n 개)이 든 칸의 깊이 카메라 층 표시를 지움 (바닥이 보인 칸 — 주행 목표 모드). 지운 칸 수
-  int clear_cam_cells(const float* xy, int n);
+  // 지도 점(x, y 차례로 n 개 — 바닥이 보인 점)이 든 칸의 깊이 층 표시를 지움 (주행 목표 모드). 바닥에 닿은 표시(라이다 면 아래 높이 칸이 켜짐)만,
+  // 같은 장의 띠 안 점(keep, nk 개 — 지금 보이는 물체)이 든 칸은 빼고. 지운 칸 수
+  int clear_cam_cells(const float* xy, int n, const float* keep = nullptr, int nk = 0);
   // 로봇 지도 막힘 칸(라이다가 이미 앎) 둘레 r m 안의 깊이 층 표시를 지움 — 로봇에서 win m 안만. 지운 칸 수
   int mask_cam_near_occ(float r, float win);
+  uint8_t lidar_bits() const;
+  // 지금 라이다 장의 빔이 지나간 칸(맞은 칸 앞까지, range m 안)에서 라이다 면 높이 칸이 켜진 깊이 표시를 지움 — 그 높이에 물체가 있으면 라이다가 맞았어야 함
+  // (지나간 사람 다리 자취 · 번짐). 라이다 면 밖에만 있는 표시(매달린 상판 · 바닥 전선 · 낮은 상자)는 그대로. 주행 목표 모드. 지운 칸 수
+  int clear_cam_by_lidar(float range);
+  // 원판(가운데 xy n 개, 반지름 r m) 안 깊이 표시를 지움 — 같은 장의 띠 안 점(keep, nk 개)이 든 칸은 빼고. 추적한 사람이 지나간 자리(사람 자취) 걷어내기. 지운 칸 수
+  int clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk);
   // 이번 걸음 아래층 명령(low_act) 앞에 깊이 열 점(cpts — 지역 계획기 거리 장 · 충돌 감시가 같이 씀) 뒤에 덧붙일 점 (지도 좌표 x, y 차례로 n 개).
   // 초음파 메아리 자리를 넣음. low_prepare 뒤 · low_act 앞에 부름. 깊이 층이 꺼져 있으면(cpts 없음) 아무것도 안 함 — 넣은 점 수를 돌려줌
   int add_points(const float* xy, int n);
@@ -116,12 +125,24 @@ class RobotEnv {
   void force_replan() { lowrl_[0].tgt_seen = -2; }
   // 경로 무게 경계(EnvCfg::path_r_mid — 막힘까지 이 거리 안 칸 무게 3, 그 밖 팽창 반경까지 2)를 바꿈. 주행 목표 동안만 (탐사는 env.yaml 값)
   void set_weight_mid(float r) { b_.cfg.path_r_mid = r; }
-  // 복구 물러나기 시작 (env.h path_step — Nav2 BT BackUp 과 같은 걸음, 뒤가 막히면 그만). 막힘 판정 셈은 처음부터
-  void start_backup() {
-    e_.p_rec = b_.cfg.rec_backup_steps;
-    e_.p_blk = 0;
-    e_.p_blk_now = 0;
-  }
+  // 지역 계획기 "그 자리 섬" 궤적 (EnvCfg::lp.ppl_hold — 추적한 사람이 있을 때 비켜 선 뒤 기다림). 주행 목표 동안만 켬 (탐사는 env.yaml 값)
+  void set_people_hold(bool on) { b_.cfg.lp.ppl_hold = on ? 1 : 0; }
+  // 지역 계획기 "먼저 돌기" (EnvCfg::lp.turn_first — 당근이 90° 넘게 벗어나면 제자리 회전 먼저). 주행 목표 동안만 켬 (탐사는 env.yaml 값)
+  void set_turn_first(bool on) { b_.cfg.lp.turn_first = on ? 1 : 0; }
+  // 사람 추적 점 거름을 저장 지도로 (/map 값 0 ~ 100, −1 모름): 빈 칸(≤ free_thresh)이고 margin m 안에 막힘(≥ occ_thresh)이 없는 칸만 (EnvBatch::trk_mask).
+  // on false 면 끔 (로봇 지도로 거름 — 탐사와 같음)
+  void set_track_mask(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, int free_thresh, float margin, bool on);
+  // 지역 계획기 속도 · 틈 비용 무게 · 막힘 곁 감속 거리 (EnvCfg::lp.w_v · w_clr · slow_dist). 주행 목표 동안만 바꿈 (탐사는 env.yaml 값 — 탐사 표준 묶음으로 맞춘 값)
+  void set_lp_speed(float w_v, float w_clr, float slow_dist) { b_.cfg.lp.w_v = w_v; b_.cfg.lp.w_clr = w_clr; b_.cfg.lp.slow_dist = slow_dist; }
+  // 목표 칸이 막혔을 때 받아들이는 먼 허용 (EnvCfg::path_goal_far — env.yaml goal_far_tolerance). 주행 목표 동안 노드 도착 판정(nav_arrive_far_m)과 같게
+  void set_goal_far(float r) { b_.cfg.path_goal_far = r; }
+  // 경로 미리 보기: 로봇에서 경로를 따라 from ~ dist m 사이 경로 칸 둘레 계획 반경 안에 막힘(지도 · 약한 막힘 · 깊이 층 — path_lethal)이 새로 생겼나.
+  // 생겼으면 노드가 다음 계획을 기다리지 않고 바로 다시 짬 (깊이로 본 낮은·매달린 물체 앞에서 가까이 가기 전에 돌아감)
+  bool path_ahead_blocked(float from, float dist) const;
+  // 지역 계획기가 고른 궤적 (보기용): on 이면 low_act 마다 lp_viz() 에 [n, x0, y0, …]
+  void set_lp_viz(bool on) { lp_viz_.assign(on ? 1 + 2 * sim::kLpN : 0, 0.f); b_.lp_viz = on ? lp_viz_.data() : nullptr; }
+  const float* lp_viz() const { return b_.lp_viz; }
+  const sim::LpTracks& tracks() const { return e_.trk; }
 
   // 걸음마다 계층형 후보 8 칸(cand() · cand_cur())을 셀지 — 시뮬 기준선 위층 fuel · slot0 만 씀 (low_explore_check · low_explore_replay — 노드는 끔). 끄면 빈 칸(−1).
   // 기본 켬 (시뮬과 같은 후보 — low_explore_check 가 비트 비교)
@@ -149,7 +170,9 @@ class RobotEnv {
   std::vector<int16_t> lmap_;
   std::vector<uint32_t> marks_, trail_;
   std::vector<uint8_t> depth_, cvox_, cldep_, wall_ring_;
-  std::vector<float> ring_, cpts_;
+  std::vector<float> ring_, cpts_, lp_viz_;
+  std::vector<int> keep_cells_;
+  std::vector<uint8_t> trk_mask_;
   std::vector<int32_t> done_buf_, cand_, cand_cur_;
   std::vector<sim::EpInfo> ep_;
   // 아래층 걸음 길 (env_host.cpp 가 cfg.low_rl 일 때 잡는 칸과 같은 것)

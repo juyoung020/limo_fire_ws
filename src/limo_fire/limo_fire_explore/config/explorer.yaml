@@ -85,6 +85,13 @@
     con_stall: 2
     con_acc: 15.0
     record: ""                # 비우지 않으면 입력·명령 녹화 (꼴은 train/explore/sim/tools/low_node_rec.h — low_explore_replay · node_stats 로 다시 돌림)
-    # 주행 목표 서버 (/explore/navigate_to_pose): 끼여 못 간 자리(이 거리 m 안)에서 다음 목표가 오면 계획 전에 먼저 물러남 (0 = 끔).
-    # 같은 끼임으로 다음 목표들이 8 s 만에 줄줄이 못 가던 것 (reports/obstacle_nav.md 14 절)
-    nav_same_spot_m: 0.15
+    # 주행 목표 서버 (/explore/navigate_to_pose, 7 차 — 뒤로 안 감, reports/obstacle_nav.md 15 절). 나머지 nav_* 기본은 explorer_node.cpp 주석
+    nav_reach_m: 0.05         # 받아들이는 띠: 허용(nav_arrive_m 0.25) 안에서도 이만큼까지 감속하며 다가감 (구석 붙기)
+    nav_band_s: 1.0           #   이 동안 nav_band_gain_m(0.01) 더 못 가까워지면 끝
+    nav_check_s: 0.2          # 경로 미리 보기 주기 (s) — 경로 앞 nav_check_from_m ~ nav_check_dist_m 가 새로 막혔으면 바로 다시 계획
+    nav_check_dist_m: 2.0
+    nav_people_hold: true     # 주행 목표 동안 사람 길에서 비켜 선 뒤 기다리는 궤적 켬 (탐사는 env.yaml predict_moving.hold — 끔)
+    nav_turn_first: true      # 주행 목표 동안 경로 쪽이 90° 넘게 벗어나면 제자리 회전 먼저 (탐사는 env.yaml local_planner.turn_first — 끔)
+    viz: true                 # 계획 지도 · 경로 · 궤적 · 발자국 발행 (/explore/plan_map · plan_path · lp_traj · footprint — limo_fire.rviz "우리 회피·탐사")
+    viz_period_s: 0.5         # 지도 · 경로 주기 (궤적 · 발자국은 걸음마다). Jetson 부하가 크면 늘리거나 viz false
+    viz_range_m: 4.0          # 계획 지도는 로봇 둘레 이 반경만

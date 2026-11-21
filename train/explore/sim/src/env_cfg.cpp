@@ -156,7 +156,7 @@ EnvHostCfg load_env_cfg(const std::string& path) {
     c.cam_on = c.cam_nz = 0;
     c.cam_every = 0;
     c.cam_lw = c.cam_lh = 0;
-    c.cam_min_h = c.cam_max_h = c.cam_obs_range = c.cam_ray_range = 0.f;
+    c.cam_min_h = c.cam_max_h = c.cam_obs_range = c.cam_ray_range = c.cam_low_h = c.cam_low_range = 0.f;
     if (const YAML::Node co = ap["camera_obstacles"]) {
       c.cam_on = co["enabled"].as<bool>() ? 1 : 0;
       c.cam_every = co["update_every_step"] && co["update_every_step"].as<bool>() ? 1 : 0;
@@ -172,6 +172,15 @@ EnvHostCfg load_env_cfg(const std::string& path) {
       c.cam_nz = co["z_voxels"].as<int>();
       c.cam_obs_range = co["obstacle_max_range"].as<float>();
       c.cam_ray_range = co["raytrace_max_range"].as<float>();
+      // 낮은 띠 (바닥 위 전선·문턱 — 7 차): 이 높이 아래 점은 센서에서 수평 max_range 안일 때만 표시 (깊이 오차·숙임 오차가 거리에 따라 커져 먼 바닥이 찍히지 않게).
+      // 절이 없으면 띠 아래 끝 전체를 같은 거리로 (옛 동작)
+      c.cam_low_h = c.cam_min_h;
+      c.cam_low_range = c.cam_obs_range;
+      if (const YAML::Node lb = co["low_band"]) {
+        c.cam_low_h = lb["below"].as<float>();
+        c.cam_low_range = lb["max_range"].as<float>();
+        if (c.cam_low_h < c.cam_min_h || !(c.cam_low_range > 0.f)) throw std::runtime_error(path + ": camera_obstacles.low_band (below ≥ min_obstacle_height, max_range > 0)");
+      }
       if (c.cam_nz < 1 || c.cam_nz > 8 || !(c.cam_max_h > c.cam_min_h))
         throw std::runtime_error(path + ": camera_obstacles (z_voxels 1~8, max_obstacle_height > min_obstacle_height)");
     }
@@ -252,11 +261,28 @@ EnvHostCfg load_env_cfg(const std::string& path) {
         L.ppl_vmin = pp["speed_min"].as<float>();
         L.ppl_vmax = pp["speed_max"].as<float>();
         L.w_ppl = pp["weight"].as<float>();
+        L.ppl_hold = pp["hold"] && pp["hold"].as<bool>() ? 1 : 0;
+        const YAML::Node tk = pp["tracker"];
+        if (!tk) throw std::runtime_error(path + ": local_planner.predict_moving.tracker 절이 없음");
+        L.trk_gap = tk["cluster_gap"].as<float>();
+        L.trk_wmax = tk["cluster_max_width"].as<float>();
+        L.trk_range = tk["range"].as<float>();
+        L.trk_gate = tk["gate"].as<float>();
+        L.trk_q = tk["accel_noise"].as<float>();
+        L.trk_r = tk["meas_noise"].as<float>();
+        L.trk_v0 = tk["init_speed_var"].as<float>();
+        L.trk_travel = tk["min_travel"].as<float>();
+        L.trk_hits = tk["confirm_hits"].as<int>();
+        L.trk_miss = tk["drop_misses"].as<int>();
+        if (!(L.trk_gap > 0.f) || !(L.trk_gate > 0.f) || !(L.trk_r > 0.f) || L.trk_hits < 1 || L.trk_miss < 1)
+          throw std::runtime_error(path + ": predict_moving.tracker (cluster_gap · gate · meas_noise > 0, confirm_hits · drop_misses ≥ 1)");
       }
       L.slow_dist = lp["slow_dist"].as<float>();
       L.slow_min = lp["slow_min"].as<float>();
       L.margin = lp["margin"].as<float>();
-      L.center_min = lp["center_clear"].as<float>();
+      L.body_tol = lp["inside_body_clear"].as<float>();
+      L.inside_dip = lp["inside_dip"].as<float>();
+      L.turn_first = lp["turn_first"] && lp["turn_first"].as<bool>() ? 1 : 0;
       L.r_soft = lp["soft_dist"].as<float>();
       L.fwd_off = lp["window_forward"].as<float>();
       const YAML::Node wt = lp["weights"];
@@ -273,6 +299,10 @@ EnvHostCfg load_env_cfg(const std::string& path) {
         throw std::runtime_error(path + ": local_planner (horizon 1~" + std::to_string(kLpN) + " 걸음, soft_dist > 0, lag_mix 0~1)");
     }
     if (const char* g = std::getenv("SIM_LOCAL_PLANNER")) c.lp.on = (g[0] == '1' && c.lp.n_steps > 0) ? 1 : 0;
+    {   // 단단한 반지름 = 제자리 회전 반지름 (몸통 외접원) + margin — local_planner.h 불변 조건. SIM_LP_HARD_R 로 덮어 견줌 (실험용)
+      c.lp.hard_r = std::sqrt(c.half_len * c.half_len + c.half_wid * c.half_wid) + c.lp.margin;
+      if (const char* g = std::getenv("SIM_LP_HARD_R")) c.lp.hard_r = std::stof(g);
+    }
   }
 
   // 섀시 구동 (drive.h) · 바닥 재질

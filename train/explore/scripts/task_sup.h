@@ -30,6 +30,12 @@ struct Params {
   float fail_ttl_s = 120.f;     // 실패한 물체를 후보에서 빼는 시간 (s)
   float fail_r = 0.5f;          // 실패한 물체 자리에서 이 안의 같은 클래스 물체도 뺌 (m — 지도 번호가 바뀌어도)
   float instr_limit_s = 300.f;  // 지시 하나 시간 한도 (s, 0 = 끔) — 넘으면 "못 찾음"
+  // 받아들이는 띠 (주행 목표 — 구석 붙기, 2026-11-21): band_s > 0 이면 arrive_m 안(또는 경로 끝 arrive_far_m 안)에 들어와도 바로 끝내지 않고 더 다가가다가
+  // reach_m 안이거나 · 아래층이 경로 끝에 닿았거나(at_end) · band_s 동안 band_gain_m 더 못 가까워지면 끝 (Nav2 goal checker + RPP approach scaling 꼴 —
+  // 허용 반경은 "서는 곳"이 아니라 "받아들이는 곳"). 0 = 옛 동작 (들어오는 순간 끝)
+  float band_s = 0.f;
+  float band_gain_m = 0.01f;
+  float reach_m = 0.05f;
 };
 
 enum Ev : int { kNone = 0, kArrived = 1, kFailed = 2 };
@@ -43,6 +49,7 @@ class Goto {
     label_ = label; oid_ = oid; cls_ = cls;
     gx_ = gx; gy_ = gy; face_ = face; fx_ = fx; fy_ = fy;
     best_ = 1e9f; t_best_ = t; t_nopath_ = -1;
+    band_ = false; band_best_ = 1e9f; t_band_ = t;
   }
   void cancel() { on_ = false; facing_ = false; }
   bool active() const { return on_; }
@@ -64,7 +71,12 @@ class Goto {
       return kNone;
     }
     const float d = std::hypot(gx_ - rx, gy_ - ry);
-    if (d <= p_.arrive_m || (at_end && d <= p_.arrive_far_m)) {
+    if (p_.band_s > 0.f && (band_ || d <= p_.arrive_m || (at_end && d <= p_.arrive_far_m))) {   // 받아들이는 띠: 더 다가가다 멈춘 뒤 끝
+      if (!band_) { band_ = true; band_best_ = d; t_band_ = t; }
+      if (d < band_best_ - p_.band_gain_m) { band_best_ = d; t_band_ = t; }
+      if (!(d <= p_.reach_m || at_end || t - t_band_ > p_.band_s)) return kNone;
+    }
+    if (band_ || d <= p_.arrive_m || (at_end && d <= p_.arrive_far_m)) {
       if (!face_) { on_ = false; why_ = "arrived"; return kArrived; }
       facing_ = true;
       t_face_ = t;
@@ -92,8 +104,9 @@ class Goto {
   Params p_;
   bool on_ = false, facing_ = false, face_ = false;
   std::string label_, oid_, cls_;
-  float gx_ = 0, gy_ = 0, fx_ = 0, fy_ = 0, best_ = 1e9f;
-  double t_best_ = 0, t_nopath_ = -1, t_face_ = 0;
+  float gx_ = 0, gy_ = 0, fx_ = 0, fy_ = 0, best_ = 1e9f, band_best_ = 1e9f;
+  double t_best_ = 0, t_nopath_ = -1, t_face_ = 0, t_band_ = 0;
+  bool band_ = false;
   const char* why_ = "";
 };
 

@@ -187,7 +187,7 @@ DEV void cam_pixel(const EnvBatch& b, const EnvState& e, int env, int i, int pha
   int hcx, hcy;
   const int hit = cell_of(c, m, wx, wy, &hcx, &hcy);
   if (phase == 1) {
-    if (hit >= 0 && lh <= c.cam_obs_range) op(hit, (uint8_t)(1u << kv));
+    if (hit >= 0 && lh <= c.cam_obs_range && (bz >= c.cam_low_h || lh <= c.cam_low_range)) op(hit, (uint8_t)(1u << kv));
     return;
   }
   // 지우기: 수평 반 칸 간격 표본 (Nav2 clearVoxelLineInMap 의 3 차원 Bresenham 자리 — 표본이 건너뛴 칸은 안 지움 = 덜 지움 쪽)
@@ -240,6 +240,7 @@ DEV void cam_column(const EnvBatch& b, const EnvState& e, int env, int col) {
       if (!cam_point_grid(c, cam_depth(b, env)[i], i, &bx, &by, &bz) || cam_voxel(c, bz) < 0) continue;
       const float hx = bx - c.cam_x, hy = by - c.cam_y, l2 = hx * hx + hy * hy;
       if (l2 > c.cam_obs_range * c.cam_obs_range || !(l2 < best)) continue;
+      if (bz < c.cam_low_h && l2 > c.cam_low_range * c.cam_low_range) continue;   // 낮은 띠는 가까이만 (cam_pixel 표시와 같은 규칙)
       best = l2;
       bx0 = bx;
       by0 = by;
@@ -715,6 +716,11 @@ DEV float path_vmax(const EnvBatch& b, int env) {
   const float v = b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].vmax : 0.f;
   return v > 0.f ? dm::minf(v, b.cfg.path_v) : b.cfg.path_v;
 }
+// 경로 끝 도착 허용 (LowCmd::goal_tol — 주행 목표가 작게 줌, 없으면 nav2 xy_goal_tolerance)
+DEV float path_goal_tol(const EnvBatch& b, int env) {
+  const float t = b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].goal_tol : 0.f;
+  return t > 0.f ? t : b.cfg.goal_tol;
+}
 DEV int path_face(const EnvBatch& b, int env) { return b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].face : -1; }
 // 목표 없음·도착 때 ω: face 칸이 있으면 그쪽으로 돌아 섬 (남은 각 < face_tol 이면 0, 아니면 2·각을 [face_w_min, rot_w] 로), 없으면 w_idle (0 = rot_w — 예전)
 DEV float path_idle_w(const EnvBatch& b, const EnvState& e, int env) {
@@ -796,7 +802,7 @@ DEV void path_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float
   if (carrot_o) *carrot_o = d_car;
   // 도착: 다음 결정까지 제자리 회전 — 라이다가 뒤 140° 를 못 봐서(sensor_model.yaml fov 220°) 목표 덩어리가 로봇 뒤·발밑에 남는 일이 많다
   // (2026-11-08 규칙 정책 시험: 서 있기만 하면 0 번 후보가 거리 0 인 채로 안 풀려 128 판 모두 진행 없음 실패)
-  if (d_goal <= c.goal_tol) {   // (모름 칸까지 막힘으로 보면 판 시작의 뒤쪽 모름 때문에 영영 안 돌아 128 판 모두 정체 — 지도 막힘만 봄)
+  if (d_goal <= path_goal_tol(b, env)) {   // (모름 칸까지 막힘으로 보면 판 시작의 뒤쪽 모름 때문에 영영 안 돌아 128 판 모두 정체 — 지도 막힘만 봄)
     if (c.spin_free && path_face(b, env) < 0) path_arc_turn(b, e, env, 1.f, vc_o, wc_o);   // 서서 돌지 않고 작은 원
     else if (!(pre ? pre->arr_hit != 0 : path_imminent(b, e, env, 0.f, c.rot_w, 1e9f))) *wc_o = path_face(b, env) >= 0 ? path_idle_w(b, e, env) : c.rot_w;
     if (why) { why->kind = *wc_o != 0.f ? kWhyArrive : kWhyArriveStop; why->bind = kLowFull; why->vc = 0.f; why->err = 0.f; why->d_goal = d_goal; }

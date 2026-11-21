@@ -21,16 +21,32 @@ struct LpCfg {
   int32_t n_v, n_k1, n_k2;
   float v[kLpV], k1[kLpK1], k2[kLpK2];   // 목표 속도 (m/s) · 곡률 (1/m)
   int32_t ring;          // 1 = 직전 라이다 장들(0.1~0.4 s 전)도 거리 장에 (뒤 사각)
-  int32_t ppl;           // 1 = 움직이는 점 등속 예측 (지도가 빈 칸으로 아는 곳에 맞은 지금 장 점 ↔ 가장 오래된 링 장 점 최근접 짝 → 속도)
-  float ppl_r, ppl_hard_t, ppl_vmin, ppl_vmax, w_ppl;   // 예측 점까지 가운데 틈 하한 (m) · 그 안이면 충돌로 보는 시간 (s, 넘으면 비용) · 움직임 문턱·상한 (m/s) · 비용 무게
+  int32_t ppl;           // 1 = 움직이는 것(사람) 추적·등속 예측: 지금 라이다·깊이 열 점(로봇 지도 막힘 칸 밖)을 군집으로 묶어 중심을 등속 칼만 필터로 추적 (lp_track)
+  float ppl_r, ppl_hard_t, ppl_vmin, ppl_vmax, w_ppl;   // 예측 중심까지 로봇 가운데 틈 하한 (m) · 그 안이면 충돌로 보는 시간 (s, 넘으면 비용) · 움직임 문턱·상한 (m/s) · 비용 무게
+  int32_t ppl_hold;      // 1 = 추적한 사람이 있으면 "그 자리 섬" 궤적도 묶음에 (사람 길에서 비켜 선 뒤 기다림 — 서 있는 자리가 예측 길 위면 그 궤적이 충돌)
+  // 군집·추적 (lp_track): 점 사이 trk_gap 안이면 한 군집, 군집 폭 ≤ trk_wmax, 센서에서 trk_range 안 점만. 연결: 예측 중심 ↔ 군집 중심 trk_gate 안 가까운 짝부터.
+  // 칼만: 가속 잡음 trk_q ((m/s²)²) · 측정 잡음 trk_r (m, 군집 중심 흔들림) · 처음 속도 분산 trk_v0 ((m/s)²), trk_hits 번 맞으면 믿음, trk_miss 걸음 못 맞으면 지움
+  // 움직임으로 믿는 조건: 처음 잡힌 자리에서 trk_travel 넘게 옮김 (지도에 없는 멈춘 물체는 보는 쪽이 바뀌면 군집 중심이 물체 크기 안에서만 흔들림)
+  float trk_gap, trk_wmax, trk_range, trk_gate, trk_q, trk_r, trk_v0, trk_travel;
+  int32_t trk_hits, trk_miss;
   float ring_range;      // 그 장들에서 이 거리(센서에서 m) 안 점만
   float slow_dist, slow_min;   // 막힘 곁 감속: 가운데 틈 < slow_dist 면 목표 속도 ≤ max(slow_min, path_v · 틈 / slow_dist). slow_dist 0 = 끔
   float lag_mix;         // 몸통 속도 = lag_mix · 새 명령 + (1 − lag_mix) · 지난 몸통 (한 걸음 늦게 적용 — 섀시 지연 60–80 ms + 1 차)
-  float center_min;      // 가운데 점에서 막힘까지 하한 (m) — 설 수 있는 칸 안에 머묾
-  float margin;          // 단단한 충돌: 원 둘 발자국 반지름 + margin
+  int32_t turn_first;    // 1 = 당근 쪽이 rotate_to_heading_min_angle 넘게 벗어나면 제자리 회전 먼저 (RPP 꼴 — 회전 덧비용을 앞으로 가는 궤적에)
+  float body_tol;        // 이미 단단한 반지름 안일 때: 몸통 둘레 틈이 이 안에서 줄어드는 걸음만 충돌 (m)
+  float inside_dip;      // 그때 가운데 ↔ 막힘 거리가 지금보다 이만큼 넘게 줄면 충돌 (m — 돌아 빠져나오는 호의 잠깐 줄어듦만 허용)
+  float hard_r;          // 단단한 반지름 (호스트가 셈 = 몸통 외접원 + margin, env_cfg.cpp)
+  float margin;          // 단단한 충돌: 로봇 가운데 ↔ 막힘 표면 < 몸통 외접원 + margin — 어느 자세든 제자리에서 돌 수 있는 곳에만 섬
   float r_soft;          // 틈 비용 거리 (m, 단단한 반지름 위로 더)
   float fwd_off;         // 거리 장 창 가운데를 로봇 앞으로 미는 거리 (m)
   float w_prog, w_v, w_dev, dev_free, w_head, w_clr, w_hys, w_rot, w_flip;
+};
+
+// 추적한 움직이는 것 (local_planner.h lp_track — EnvState::trk). hit 0 = 빈 칸. 칼만 공분산은 x · y 축이 같은 꼴이라 한 벌 (p0 위치 · p1 섞임 · p2 속도)
+constexpr int kTrk = 8;
+struct LpTracks {
+  float x[kTrk], y[kTrk], vx[kTrk], vy[kTrk], p0[kTrk], p1[kTrk], p2[kTrk], x0[kTrk], y0[kTrk];   // x0 · y0: 처음 잡힌 자리
+  int32_t hit[kTrk], miss[kTrk];
 };
 
 }  // namespace sim
