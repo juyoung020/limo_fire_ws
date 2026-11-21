@@ -278,6 +278,18 @@ Visualization Manager:
             Reliability Policy: Reliable
             Value: /explore/footprint
           Value: true
+        - Class: rviz_default_plugins/MarkerArray
+          Enabled: true
+          Name: 사람 추적·예측 (탐사 노드)
+          Namespaces:
+            {}
+          Topic:
+            Depth: 5
+            Durability Policy: Volatile
+            History Policy: Keep Last
+            Reliability Policy: Reliable
+            Value: /explore/people
+          Value: true
       Enabled: true
       Name: 우리 회피·탐사
     - Alpha: 1

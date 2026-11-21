@@ -107,7 +107,7 @@ class RobotEnv {
   int mask_cam_wall();
   // 지도 점(x, y 차례로 n 개 — 바닥이 보인 점)이 든 칸의 깊이 층 표시를 지움 (주행 목표 모드). 바닥에 닿은 표시(라이다 면 아래 높이 칸이 켜짐)만,
   // 같은 장의 띠 안 점(keep, nk 개 — 지금 보이는 물체)이 든 칸은 빼고. 지운 칸 수
-  int clear_cam_cells(const float* xy, int n, const float* keep = nullptr, int nk = 0);
+  int clear_cam_cells(const float* xy, int n, const float* keep = nullptr, int nk = 0, int min_n = 1);   // min_n: 칸에 바닥 점이 이만큼 있어야 지움
   // 로봇 지도 막힘 칸(라이다가 이미 앎) 둘레 r m 안의 깊이 층 표시를 지움 — 로봇에서 win m 안만. 지운 칸 수
   int mask_cam_near_occ(float r, float win);
   uint8_t lidar_bits() const;
@@ -132,6 +132,14 @@ class RobotEnv {
   // 사람 추적 점 거름을 저장 지도로 (/map 값 0 ~ 100, −1 모름): 빈 칸(≤ free_thresh)이고 margin m 안에 막힘(≥ occ_thresh)이 없는 칸만 (EnvBatch::trk_mask).
   // on false 면 끔 (로봇 지도로 거름 — 탐사와 같음)
   void set_track_mask(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, int free_thresh, float margin, bool on);
+  // 추적 점 거름에서 오래 맞은 칸을 뺌 (8 차): 칸마다 "라이다 점이 맞은 시간"을 시간 상수 tau_s 로 잊으며 쌓아 thr_s 넘으면(둘레 한 칸까지) 멈춘 물체로 — 저장 지도에 없는
+  // 벤치 · 책상 다리가 보는 쪽에 따라 한 추적으로 모여 움직이는 것처럼 잡히던 것. 디딘 발(2 s 쯤)이나 지나가는 사람은 thr_s 에 못 미침. set_track_mask 뒤 걸음마다
+  // from_lmap: 탐사 모드 — 저장 지도 거름 대신 로봇 지도 규칙(lp_track 기본과 같음)을 바탕으로 걸음마다 다시 그림
+  void update_track_persist(float tau_s, float thr_s, float range, bool from_lmap = false);
+  void clear_track_mask() { b_.trk_mask = nullptr; }
+  // 지도 틀이 Δ 만큼 바뀜 (odom 에 붙은 점: p' = R(dth) p + (dx, dy)) — 로봇 둘레 radius 안 깊이 층 표시 · 사람 추적을 옮김 (8 차, 지역 층을 odom 틀로 두는 것과 같은 뜻).
+  // 돌려줌: 값이 바뀐 칸 수
+  int shift_local(double dx, double dy, double dth, float radius);
   // 지역 계획기 속도 · 틈 비용 무게 · 막힘 곁 감속 거리 (EnvCfg::lp.w_v · w_clr · slow_dist). 주행 목표 동안만 바꿈 (탐사는 env.yaml 값 — 탐사 표준 묶음으로 맞춘 값)
   void set_lp_speed(float w_v, float w_clr, float slow_dist) { b_.cfg.lp.w_v = w_v; b_.cfg.lp.w_clr = w_clr; b_.cfg.lp.slow_dist = slow_dist; }
   // 목표 칸이 막혔을 때 받아들이는 먼 허용 (EnvCfg::path_goal_far — env.yaml goal_far_tolerance). 주행 목표 동안 노드 도착 판정(nav_arrive_far_m)과 같게
@@ -172,7 +180,10 @@ class RobotEnv {
   std::vector<uint8_t> depth_, cvox_, cldep_, wall_ring_;
   std::vector<float> ring_, cpts_, lp_viz_;
   std::vector<int> keep_cells_;
-  std::vector<uint8_t> trk_mask_;
+  std::vector<uint8_t> trk_mask_, trk_base_, trk_hit_;
+  std::vector<int> clear_cells_;
+  std::vector<uint8_t> shift_buf_;
+  std::vector<float> trk_pers_;
   std::vector<int32_t> done_buf_, cand_, cand_cur_;
   std::vector<sim::EpInfo> ep_;
   // 아래층 걸음 길 (env_host.cpp 가 cfg.low_rl 일 때 잡는 칸과 같은 것)

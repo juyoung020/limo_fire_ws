@@ -335,7 +335,105 @@ void RobotEnv::set_track_mask(const int8_t* occ, int w, int h, float res, float 
           if ((float)(dx * dx + dy * dy) * c.res * c.res <= margin * margin + 1e-6f) ok = !occ_cell[(size_t)(cy + dy) * m_.gw + cx + dx];
       trk_mask_[(size_t)cy * c.size + cx] = ok ? 1 : 0;
     }
+  trk_base_ = trk_mask_;
+  trk_pers_.assign((size_t)c.size * c.size, 0.f);
   b_.trk_mask = trk_mask_.data();
+}
+
+int RobotEnv::shift_local(double dx, double dy, double dth, float radius) {
+  // 지도 틀 바뀜 Δ (옛 지도 좌표 → 새 지도 좌표, odom 에 붙은 점 기준): p' = R(dth) p + (dx, dy). 깊이 층 표시를 로봇 둘레 radius 안에서 옮겨 그림 (가까운 칸 값 — 칸 반 넘게
+  // 옮길 때만 부르므로 흐려짐은 칸 하나 안), 사람 추적 자리 · 속도 · 기억도 같이. 로봇 지도(라이다)는 장마다 새로 보므로 그대로
+  const sim::EnvCfg& c = b_.cfg;
+  const double co = std::cos(dth), sn = std::sin(dth);
+  const auto fwd = [&](double x, double y, double* ox, double* oy) { *ox = co * x - sn * y + dx; *oy = sn * x + co * y + dy; };
+  int moved = 0;
+  if (!cvox_.empty()) {
+    const float px = e_.x + e_.ex, py = e_.y + e_.ey;
+    const int R = (int)std::ceil(radius / c.res);
+    int rcx, rcy;
+    sim::cell_of(c, m_, px, py, &rcx, &rcy);
+    const int x0 = std::max(0, rcx - R), x1 = std::min(m_.gw - 1, rcx + R), y0 = std::max(0, rcy - R), y1 = std::min(m_.gh - 1, rcy + R);
+    if (x1 >= x0 && y1 >= y0) {
+      const int W = x1 - x0 + 1, H = y1 - y0 + 1;
+      shift_buf_.assign((size_t)W * H, 0);
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {   // 새 칸 가운데 ← 옛 자리 Δ⁻¹
+          const double wx = m_.ox + (x + 0.5) * c.res - dx, wy = m_.oy + (y + 0.5) * c.res - dy;
+          const double sx = co * wx + sn * wy, sy = -sn * wx + co * wy;
+          const int ux = (int)std::floor((sx - m_.ox) / c.res), uy = (int)std::floor((sy - m_.oy) / c.res);
+          uint8_t v = 0;
+          if (ux >= 0 && uy >= 0 && ux < m_.gw && uy < m_.gh) v = cvox_[(size_t)uy * c.size + ux];
+          shift_buf_[(size_t)(y - y0) * W + (x - x0)] = v;
+        }
+      for (int y = y0; y <= y1; ++y)
+        for (int x = x0; x <= x1; ++x) {
+          uint8_t& d = cvox_[(size_t)y * c.size + x];
+          const uint8_t v = shift_buf_[(size_t)(y - y0) * W + (x - x0)];
+          moved += d != v;
+          d = v;
+        }
+      keep_.valid = false;
+    }
+  }
+  sim::LpTracks& T = e_.trk;
+  for (int i = 0; i < sim::kTrk; ++i) {
+    if (T.hit[i] <= 0) continue;
+    double a, b;
+    fwd(T.x[i], T.y[i], &a, &b); T.x[i] = (float)a; T.y[i] = (float)b;
+    fwd(T.x0[i], T.y0[i], &a, &b); T.x0[i] = (float)a; T.y0[i] = (float)b;
+    const float vx = T.vx[i], vy = T.vy[i];
+    T.vx[i] = (float)(co * vx - sn * vy); T.vy[i] = (float)(sn * vx + co * vy);
+  }
+  return moved;
+}
+
+void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool from_lmap) {
+  if (!(tau_s > 0.f) || !(thr_s > 0.f)) return;
+  const sim::EnvCfg& c = b_.cfg;
+  if (from_lmap) {   // 탐사 모드 (저장 지도 거름 없음): 바탕 = lp_track 의 로봇 지도 규칙 (빈 칸 · 둘레 8 칸 막힘 없음) — 그 위에 오래 맞은 칸 빼기
+    if (trk_base_.size() != (size_t)c.size * c.size) trk_base_.assign((size_t)c.size * c.size, 0);
+    if (trk_mask_.size() != (size_t)c.size * c.size) trk_mask_.assign((size_t)c.size * c.size, 0);
+    if (trk_pers_.size() != (size_t)c.size * c.size) trk_pers_.assign((size_t)c.size * c.size, 0.f);
+    for (int cy = 1; cy + 1 < m_.gh; ++cy)
+      for (int cx = 1; cx + 1 < m_.gw; ++cx) {
+        const int16_t l = lmap_[(size_t)cy * c.size + cx];
+        bool ok = l != mdp::kUnknownL && l <= 0;
+        for (int dy = -1; dy <= 1 && ok; ++dy)
+          for (int dx = -1; dx <= 1 && ok; ++dx) ok = mdp::cell_class(lmap_[(size_t)(cy + dy) * c.size + cx + dx]) != mdp::kOcc;
+        trk_base_[(size_t)cy * c.size + cx] = ok ? 1 : 0;
+      }
+    b_.trk_mask = trk_mask_.data();
+  }
+  if (!b_.trk_mask) return;
+  const float dt = (float)c.substeps * c.dt, decay = std::exp(-dt / tau_s);
+  // 이번 장 라이다 점이 맞은 칸 (지도 자세 — lp_track 과 같은 점)
+  std::vector<uint8_t>& hit = trk_hit_;
+  hit.assign((size_t)c.size * c.size, 0);
+  const float px = e_.x + e_.ex, py = e_.y + e_.ey, th = e_.th + e_.eth, sn = std::sin(th), co = std::cos(th);
+  for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
+    float x, y, r;
+    if (!sim::scan_point(b_, e_, 0, k, &x, &y, &r) || r > range) continue;
+    int gx, gy;
+    if (sim::cell_of(c, m_, px + co * x - sn * y, py + sn * x + co * y, &gx, &gy) < 0) continue;
+    hit[(size_t)gy * c.size + gx] = 1;
+  }
+  for (int cy = 0; cy < m_.gh; ++cy)
+    for (int cx = 0; cx < m_.gw; ++cx) {
+      const size_t i = (size_t)cy * c.size + cx;
+      trk_pers_[i] = trk_pers_[i] * decay + (hit[i] ? dt : 0.f);
+    }
+  // 오래 맞은 칸(둘레 한 칸까지)은 추적 점에서 뺌 — 지도에 없는 멈춘 물체 (벤치 · 책상 다리)
+  for (int cy = 0; cy < m_.gh; ++cy)
+    for (int cx = 0; cx < m_.gw; ++cx) {
+      const size_t i = (size_t)cy * c.size + cx;
+      bool pers = false;
+      for (int dy = -1; dy <= 1 && !pers; ++dy)
+        for (int dx = -1; dx <= 1 && !pers; ++dx) {
+          const int u = cx + dx, v = cy + dy;
+          if (u >= 0 && v >= 0 && u < m_.gw && v < m_.gh && trk_pers_[(size_t)v * c.size + u] >= thr_s) pers = true;
+        }
+      trk_mask_[i] = (trk_base_[i] && !pers) ? 1 : 0;
+    }
 }
 
 int RobotEnv::mask_cam_wall() {
@@ -372,7 +470,7 @@ int RobotEnv::mask_cam_near_occ(float r, float win) {
   return n;
 }
 
-int RobotEnv::clear_cam_cells(const float* xy, int n, const float* keep, int nk) {
+int RobotEnv::clear_cam_cells(const float* xy, int n, const float* keep, int nk, int min_n) {
   if (cvox_.empty()) return 0;
   const sim::EnvCfg& c = b_.cfg;
   uint8_t ground = 0;   // 라이다 면 아래 높이 칸 (바닥에 닿은 것 — 다리 · 상자 · 번짐)
@@ -388,10 +486,20 @@ int RobotEnv::clear_cam_cells(const float* xy, int n, const float* keep, int nk)
     if (ci >= 0) keep_cells_.push_back(ci);
   }
   std::sort(keep_cells_.begin(), keep_cells_.end());
-  int k = 0;
+  // 칸마다 바닥 점 수 — min_n 개 넘게 보인 칸만 지움 (8 차: 검은 호스 곁 바닥 점 한두 개가 호스 칸을 지우던 것)
+  clear_cells_.clear();
   for (int i = 0; i < n; ++i) {
     const int ci = cell(xy[2 * i], xy[2 * i + 1]);
-    if (ci < 0) continue;
+    if (ci >= 0) clear_cells_.push_back(ci);
+  }
+  std::sort(clear_cells_.begin(), clear_cells_.end());
+  int k = 0;
+  for (size_t i = 0; i < clear_cells_.size();) {
+    size_t j = i;
+    while (j < clear_cells_.size() && clear_cells_[j] == clear_cells_[i]) ++j;
+    const int ci = clear_cells_[i], cnt = (int)(j - i);
+    i = j;
+    if (cnt < min_n) continue;
     uint8_t& v = cvox_[(size_t)ci];
     if (!(v & ground) || std::binary_search(keep_cells_.begin(), keep_cells_.end(), ci)) continue;
     v = 0;

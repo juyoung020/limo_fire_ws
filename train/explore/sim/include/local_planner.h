@@ -511,7 +511,8 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     const float dev = dm::maxf(0.f, late - L.dev_free);
     cost += L.w_dev * (dev * dev + devs / (float)N);
     if (f_wc * e.ws < 0.f && dm::absf(e.ws) > 0.1f) cost += L.w_flip;   // 도는 쪽 뒤집기 (제자리에서 좌우로 떨기 막기)
-    if (!hold) {
+    {   // 끝 방향 비용 — 섬 궤적도 (8 차: 빼 두면 먼저 돌기로 앞 궤적에 회전 덧비용이 붙을 때 섬이 늘 이겨 경로 쪽으로 안 돌고 30 s 넘게 섰음 —
+      // Webots 순찰 nav8 Q8_r4, 사람이 추적되는 동안 섬 궤적이 늘 묶음에 있으면 드러남)
       float s, co;
       dm::sincosf_d(dm::wrap_pi(th - tane), &s, &co);
       cost += L.w_head * (1.f - co);
