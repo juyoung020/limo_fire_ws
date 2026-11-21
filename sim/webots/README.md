@@ -21,6 +21,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 | `limo_fire_world` | 5 × 10 m | 교수님 `limo_world.wbt`(아파트 방) 복사본 |
 | `limo_fire_obstacles` | 9 × 5 m | 장애물 회피 시험 (2026-11-20): 방 둘 · 문 0.70 m + 문 앞 상자 · 가구 사이 0.90 m · 라이다 밑 낮은 상자 · 뜬 판 · 막다른 칸 · 구석 · 걷는 사람. 정답 물체는 사람만. 저장 지도는 형상에서 바로 그림(지도에 없는 것 뺌) |
 | `limo_fire_obstacles_ext` | 9 × 5 m | `limo_fire_obstacles` + 매달린 책상(상판 0.20 ~ 0.24 m, 다리 사이로 라이다가 지나감) · 바닥 전선 지름 3 cm(피해야 함)·1 cm(넘어가도 됨) (2026-11-21, 우리 회피 7 차). 저장 지도는 `limo_fire_obstacles` 그대로 (더한 것은 지도에 없음) |
+| `limo_fire_obstacles_nav2depth` | 9 × 5 m | 깊이 장애물 층 시험 (2026-11-21): `limo_fire_obstacles` 에 라이다가 다리 사이로 지나가는 뜬 책상(판 0.20 ~ 0.24 m) · 지름 3 cm 전선(피해야 함) · 1 cm 전선(넘어가야 함)을 더함. 저장 지도는 원본 것 그대로 |
 
 맵마다 YOLO 7 클래스(불·연기·소화기·유도등·사람·문·계단)를 모두 놓았다.
 

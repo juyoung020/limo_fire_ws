@@ -1,9 +1,12 @@
 <!-- 실물 LIMO Pro 센서·구동 켜기 (대시보드 "센서" = WeGo wego/teleop_launch.py 와 같은 구성)
-     ros2 launch limo_fire_bringup robot.launch.xml [viz:=true] [camera_pitch:=0.1152] [base:=false] [esp32:=true]
+     ros2 launch limo_fire_bringup robot.launch.xml [viz:=true] [camera_pitch:=0.1250] [base:=false] [esp32:=true]
      URDF(limo_fire_description, 카메라 장착 포함) + 섀시(limo_fire_base: 바퀴·IMU·리모컨) + 깊이 카메라 + 라이다 + EKF
      base:=false 는 센서만(베이스·EKF 끔): 충전 중이나 세워 두고 센서 오차를 잴 때 — 바퀴가 명령을 받지 않는다 -->
 <launch>
-  <arg name="camera_pitch" default="0.1152" description="카메라 마운트 틸트 pitch (라디안, 아래로 숙이면 +). 기본값은 실측 6.6° (real_limo.md 깊이 절)"/>
+  <!-- 0.1152 → 0.1250 (2026-11-21): 0.1152 는 깊이 정렬을 끈 11-03 맞춤. 지금(정렬 켬, 점 프레임 camera_color_optical_frame) 마지막 실측은 11-20 바닥 면 맞춤 0.1250
+       (train/explore/sim/config/env.yaml body.camera_pitch — 탐사 노드가 쓰는 값과 같게). Nav2 깊이 층이 이 TF 로 바닥 높이를 계산해서 1° 틀리면 1.5 m 바닥이 2.6 cm 뜸.
+       손으로 고정하는 마운트라 날마다 바뀜 → 켤 때마다 depth_obstacles "바닥 점검" 줄(/depth_obstacles/status)이 권하는 값으로 -->
+  <arg name="camera_pitch" default="0.1250" description="카메라 마운트 틸트 pitch (라디안, 아래로 숙이면 +). 기본값은 실측 7.2° (2026-11-20 바닥 면 맞춤, env.yaml body.camera_pitch)"/>
   <arg name="viz" default="false"/>
   <arg name="base" default="true" description="false 면 베이스(바퀴·IMU)·EKF 를 켜지 않고 센서만"/>
   <arg name="max_clocks" default="true" description="jetson_clocks 로 CPU·GPU·메모리 클럭을 최대로 고정 (재부팅하면 풀림, sudo 암호 없이 될 때만)"/>

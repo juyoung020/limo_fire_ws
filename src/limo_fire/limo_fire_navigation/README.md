@@ -1,6 +1,6 @@
 # limo_fire_navigation
 
-Nav2·Cartographer 파라미터(`config/`), 저장 지도(`maps/`), 연기 모드 노드(`smoke_mode`).
+Nav2·Cartographer 파라미터(`config/`), 저장 지도(`maps/`), 연기 모드 노드(`smoke_mode`), 깊이 장애물 층 점 노드(`depth_obstacles`).
 실행은 `limo_fire_bringup` 의 `navigation.launch.xml`·`sim.launch.xml` 이 한다.
 
 ## 연기 모드
@@ -90,6 +90,48 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 - 2026-11-15 (데스크톱, Jazzy + Webots R2025a, 거리 −3 %): 새 `wall` 이 네 맵 8 판 모두 끝까지 갔고 추정 오차 평균이 8 판 중 7 판에서 `hold` 보다 작았다 → [benchmarks 결과 7](../../../docs/benchmarks/README.md).
   첫 판(불확실성 없이 매번 같은 사전)은 warehouse 에서 위치를 잃어(8/13, 2.26 m) 불확실성을 넣고 다시 쟀다. 시뮬 초음파 모델이 잠정이라 실물 확인 전까지 기본은 `hold`.
 - **아직 안 함**: 실물 주행, 실물 수준 오도메트리 오차에서의 측정.
+
+## 깊이 장애물 층
+
+Nav2 장애물 지도(전역·지역 costmap)가 라이다(바닥 위 0.111 m 한 면)만 보면 그보다 낮은 것(바닥 전선 1.5 ~ 5 cm, 낮은 상자)과
+라이다 위에 걸리는 것(책상 상판·선반, 라이다 위 ~ 로봇 키)을 못 본다. 깊이 카메라로 바닥 위 **0.02 ~ 0.30 m** 에 걸린 것을 막힘으로 더한다.
+**기본은 꺼져 있다** — 켜기: `navigation.launch.xml`·`real.launch.xml`·`sim.launch.xml` 에 `nav_depth:=true` (아래 "시뮬 시험" 기준을 다 넘지 못함).
+
+```
+깊이 영상 /camera/depth/image_raw (30 Hz, 이미 explorer·object_map 이 받음)
+  → depth_obstacles 노드: 가로 8 × 세로 2 픽셀마다 가장 가까운 점 하나 (약 16,000 점, 둘레에 비슷한 깊이가 없는 뜬 픽셀은 거름), 10 Hz
+      → /depth_obstacles/mark_points  라이다 점(/scan) 0.15 m 안을 뺀 점 → 표시
+      → /depth_obstacles/points       16 × 16 픽셀에 하나 (약 1,200 점) → 지우기 광선 (바닥 점까지)
+  → costmap depth_layer (Nav2 내장 VoxelLayer, 전역·지역 둘 다): 바닥 위 0.02 ~ 0.30 m, 센서 1.5 m 안 표시 점은 막힘
+```
+
+- 켜고 끄기: `nav_depth:=true` 면 `config/nav2_depth_on.yaml` 이 층 목록에 `depth_layer` 를 넣고 노드를 띄운다. false(기본)면 라이다만 — 전과 같다.
+- 값: 높이·거리·지우기는 `config/nav2_params.yaml` `depth_layer` (전역·지역 같은 값, 시뮬 카메라 자리 차이만 `nav2_sim.yaml`),
+  노드는 `config/depth_obstacles.yaml` (시뮬 `depth_obstacles_sim.yaml`). 근거는 각 줄 주석, "잠정" 은 실물로 다시 정할 값.
+- **카메라 숙임**: 높이는 TF(URDF `camera_pitch`, `robot.launch.xml`·`real.launch.xml` 인자, 기본 0.1250 = 11-20 실측)로 계산한다.
+  손으로 고정하는 마운트라 날마다 바뀌어서, 노드가 10 s 마다 바닥 점으로 숙임을 재고 0.5° 넘게 다르면
+  `/depth_obstacles/status`·로그에 "권하는 camera_pitch:=…" 를 낸다 — 그 값으로 다시 켠다. TF 가 실제보다 2° 덜 숙이면 0.9 m 밖 바닥이 장애물 고리로 찍힌다(실물 녹화 재생).
+- 연기 모드(`/smoke_mode/active` true) 동안은 점을 안 낸다(적외선 패턴이 연기에 가림). 이미 찍힌 표시는 남는다.
+- 범퍼 앞 사각: 카메라는 바닥을 앞 0.36 m(실물)부터 본다. 그 안으로 들어간 낮은 물체는 안 보이므로 센서 앞 0.42 m(시뮬 0.48 m)는 지우지 않아 표시가 남는다
+  (`depth_clear.raytrace_min_range`). 다만 Nav2 기본 회복 동작(지도 비우기)이 지우면 기억도 사라진다.
+- **라이다가 보는 것은 깊이로 표시하지 않는다** (`lidar_mask_m` 0.15 m): 벽·가구 다리·사람 다리는 라이다 층이 표시하고 스스로 지우므로 깊이 층은 라이다 밑(낮은 상자·전선)과
+  위(상판·선반)만 맡는다. 안 하면 VoxelLayer 가 면 바로 앞 2 칸을 못 지우는 데(지우기 광선 끝을 0.1 m 앞에서 멈춤) AMCL 자세 흔들림이 쌓여 벽·상자 둘레가 두꺼워지고
+  열린 바닥을 지나간 사람 길이 띠로 남았다(Webots 전역 지도 그림). 라이다 장이 1 s 넘게 끊기면 거르지 않고 다 표시한다.
+- 아주 빨리 돌 때(|ω| > 2.0 rad/s) 장은 안 내고, 실물 깊이 영상이 늦게 오는 몫(0.075 s, 잠정)만큼 시각을 앞당긴다 — 돌 때 표시가 원호로 번지지 않게.
+  제자리 회전(1.5 rad/s)은 낸다 — 꺾는 동안 옆을 봐야 곧 범퍼 앞 사각에 들 낮은 물체를 미리 찍는다.
+- RViz: 운용 화면의 Global Costmap·Local Costmap 표시(기본 꺼짐)를 켜면 깊이 층이 같이 보인다. 점은 `/depth_obstacles/mark_points` (PointCloud2).
+- **실물에서 바닥이 장애물로 찍힐 때 조정 순서** (한 번에 하나, RViz Global/Local Costmap 으로 확인):
+  1. `/depth_obstacles/status` 의 권하는 `camera_pitch:=` 로 다시 켬 (가장 흔한 원인 — 먼 쪽 고리 모양).
+  2. 표시 거리 `depth_mark.obstacle_max_range` 1.5 → 1.2 m (먼 바닥 잡음).
+  3. 표시 하한 `depth_mark.min_obstacle_height` −0.125 → −0.115 → −0.105 (바닥 위 2 → 3 → 4 cm, 그만큼 낮은 전선은 못 봄).
+  4. 그래도 안 되면 `nav_depth:=false` (라이다만 — 전과 같음).
+- 방법: Nav2 내장 VoxelLayer (추가 설치 없음). 시간으로 지우는 STVL(spatio_temporal_voxel_layer)은 로봇에 따로 설치해야 하고(`ros-humble-spatio-temporal-voxel-layer`)
+  범퍼 앞 사각 기억과 맞지 않아(시간이 지나면 지움) 쓰지 않음 — VoxelLayer 의 약점(자취·번짐)은 라이다로 본 점 빼기로 줄임.
+  depthimage_to_laserscan 은 영상 가운데 몇 줄만 한 면으로 접어 높이로 거를 수 없어(숙인 카메라에서는 바닥이 찍힘) 쓰지 않음.
+- 시뮬 시험 (Webots `limo_fire_obstacles_nav2depth` — 다리 사이로 라이다가 지나가는 뜬 책상 · 3 cm · 1 cm 전선, `nav_benchmark`, 2026-11-22, 시뮬 여럿이 같이 돌아 부하가 큼):
+  넣기 전 → 후 10 판씩: 뜬 책상 닿음 7 → **0**, 낮은 상자 2 → **0**, 3 cm 전선 5 → 5, 도착 43 → 48 / 90 (두 조건 모두 문에서 자주 막힘).
+  동쪽 방만 도는 5 판씩: 낮은 상자 11 → **0**, 3 cm 전선 16 → 10, 도착 35 → 29 / 35.
+  남은 문제: 전선을 꺾으면서 가까이서야 보면(범퍼 앞 사각 0.39 m) 못 피함, 전선을 본 뒤 그 곁에서 "출발점이 막힘" 으로 서는 일, Nav2 회복 동작이 지도를 비워 본 것을 잊음.
 
 ## 주행 벤치마크 `nav_benchmark` (시뮬 전용)
 

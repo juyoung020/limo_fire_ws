@@ -21,6 +21,7 @@
   <arg name="perception" default="false" description="YOLO 탐지 + 물체 지도 (limo_fire_perception perception.launch.xml)"/>
   <arg name="bt" default="false" description="임무 BT(limo_fire_bt bt.launch.xml sim:=true)를 같이 띄운다. 순찰점은 월드 데이터 파일 world_dir/world.yaml"/>
   <arg name="rviz" default="true"/>
+  <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
   <arg name="nav_action" default="/navigate_to_pose"
        description="순찰(임무 BT 순찰 · click_patrol) 주행 액션: /navigate_to_pose = Nav2 (기본) · /explore/navigate_to_pose = 탐사 스택 (A* + 지역 계획기 + 깊이 층 + 초음파 — limo_fire_explore README 주행 목표 서버). 불 대응·연기 구역 훑기는 늘 Nav2"/>
   <arg name="mode" default="realtime" description="Webots 실행 모드: realtime · fast · pause"/>
@@ -54,6 +55,8 @@
       <arg name="params_override" value="$(find-pkg-share limo_fire_navigation)/config/nav2_sim.yaml"/>
       <arg name="use_sim_time" value="true"/>
       <arg name="localization" value="$(not $(var slam))"/>
+      <arg name="nav_depth" value="$(var nav_depth)"/>
+      <arg name="depth_params_override" value="$(find-pkg-share limo_fire_navigation)/config/depth_obstacles_sim.yaml"/>
       <arg name="rviz" value="false"/>
     </include>
   </group>

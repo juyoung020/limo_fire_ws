@@ -2,7 +2,8 @@
      먼저 robot.launch.xml 을 켜 둔다. RViz 에서 2D Pose Estimate 로 처음 위치를 찍고 Nav2 Goal 로 목표를 준다
      ros2 launch limo_fire_bringup navigation.launch.xml [map:=/경로/map.yaml] [rviz:=false]
      시뮬은 sim.launch.xml 이 이 파일을 그대로 쓰고, 다른 점만 params_override(nav2_sim.yaml)로 덮는다.
-     localization:=false 면 지도·AMCL 없이 주행만 (SLAM 이 map 과 map → odom 을 낼 때) -->
+     localization:=false 면 지도·AMCL 없이 주행만 (SLAM 이 map 과 map → odom 을 낼 때)
+     nav_depth:=true 면 장애물 지도에 깊이 카메라 층을 더한다 (기본 false = 라이다만 — limo_fire_navigation README "깊이 장애물 층") -->
 <launch>
   <arg name="map" default="$(find-pkg-share limo_fire_navigation)/maps/map.yaml"/>
   <arg name="params_file" default="$(find-pkg-share limo_fire_navigation)/config/nav2_params.yaml"/>
@@ -12,12 +13,20 @@
   <arg name="use_sim_time" default="false"/>
   <arg name="localization" default="true" description="false 면 map_server·AMCL 을 띄우지 않는다 (SLAM 과 같이 쓸 때)"/>
   <arg name="rviz" default="true"/>
+  <arg name="nav_depth" default="false"
+       description="true: 장애물 지도에 깊이 카메라 층(낮은 상자·책상 상판·전선) + depth_obstacles 노드. false(기본): 라이다만"/>
+  <arg name="depth_params_override" default="$(find-pkg-share limo_fire_navigation)/config/depth_obstacles.yaml"
+       description="depth_obstacles.yaml 위에 덮어쓸 값 (시뮬: depth_obstacles_sim.yaml)"/>
+  <!-- nav_depth:=true 면 층 목록에 깊이 층을 넣은 파일을 더 읽는다 (false 면 같은 파일을 한 번 더 — 바뀌는 것 없음) -->
+  <let name="depth_layers" value="$(var params_file)"/>
+  <let name="depth_layers" value="$(find-pkg-share limo_fire_navigation)/config/nav2_depth_on.yaml" if="$(var nav_depth)"/>
 
   <!-- Nav2 노드는 전부 이 컨테이너 한 프로세스에 올린다 -->
   <node_container pkg="rclcpp_components" exec="component_container_isolated" name="nav2_container" namespace=""
                   ros_args="--log-level info" output="screen">
     <param from="$(var params_file)"/>
     <param from="$(var params_distro)"/>
+    <param from="$(var depth_layers)"/>
     <param from="$(var params_override)"/>
     <param name="autostart" value="true"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
@@ -31,6 +40,14 @@
   <node pkg="limo_fire_navigation" exec="smoke_mode" name="smoke_mode" output="screen">
     <param from="$(find-pkg-share limo_fire_navigation)/config/smoke_mode.yaml"/>
     <param name="publish_map_odom" value="$(var localization)"/>
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+
+  <!-- 깊이 장애물 층의 점 (limo_fire_navigation README "깊이 장애물 층"): 깊이 영상을 줄여 /depth_obstacles/points 로 → costmap depth_layer.
+       연기 모드 동안은 안 냄. 10 s 마다 카메라 숙임을 바닥으로 재서 URDF 와 0.5° 넘게 다르면 알림 (/depth_obstacles/status) -->
+  <node pkg="limo_fire_navigation" exec="depth_obstacles" name="depth_obstacles" output="screen" if="$(var nav_depth)">
+    <param from="$(find-pkg-share limo_fire_navigation)/config/depth_obstacles.yaml"/>
+    <param from="$(var depth_params_override)"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
 

@@ -24,6 +24,8 @@
   <arg name="perception_override" default="$(find-pkg-share limo_fire_perception)/config/yolo_fire.yaml"
        description="인식 설정 덮어쓰기 (예: 이 기기에 있는 엔진 경로만 바꾼 yaml)"/>
   <arg name="rviz" default="true"/>
+  <arg name="camera_pitch" default="0.1250" description="깊이 카메라 숙임 (rad, robot.launch.xml 과 같은 기본값). depth_obstacles 바닥 점검이 0.5° 넘게 다르다고 하면 그 값으로"/>
+  <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
   <arg name="nav_action" default="/navigate_to_pose"
        description="순찰(임무 BT 순찰 · click_patrol) 주행 액션: /navigate_to_pose = Nav2 (기본) · /explore/navigate_to_pose = 탐사 스택 (A* + 지역 계획기 + 깊이 층 + 초음파 — limo_fire_explore README 주행 목표 서버). 불 대응·연기 구역 훑기는 늘 Nav2"/>
 
@@ -34,7 +36,9 @@
 
   <!-- include 에 준 인자는 Humble 에서 바깥으로 새어 나와 다음 include 의 값을 바꾸므로 하나씩 group 으로 가둔다 -->
   <group if="$(var robot)">
-    <include file="$(find-pkg-share limo_fire_bringup)/launch/robot.launch.xml"/>
+    <include file="$(find-pkg-share limo_fire_bringup)/launch/robot.launch.xml">
+      <arg name="camera_pitch" value="$(var camera_pitch)"/>
+    </include>
   </group>
 
   <group if="$(var slam)">
@@ -47,6 +51,7 @@
     <include file="$(find-pkg-share limo_fire_bringup)/launch/navigation.launch.xml">
       <arg name="map" value="$(var map)"/>
       <arg name="localization" value="$(not $(var slam))"/>
+      <arg name="nav_depth" value="$(var nav_depth)"/>
       <arg name="rviz" value="false"/>
     </include>
   </group>

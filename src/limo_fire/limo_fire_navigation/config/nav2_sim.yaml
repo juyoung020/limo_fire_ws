@@ -23,14 +23,22 @@ controller_server:
   ros__parameters:
     use_sim_time: True
     odom_topic: /odom
+# 깊이 층 지우기 시작 거리(depth_clear raytrace_min_range): Webots 카메라는 실물과 달리 높이 0.175 m · 숙임 0 (LimoFire.proto, URDF platform webots)이라
+#   바닥을 0.47 m 부터 봄 (깊이 아래 끝 400 행 = 광축 아래 20.4°) → 3 cm 물체가 안 보이는 곳 0.39 m + 칸 하나 → 0.48 m. 실물 0.42 는 nav2_params.yaml 주석
 global_costmap:
   global_costmap:
     ros__parameters:
       use_sim_time: True
+      depth_layer:
+        depth_clear:
+          raytrace_min_range: 0.48
 local_costmap:
   local_costmap:
     ros__parameters:
       use_sim_time: True
+      depth_layer:
+        depth_clear:
+          raytrace_min_range: 0.48
 behavior_server:
   ros__parameters:
     use_sim_time: True

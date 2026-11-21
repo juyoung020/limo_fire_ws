@@ -1,0 +1,5 @@
+# depth_obstacles 시뮬(Webots)에서 depth_obstacles.yaml 위에 덮어쓰는 값만 (sim.launch.xml 이 넘긴다)
+depth_obstacles:
+  ros__parameters:
+    use_sim_time: true
+    stamp_offset: 0.0      # Webots limo_sensors 는 깊이를 그린 시뮬 시각 그대로 찍음 (늦음 없음)

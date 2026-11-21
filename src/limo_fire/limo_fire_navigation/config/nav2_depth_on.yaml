@@ -1,0 +1,10 @@
+# 깊이 카메라 층을 켠 장애물 지도. navigation.launch.xml nav_depth:=true 가 nav2_params.yaml 다음에 읽는다 (기본 false = 라이다만, 2026-11-21 앞과 같음).
+# 층 값(depth_layer)은 nav2_params.yaml 에 있고 여기서는 층 목록만 바꾼다. 점은 depth_obstacles 노드 (README "깊이 장애물 층")
+global_costmap:
+  global_costmap:
+    ros__parameters:
+      plugins: ["static_layer", "obstacle_layer", "depth_layer", "inflation_layer"]
+local_costmap:
+  local_costmap:
+    ros__parameters:
+      plugins: ["obstacle_layer", "depth_layer", "inflation_layer"]

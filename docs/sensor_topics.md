@@ -14,7 +14,7 @@
 
 | 센서 | 토픽 | 타입 | 주기 (실측) | frame_id | 발행 노드 | 읽는 노드 |
 |---|---|---|---|---|---|---|
-| 라이다 | `/scan` | `sensor_msgs/LaserScan` | 10.0 Hz | `laser_link` | `/ydlidar_ros2_driver_node` | Cartographer, AMCL, 전역·지역 costmap, `explorer` |
+| 라이다 | `/scan` | `sensor_msgs/LaserScan` | 10.0 Hz | `laser_link` | `/ydlidar_ros2_driver_node` | Cartographer, AMCL, 전역·지역 costmap, `explorer`, `depth_obstacles` (깊이 표시에서 라이다가 본 것 빼기) |
 | IMU | `/imu` | `sensor_msgs/Imu` | 99.9 Hz | `imu_link` | `/limo/limo_fire_base` | EKF, Cartographer, `explorer` |
 | 바퀴 오도메트리 | `/odom` | `nav_msgs/Odometry` | 49.9 Hz | `odom` → `base_link` | `/limo/limo_fire_base` | EKF, `explorer` |
 | 융합 오도메트리 | `/odometry/filtered` | `nav_msgs/Odometry` | 30.0 Hz (bag) | `odom` → `base_link` | `/ekf_filter_node_odom` | Cartographer, Nav2(bt_navigator·controller·velocity_smoother) |
@@ -24,8 +24,8 @@
 | 바퀴 거리 | `/wheel_odometry` | `sensor_msgs/JointState` (left_wheel·right_wheel 누적 m) | 50 Hz | — | `/limo/limo_fire_base` | 녹화 |
 | 컬러 영상 | `/camera/color/image_raw` | `sensor_msgs/Image` (rgb8, 640×480) | 29.4~29.7 Hz | `camera_color_optical_frame` | `/camera/camera` | `object_detector` |
 | 컬러 내부 파라미터 | `/camera/color/camera_info` | `sensor_msgs/CameraInfo` | 29.9 Hz | `camera_color_optical_frame` | `/camera/camera` | 없음 |
-| 깊이 영상 | `/camera/depth/image_raw` | `sensor_msgs/Image` (16UC1, mm) | 28.4~29.9 Hz | [주의 1](#주의-1-깊이가-컬러에-정렬되지-않게-바뀐다) | `/camera/camera` | `object_map`, `explorer` |
-| 깊이 내부 파라미터 | `/camera/depth/camera_info` | `sensor_msgs/CameraInfo` | 30.2 Hz | 위와 같음 | `/camera/camera` | `object_map`, `explorer` |
+| 깊이 영상 | `/camera/depth/image_raw` | `sensor_msgs/Image` (16UC1, mm) | 28.4~29.9 Hz | [주의 1](#주의-1-깊이가-컬러에-정렬되지-않게-바뀐다) | `/camera/camera` | `object_map`, `explorer`, `depth_obstacles` |
+| 깊이 내부 파라미터 | `/camera/depth/camera_info` | `sensor_msgs/CameraInfo` | 30.2 Hz | 위와 같음 | `/camera/camera` | `object_map`, `explorer`, `depth_obstacles` |
 
 로봇이 받는 쪽: `/cmd_vel` (`geometry_msgs/Twist`) 은 `limo_fire_base` 가 구독한다. Nav2 에서는 controller → `cmd_vel_nav` → velocity_smoother → `/cmd_vel` 순으로 들어온다.
 합친 탐사(`app.launch.xml`)에서는 Nav2 없이 `explorer` 이 `dry_run:=false` 일 때 바로 `/cmd_vel` 을 낸다 — 흐름은 [runtime_io.md](runtime_io.md#한눈에--데이터-흐름).
@@ -78,6 +78,7 @@ flowchart LR
 | AMCL | `scan_topic: scan` | 최대 12 m (`laser_max_range`) |
 | 전역 costmap | `obstacle_layer` → `topic: /scan` | 장애물 3 m, 지우기 4 m |
 | 지역 costmap | `obstacle_layer` → `topic: /scan` | 장애물 1 m, 지우기 1.5 m |
+| 전역·지역 costmap 깊이 층 (2026-11-21, `nav_depth:=true` 일 때만) | `depth_layer` ← `/depth_obstacles/mark_points` (표시) · `/depth_obstacles/points` (지우기) (깊이 영상을 줄인 점, 10 Hz — [limo_fire_navigation README](../src/limo_fire/limo_fire_navigation/README.md#깊이-장애물-층)) | 장애물 1.5 m (바닥 위 0.02 ~ 0.30 m), 지우기 3 m |
 
 ### IMU · 바퀴 오도메트리 — `/imu`, `/odom`, `/limo_status`
 

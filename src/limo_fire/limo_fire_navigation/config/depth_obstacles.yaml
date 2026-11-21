@@ -1,0 +1,50 @@
+# depth_obstacles 노드 (깊이 영상 → Nav2 깊이 층 점구름, README "깊이 장애물 층"). 실물 값. 시뮬은 depth_obstacles_sim.yaml 이 덮어씀.
+# 높이·거리로 거르기와 표시·지우기 값은 nav2_params.yaml depth_layer 한 곳에 있다
+depth_obstacles:
+  ros__parameters:
+    depth_topic: /camera/depth/image_raw      # 정렬 켬 640 × 480 16UC1 mm, camera_color_optical_frame (orbbec_dabai_dc1.yaml depth_registration)
+    info_topic: /camera/depth/camera_info
+    rate_hz: 10.0          # 낼 주기 (깊이 30 Hz 중 3 장에 1 장). 지역 지도 5 Hz · 전역 2 Hz 보다 빠르게만 — 잠정
+    # 가로 8 × 세로 2 픽셀마다 가장 가까운 점 하나 → 80 × 240 = 19,200 점 (실물은 아래 80 행이 늘 0 이라 약 16,000).
+    # 8 × 8 이던 때(4,800 점) Webots 에서 3 cm 전선이 거의 안 찍혀 밟았다: 칸 안에 전선 바로 앞 바닥(더 가까움)이 같이 들어 그 바닥 픽셀이 뽑힘.
+    # 세로를 2 픽셀로 하면 전선(1.5 m 에서 약 10 픽셀 높이)이 칸 줄 여럿을 혼자 채움 — 잠정
+    block_w: 8
+    block_h: 2
+    # 뜬 픽셀 거르기: 칸에서 고른 가장 가까운 픽셀 둘레 ±2 픽셀(24 개) 중 깊이가 support_tol(비율, 최소 2 cm) 안인 것이 이보다 적으면 다음 가까운 픽셀로.
+    # 모서리 앞·뒤 사이에 뜬 픽셀은 이웃이 거의 없음 (Webots 문 앞: 형상 0.1 m 밖 띠 점 중 지지 ≤ 6 이 0.4 %, 형상 위 점은 0.01 %).
+    # 3 cm 전선은 2 m 에서도 7 픽셀 높이라 지지 10 넘음 — 잠정
+    min_support: 6
+    # 지우기용 점(points)은 [칸 줄, 칸 열] 마다 하나 (표시용은 모든 칸). 광선마다 높이 칸 수십 개를 지나므로 costmap 갱신이 컨트롤러를 붙잡음 —
+    # [8, 2] = 세로 16 · 가로 16 픽셀에 하나, 약 1,200 광선 (2 m 에서 간격 6.5 cm ≈ 칸 하나). 잠정
+    clear_stride: [8, 2]
+    support_tol: 0.03
+    min_depth: 0.3         # Dabai DC1 측정 거리 0.3 m 부터 (Orbbec 판매처 사양 0.3 ~ 3 m, real_limo.md 실측 range 0.3 ~ 5.0)
+    max_depth: 3.0         # 3 m 밖은 잡음·구멍이 많음 (real_limo.md "3 m 넘는 값") — 지우기 광선 끝 (nav2_params depth_clear raytrace_max_range)
+    # 영상 시각을 이만큼 앞당겨 냄: 실물 깊이는 찍힌 때보다 늦게 찍혀 옴 — 빨리 돌 때 0.05 ~ 0.10 s 앞 자세에 놓아야 벽에 맞음
+    # (real_limo.md "깊이 영상 늦음", 1116_fuel_rl_1 봉우리 0.075 ~ 0.100 · 1116_slot0_1 0.050 ~ 0.075). 가운데 값 — 잠정
+    stamp_offset: 0.075
+    # 몸통이 이보다 빨리 돌면(rad/s) 그 장은 안 냄. 2.0 = RPP 제자리 회전(1.5)·회복 회전(1.0)도 봄: 1.0 이면 꺾는 동안 못 봐서 Webots 에서 막다른 칸을 나와
+    # 꺾자마자 범퍼 앞 사각(0.39 m 안)에 든 3 cm 전선을 밟음(동쪽 방 시험 4 번). 남은 시각 오차 0.025 s × 1.5 rad/s = 2.1° (1.5 m 에서 5.5 cm, 팽창 0.45 안).
+    # (1.0 으로 되돌렸던 까닭 "문 앞 번짐" 은 깊이 없이도 같은 부하에서 문을 못 지나 깊이 탓이 아니었음) — 잠정
+    max_yaw_rate: 2.0
+    odom_frame: odom
+    base_frame: base_link
+    floor_z: -0.145        # base_link 에서 바닥 (URDF: 바퀴 중심 −0.10 − 반지름 0.045)
+    floor_check_s: 10.0    # 바닥 점검 간격 (s, 0 = 끔) — 이 동안 낸 장의 바닥 점을 모아 한 번에 맞춤
+    camera_link_frame: camera_link   # URDF camera_pitch 가 걸린 프레임 — 바닥 점검이 "권하는 camera_pitch:=" 를 이 기준으로 냄
+    # 카메라 숙임이 TF(URDF camera_pitch)와 이보다 많이 다르면 알림 (°). 표시 하한이 바닥 위 2 cm 라 1.5 m 에서 0.5° = 1.3 cm 까지만 버팀.
+    # 실물 녹화 재생(1104_R_static_aligned, 맞춤 숙임 0.0902): 맞으면 2 ~ 2.5 cm 띠 바닥 점 174 장에 5 개, 0.5° 덜 숙이면 43 개. 달릴 때 몸통 기욺은 floor_check_s 동안 모아 평균
+    floor_check_warn_deg: 0.5
+    floor_check_band: 0.06      # 바닥 후보: base_link 바닥 ±0.06 m 안
+    floor_check_range: [0.5, 2.0]   # 바닥 후보: 센서에서 수평 거리 (m)
+    no_data_warn_s: 3.0    # 깊이 영상이 이만큼 안 오면 알림
+    smoke_topic: /smoke_mode/active   # true 동안 안 냄 (연기 모드: 적외선 패턴이 연기에 가림)
+    # 표시용 점(mark_points)에서 라이다 점 둘레를 뺌: 라이다가 보는 것(벽·가구 다리·사람 다리)은 라이다 층이 표시하고 스스로 지우므로 깊이는 라이다 밑·위만.
+    # 안 빼면 (Webots, 2026-11-21) 지우기 광선이 면 앞 2 칸을 못 지우는 VoxelLayer 에 AMCL 자세 흔들림이 쌓여 문 앞 0.60 m 틈이 닫히고(2 판 중 2 판 문에서 섬)
+    # 지나간 사람 길이 띠로 남았다. 탐사 깊이 층도 같은 문제를 라이다 막힘 둘레 0.15 m 지우기로 고침 (reports obstacle_nav 12-2)
+    scan_topic: /scan
+    # 수평 m. 0.10 으로 돌린 판(Webots)은 문틀 끝에서 0.13 m 떨어진 번짐 칸이 남아 문 앞에서 섬 → 탐사 깊이 층과 같은 0.15 (reports obstacle_nav 12-2).
+    # 이보다 벽에 붙은 낮은 물체는 깊이로 표시 안 됨 — 벽 쪽 팽창(로봇 반경 0.2) 안이라 몸통 가운데는 못 감. 잠정
+    lidar_mask_m: 0.15
+    lidar_mask_age: 0.3    # 이 시간 안 라이다 장들을 씀 (s, 라이다 10 Hz 세 장). 1 s 넘게 안 오면(라이다 고장) 거르지 않고 다 표시
+    tf_wait: 0.3           # 깊이 장 시각의 TF 를 기다리는 시간 (s). 못 받으면 그 장 표시만 건너뜀 — 0.05 일 때 Webots 부하에서 장의 절반을 안 거르고 내 벽 둘레 번짐이 쌓였음

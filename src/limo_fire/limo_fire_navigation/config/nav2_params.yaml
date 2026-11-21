@@ -154,7 +154,7 @@ global_costmap:
       lethal_cost_threshold: 65
       # 초음파는 Nav2 초음파 층(range_layer)을 쓰지 않는다: 원뿔(15°)을 호로 찍어 ±10° 초음파에서는 상자 옆 통로를 막았다(2026-11-20, "no valid path").
       # 연기 모드(smoke_mode)가 지도에 없는 장애물을 기억해 가상 스캔(/scan_obstacles → obstacle_layer)에 넣는다 (smoke_mode.yaml sonar_obstacles)
-      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]
+      plugins: ["static_layer", "obstacle_layer", "inflation_layer"]   # 깊이 층(아래 depth_layer)은 nav_depth:=true 일 때만 (nav2_depth_on.yaml)
       obstacle_layer:
         plugin: "nav2_costmap_2d::ObstacleLayer"
         enabled: True
@@ -183,6 +183,59 @@ global_costmap:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
         inflation_radius: 0.45
+      # 깊이 층 (깊이 카메라, 2026-11-21): 라이다 면(바닥 위 0.111 m) 밖 — 바닥 전선·낮은 상자·책상 상판·선반 — 을 막힘으로.
+      # 점은 depth_obstacles 노드(limo_fire_navigation README "깊이 장애물 층")가 깊이 영상을 줄여 낸다. 켜기: navigation.launch.xml nav_depth:=true (기본 끔 —
+      # Webots 시험에서 3 cm 전선 닿음 0 · 도착 유지 기준을 못 넘어서, README "시뮬 시험")
+      # Nav2 내장 VoxelLayer (추가 설치 없음). 높이는 이 프레임(odom·map) z 로: base_link 가 바닥 위 0.145 m (URDF, EKF two_d_mode) → 바닥 z = −0.145.
+      # 전역 지도에도 넣는 까닭: 경로 계획이 낮은 물체·상판을 돌아가게(지역 지도에만 있으면 RPP 충돌 검사로 서기만 하고 진척 없음으로 포기)
+      depth_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: True
+        footprint_clearing_enabled: True
+        combination_method: 1
+        publish_voxel_map: False
+        origin_z: -0.145             # 바닥 (높이 칸 0 아래 끝)
+        z_resolution: 0.05           # = 평면 칸(0.05) — 지우기 광선 거리(칸 단위)가 위아래·앞뒤 같게
+        z_voxels: 6                  # 바닥 ~ 0.30 m
+        max_obstacle_height: 0.155   # 바닥 위 0.30 m (아래 depth_mark)
+        mark_threshold: 0            # 높이 칸 하나라도 켜지면 막힘
+        unknown_threshold: 15
+        observation_sources: depth_mark depth_clear
+        # 표시: 바닥 위 0.02 ~ 0.30 m 점만
+        depth_mark:
+          topic: /depth_obstacles/mark_points   # 라이다가 이미 본 것(0.15 m 안)은 뺀 점 — 번짐·사람 자취 막기 (depth_obstacles.yaml lidar_mask_m)
+          data_type: "PointCloud2"
+          marking: True
+          clearing: False
+          # 바닥 위 0.02 m (−0.125): 3 cm 전선을 보려면 그 위쪽 1 cm 가 띠 안이어야 함 — 0.03 이던 때 Webots 3 cm 전선(윗면 0.03 m)이 안 찍혀 밟음.
+          # LIMO Pro 바닥 틈 24 mm (reports obstacle_nav 7 절) — 그보다 낮은 것은 넘음. 바닥 잡음: 실물 녹화 재생에서 숙임이 맞으면 2 ~ 2.5 cm 바닥 점 거의 없음
+          # (1104 실험실 174 장에 5 개), 0.5° 틀리면 43 개 → depth_obstacles 바닥 점검이 0.5° 넘게 어긋나면 알림. 잠정 (실물 바닥이 찍히면 README "깊이 장애물 층" 조정 순서)
+          min_obstacle_height: -0.125
+          # 바닥 위 0.30 m (0.155): 로봇 키 — 지붕 0.1405 m, 발사대 축 0.210 m + 총열 0.045 + 반지름 0.023 ≈ 0.28 m (URDF launcher_v5) + 여유 2 cm. 잠정
+          max_obstacle_height: 0.155
+          # 표시 거리 (센서에서, m): 숙임 오차·잡음이 거리에 비례해 바닥을 띄우므로 짧게 (하한 2 cm 에서 0.5° 면 1.5 m 에 1.3 cm). 0.7 m/s 로 2 s 앞. 잠정
+          obstacle_max_range: 1.5
+          obstacle_min_range: 0.0
+          observation_persistence: 0.0
+          expected_update_rate: 0.0  # 깊이가 끊겨도(연기 모드·카메라 꺼짐) 지도가 "오래됨"으로 주행을 막지 않게 — 라이다 층이 남음
+          inf_is_valid: False
+        # 지우기: 바닥 점까지 포함(바닥 아래 0.10 m 부터) — 바닥이 보인 칸 위 표시를 광선으로 지움 (지나간 사람 자취가 남지 않게).
+        # 표시용 점만으로 지우면 바닥을 향한 광선이 없어 열린 바닥의 자취가 안 지워졌다 (reports obstacle_nav 4 절 2, 탐사 깊이 층과 같은 문제)
+        depth_clear:
+          topic: /depth_obstacles/points   # 모든 점 (지우기 광선)
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: -0.245
+          max_obstacle_height: 0.155
+          raytrace_max_range: 3.0    # 깊이 쓰는 거리 (depth_obstacles max_depth)
+          # 센서 앞 0.42 m 는 안 지움 = 범퍼 앞 사각을 기억: 실물 카메라(높이 0.188 m · 숙임 7.2°, 깊이 아래 끝 400 행)는 바닥을 0.36 m 부터 봄 →
+          # 그 안으로 들어간 낮은 물체는 안 보이는데 바로 뒤 바닥으로 가는 광선이 그 칸을 지나 지울 수 있음 → 시야 아래 끝 + 칸 하나만큼 안 지움.
+          # 시뮬 카메라는 높이·숙임이 달라 nav2_sim.yaml 에서 다시 정함
+          raytrace_min_range: 0.42
+          observation_persistence: 0.0
+          expected_update_rate: 0.0
+          inf_is_valid: False
       always_send_full_costmap: True
 
 local_costmap:
@@ -199,7 +252,7 @@ local_costmap:
       resolution: 0.05
       footprint: "[[-0.16, -0.11], [-0.16, 0.11], [0.16, 0.11], [0.16, -0.11]]"
       footprint_padding: 0.02
-      plugins: ["obstacle_layer", "inflation_layer"]   # 초음파는 연기 모드 가상 스캔으로 (위 global_costmap 주석)
+      plugins: ["obstacle_layer", "inflation_layer"]   # 초음파는 연기 모드 가상 스캔으로 (위 global_costmap 주석) · 깊이 층은 nav_depth:=true 일 때만
       inflation_layer:
         plugin: "nav2_costmap_2d::InflationLayer"
         cost_scaling_factor: 3.0
@@ -223,6 +276,44 @@ local_costmap:
           clearing: True
           marking: True
           data_type: "LaserScan"
+      # 깊이 층 — 전역 지도의 depth_layer 와 같은 값 (까닭은 거기). 바꾸면 둘 다
+      depth_layer:
+        plugin: "nav2_costmap_2d::VoxelLayer"
+        enabled: True
+        footprint_clearing_enabled: True
+        combination_method: 1
+        publish_voxel_map: False
+        origin_z: -0.145
+        z_resolution: 0.05
+        z_voxels: 6
+        max_obstacle_height: 0.155
+        mark_threshold: 0
+        unknown_threshold: 15
+        observation_sources: depth_mark depth_clear
+        depth_mark:
+          topic: /depth_obstacles/mark_points
+          data_type: "PointCloud2"
+          marking: True
+          clearing: False
+          min_obstacle_height: -0.125
+          max_obstacle_height: 0.155
+          obstacle_max_range: 1.5
+          obstacle_min_range: 0.0
+          observation_persistence: 0.0
+          expected_update_rate: 0.0
+          inf_is_valid: False
+        depth_clear:
+          topic: /depth_obstacles/points
+          data_type: "PointCloud2"
+          marking: False
+          clearing: True
+          min_obstacle_height: -0.245
+          max_obstacle_height: 0.155
+          raytrace_max_range: 3.0
+          raytrace_min_range: 0.42
+          observation_persistence: 0.0
+          expected_update_rate: 0.0
+          inf_is_valid: False
       always_send_full_costmap: True
 
 behavior_server:
