@@ -48,6 +48,7 @@ inline void plan_ref(const EnvBatch& b, EnvState& e, int env, int k) {
         const float dx = (float)(x - rcx) * c.res, dy = (float)(y - rcy) * c.res;
         if (dx * dx + dy * dy <= rr) v = 2;
       }
+      if (b.plan_skip && b.plan_skip[(size_t)y * c.size + x]) v = 0;   // 움직이는 사람 둘레 (실물 노드 주행 목표만)
       lt[(size_t)y * m.gw + x] = v;
     }
   // 지금 스캔 끝점 (hier_path.h "지금 스캔" (a)): bit2 — 엄격·느슨 둘 다 막힘 (GPU LT·LO 판)
@@ -56,13 +57,14 @@ inline void plan_ref(const EnvBatch& b, EnvState& e, int env, int k) {
       int x, y;
       if (!path_scan_cell(b, e, env, k, &x, &y)) continue;
       if (x < ex0 || x > ex1 || y < ey0 || y > ey1) continue;
+      if (b.plan_skip && b.plan_skip[(size_t)y * c.size + x]) continue;
       lt[(size_t)y * m.gw + x] |= 4;
     }
   // 깊이 카메라 장애물 층 (hier_path.h "깊이 카메라 장애물 층"): 지금 스캔과 같은 몫 — 엄격·느슨 둘 다 막힘 (GPU LT·LO 판)
   if (b.cvox)
     for (int y = ey0; y <= ey1; ++y)
       for (int x = ex0; x <= ex1; ++x)
-        if (cam_lethal(b, env, x, y)) lt[(size_t)y * m.gw + x] |= 4;
+        if (cam_lethal(b, env, x, y) && !(b.plan_skip && b.plan_skip[(size_t)y * c.size + x])) lt[(size_t)y * m.gw + x] |= 4;
   // 막힘까지 가장 가까운 거리² (칸, 반경 ro 안만) — 범위 안 칸마다 occ·lt 따로. mdp::standable 과 같은 원판 규칙
   for (int y = y0; y <= y1; ++y)
     for (int x = x0; x <= x1; ++x) d2l[(size_t)y * m.gw + x] = d2o[(size_t)y * m.gw + x] = 1 << 30;

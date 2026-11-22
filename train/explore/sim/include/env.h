@@ -258,6 +258,8 @@ struct EnvState {
   int32_t p_blk_win, p_blk_pad;   // 지난 판정 뒤 걸음 수 (막힘 판정 창 — EnvCfg::rec_win) · 8 바이트 맞춤
   float lp_k1;                     // 지역 계획기가 지난 걸음에 고른 앞 곡률 (떨림 막기 항 — local_planner.h)
   int32_t lp_n;                    // 0 = 아직 고른 적 없음 (판 시작)
+  int32_t lp_in;                   // 10 차 (LpCfg::inside_anchor): 1 = 단단한 반지름 안에 든 뒤 · lp_in_d · lp_in_bc = 든 때의 가운데 거리 · 몸통 틈 (기준을 걸음마다 새로 잡지 않음)
+  float lp_in_d, lp_in_bc;
   LpTracks trk;                    // 지역 계획기가 추적하는 움직이는 것 (local_planner.h lp_track — 라이다·깊이 점 군집 중심 등속 칼만)
   int32_t p_bl_cell[kRecBl], p_bl_until[kRecBl];   // 포기한 목표 칸 (−1 없음)·포기 끝 걸음 — 고리 (p_gaveup % kRecBl 자리에 새로)
   // 판 끝 뒤 멈춤 (EnvCfg::end_hold — 녹화용): 1 이면 판이 끝났고 리셋 없이 서 있는 중. 명령은 0, 판 끝 판정 없음 (리셋이 0 으로)
@@ -359,6 +361,9 @@ struct EnvBatch {
   // 사람 추적 점 거름 (실물 노드 주행 목표만 — 없으면 nullptr): [size²] 1 = 저장 지도가 빈 칸으로 아는 칸(막힘 둘레 한 칸 밖). 있으면 lp_track 이 로봇 지도 대신 이것으로
   // 거름 — 같은 길을 오가는 사람 칸은 로봇 지도에서 막힘으로 올라 추적에서 빠졌음 (Webots 7 차)
   const uint8_t* trk_mask;
+  // 10 차 — 경로 계획에서 뺄 칸 (실물 노드 주행 목표만 — 없으면 nullptr): [size²] 1 = 움직이는 사람 둘레의 저장 지도 빈 칸. plan_ref 가 그 칸의 로봇 지도 막힘 ·
+  // 지금 스캔 · 깊이 층 막힘을 안 셈 (사람은 지역 계획기가 예측으로 피함 — 사람 점을 둘러 짠 경로가 사람이 움직일 때마다 좌우로 뒤집혀 사람 길 위에서 맴돌았음, Webots 10 차)
+  const uint8_t* plan_skip;
 };
 
 #include "people_sim.h"   // 사람 동작 (EnvState·MapDev 뒤)
@@ -523,6 +528,8 @@ DEV void reset_state(const EnvBatch& b, EnvState& e) {
   e.p_blk_now = e.p_blk = e.p_rec = e.p_gaveup = 0;
   e.p_blk_win = e.p_blk_pad = 0;
   e.lp_k1 = 0.f;
+  e.lp_in = 0;
+  e.lp_in_d = e.lp_in_bc = 0.f;
   e.lp_n = 0;
   for (int i = 0; i < kTrk; ++i) {
     e.trk.x[i] = e.trk.y[i] = e.trk.vx[i] = e.trk.vy[i] = e.trk.p0[i] = e.trk.p1[i] = e.trk.p2[i] = e.trk.x0[i] = e.trk.y0[i] = 0.f;

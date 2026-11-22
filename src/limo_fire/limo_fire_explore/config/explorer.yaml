@@ -111,7 +111,8 @@
     nav_check_dist_m: 2.0
     nav_floor_min_pts: 1        # 바닥 칸 지움(주행 목표): 칸(5 cm)에 바닥 높이 점이 이만큼 보여야 지움. 3 이면 실물 bag 1103_M_drive3 검은 호스 칸이 2 s 뒤 59 % 남음(1 이면 35 %)
                                 #   이나 Webots 순찰에서 지워지지 않은 표시에 갇혀 목표 줄줄이 못 감 (nav8 F8 r1 · r3) — 1 (7 차와 같음). 남은 문제
-    nav_people_hold: true     # 주행 목표 동안 사람 길에서 비켜 선 뒤 기다리는 궤적 켬 (탐사는 env.yaml predict_moving.hold — 끔)
+    nav_people_hold: true     # 주행 목표 동안 사람 길에서 비켜 선 뒤 기다리는 궤적 켬 (탐사는 env.yaml predict_moving.hold — 끔). 10 차에 끄고 재 봄: 사람 닿음 켬 1.43 (7 판) ·
+                              #   끔 1.50 (20 판) · 끔 + 안에서 붙들기 1.8 (15 판), 끼인 자세 S0 끔 6 판 중 1 판 7/8 — 나아짐 없어 켬 그대로 (reports/obstacle_nav.md 18 절)
     nav_track_static_tau_s: 10.0  # 추적 점에서 오래 맞은 칸 빼기: 맞은 시간을 이 시간 상수로 잊으며 쌓아
     nav_track_static_s: 3.0       #   이만큼(s) 넘으면 멈춘 물체 (벤치 · 책상 다리 · 가구 모서리).
                                   #   Webots 사람의 디딘 발은 2 s 쯤 · 같은 길 15 s 마다 다시 와도 쌓임 2.6 s 아래. 오래 서 있는 사람도 빠짐 (서 있으면 거리 장이 맡음), 잠정
@@ -124,6 +125,21 @@
     track_free_s: 0.3         # 추적 점은 라이다 빔이 최근 지나간(빈 칸으로 본) 칸만 — 빈 시간을 track_free_tau_s 로 잊으며 쌓아 이만큼(s, 3 장) 넘은 칸.
     track_free_tau_s: 4.0     #   가구 다리 · 모서리 · 벽 너머 칸은 보일 때마다 맞아 빈 증거가 안 쌓임 (움직이는 것 찾기의 빈 칸 → 막힘 바뀜 — Wang 외 2007 · Vu 외 2007)
     track_free_back_m: 0.1    #   빔이 맞은 점 이만큼 앞까지만 빈 칸으로 셈 (라이다 거리 오차 ~ 2 cm + 칸 크기 5 cm 여유)
+    # 10 차 (reports/obstacle_nav.md 18 절, lp_runs/obsnav/nav10) — 주행 목표만. 값 근거는 문헌 · 센서 · 실물 녹화 다리 굵기, 순찰 · 실물 녹화로 확인 (잠정 표시는 짐작)
+    nav_leg_pair_m: 0.5       # 다리 짝: 폭 nav_leg_max_width_m 안 군집 둘의 중심이 이 안이면 사람 하나 (가운데) — 느린 걸음 한 걸음 0.50 m (Yonsei 보행 연구, 17-1).
+    nav_leg_max_width_m: 0.25 #   다리 하나 군집 폭 상한 — 실물 다리 호 0.12 ~ 0.16 m (1103_M_drive3) + 여유. Leigh 외 2015 다리 둘 → 사람 하나 꼴. 0 = 끔
+    nav_people_escape: true   # 서 있어도 1 s 안에 사람이 틈 하한 안으로 오면(사람 길 위), 예측 거리를 nav_people_escape_m 넘게 늘리는 궤적은 됨 — 섬 · 멈춤이 사람을 기다리던 것
+    nav_people_escape_m: 0.05 #   잠정 (칸 하나)
+    nav_inside_anchor: true   # 단단한 반지름 안이면 "든 때보다 inside_dip 넘게 더 들어가는 걸음" 만 충돌 (걸음마다 지금을 기준으로 잡으면 벽 끝으로 조금씩 기어 들어가 닿았음 —
+                              #   Webots 10 차 L10d_r6: 사람에 밀려 막다른 칸 벽 끝 0.12 m 안 → 7 s 기어 들어가 닿음). 멀어지는 걸음은 늘 됨
+    nav_plan_skip_r_m: 0.45   # 움직이는 사람 둘레(저장 지도 빈 칸) 이 안은 경로 계획에서 뺌 — 사람 반지름 0.25 + 다리 벌림 0.2. 사람은 지역 계획기가 예측으로 피함
+    nav_plan_skip_s: 1.0      #   최근 이 동안의 움직이는 추적 자리 (움직임 판정이 걸음마다 끊겨도 이어지게) — 잠정. 0 = 끔 (r 0)
+    nav_vacate_mem_s: 5.0     # 비워진 칸: 추적 거름을 통과한 맞음(빈 칸에 새로 든 것)이 떠난 칸 둘레 nav_trail_r_m 안에서 라이다 면 높이를 가로지르는 칸(다리 · 몸)의 깊이 표시를
+                              #   지움 — 움직임 추적이 못 잡은 사람 자취. 라이다 면 위에만(매달린 상판) · 아래에만(바닥 물체) 있는 칸은 안 지움. 맞은 지 이 안만, 0 = 끔
+    nav_vacate_free_scans: 3  #   둘레 nav_vacate_nb_m 안 맞음 없이 빈 칸으로 이만큼 이어 보여야 (자세 흔들림으로 맞는 칸이 옆으로 옮긴 멈춘 물체는 둘레에 맞음이 남음)
+    nav_vacate_nb_m: 0.1      #   라이다 거리 오차 ~ 2 cm + 칸 5 cm + 자세 흔들림
+    nav_vacate_keep_m: 0.6    #   지금 거름 통과 맞음(지금 있는 사람 다리) 이 안이면 미룸 — 디딘 다리가 떠나도 몸은 곁에 있음 (다리 벌림 0.5 + 칸)
+    trk_diag_log: ""          # 진단: 걸음마다 추적 거리 안 라이다 점 · 거름 비트 (lp_runs/obsnav/nav10 trkwhy.py) — 비면 안 씀
     nav_turn_first: true      # 주행 목표 동안 경로 쪽이 90° 넘게 벗어나면 제자리 회전 먼저 (탐사는 env.yaml local_planner.turn_first — 끔)
     viz: true                 # 계획 지도 · 경로 · 궤적 · 발자국 발행 (/explore/plan_map · plan_path · lp_traj · footprint — limo_fire.rviz "우리 회피·탐사")
     viz_period_s: 0.5         # 지도 · 경로 주기 (궤적 · 발자국은 걸음마다). Jetson 부하가 크면 늘리거나 viz false

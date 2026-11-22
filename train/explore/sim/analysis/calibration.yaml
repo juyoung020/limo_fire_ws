@@ -124,3 +124,14 @@ track_filter:
 pedestrian_leg:
   - {bag: 1103_M_drive3, role: fit, kind: leg_width}   # 앉은 사람 다리 호 0.12 ~ 0.16 m (49.5 · 50.0 s)
   - {bag: 1104_M_cmd_mix, role: validate, kind: leg_width}   # 120.6 s 신발 옆면 0.23 m
+
+# 실물 노드 주행 목표의 사람 · 자취 (explorer.yaml nav_leg_pair_m · nav_vacate_* · nav_plan_skip_* · nav_people_escape · nav_people_hold, 2026-11-22 우리 회피 10 차 —
+#   reports/obstacle_nav.md 18 절, lp_runs/obsnav/nav10). 값은 문헌(걸음 길이) · 센서(라이다 오차 · 칸) · 맞춤 녹화(다리 굵기)로 정하고, 확인 녹화 · Webots 순찰로는 안 바꿈.
+#   예외: 비워진 칸 지움의 높이 조건(라이다 면을 가로지르는 칸 · 움직이는 사람 곁 칸만)은 확인 녹화 drive3 · drive1 에서 의자 바닥 관 · 높은 칸이 지워지는 것을 보고 더한 것 —
+#   그 뒤 그 녹화의 호스 · 높은 칸 판정은 순수 확인이 아님 (18 절)
+nav_people_trail:
+  - {bag: 1103_M_drive3, role: fit, kind: leg_width}      # 다리 호 0.12 ~ 0.16 m → nav_leg_max_width_m 0.25
+  - {bag: 1104_M_cmd_mix, role: validate}                # 사람 없음 — 사람 예측 · 앞길 가짜가 9 차(u)보다 안 늘어야
+  - {bag: 1103_M_drive1, role: validate}
+  - {bag: 1116_fuel_rl_1, role: validate}
+  - {bag: 1103_M_drive3, role: validate, kind: hose}      # 의자 바닥 관 칸 (hose_check2 — 9 차와 같아야)

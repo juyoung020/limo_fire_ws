@@ -364,6 +364,14 @@ class ExplorerNode : public rclcpp::Node {
       nav_lidar_clear_m_ = declare_parameter<double>("nav_lidar_clear_m", 3.0);
       // 주행 목표 동안 지역 계획기 "그 자리 섬" 궤적 켬 (사람 길에서 앞 · 회전으로 비켜 선 뒤 기다림 — 탐사는 env.yaml predict_moving.hold 그대로)
       nav_people_hold_ = declare_parameter<bool>("nav_people_hold", true);
+      // 10 차: 주행 목표 동안 다리 짝 — 폭 nav_leg_max_width_m 안 군집 둘의 중심이 nav_leg_pair_m 안이면 사람 하나로 (0 = 끔)
+      nav_leg_pair_m_ = declare_parameter<double>("nav_leg_pair_m", 0.5);
+      nav_leg_w_m_ = declare_parameter<double>("nav_leg_max_width_m", 0.25);
+      // 10 차: 주행 목표 동안 사람 비켜나기 — 서 있어도 사람이 1 s 안에 틈 하한 안으로 오면, 예측 거리를 nav_people_escape_m 넘게 늘리는 궤적은 충돌로 안 봄
+      nav_ppl_escape_ = declare_parameter<bool>("nav_people_escape", true);
+      nav_ppl_esc_m_ = declare_parameter<double>("nav_people_escape_m", 0.05);
+      // 10 차: 단단한 반지름 안에서 "처음보다 더 들어가면 충돌" 의 처음을 든 때로 붙듦 — 걸음마다 새로 잡아 벽 끝으로 조금씩 기어 들어가 닿았음 (Webots 10 차 L10d_r6)
+      nav_inside_anchor_ = declare_parameter<bool>("nav_inside_anchor", true);
       // 추적 점에서 오래 맞은 칸 빼기 (RobotEnv::update_track_persist): 맞은 시간을 nav_track_static_tau_s 로 잊으며 쌓아 nav_track_static_s 넘으면 멈춘 물체 (0 = 끔)
       nav_trk_stau_ = declare_parameter<double>("nav_track_static_tau_s", 10.0);
       nav_trk_sthr_ = declare_parameter<double>("nav_track_static_s", 3.0);
@@ -390,6 +398,16 @@ class ExplorerNode : public rclcpp::Node {
       nav_lp_slow_ = declare_parameter<double>("nav_lp_slow_dist", -1.0);
       nav_trail_from_s_ = declare_parameter<double>("nav_trail_from_s", 0.5);
       nav_trail_to_s_ = declare_parameter<double>("nav_trail_to_s", 3.0);
+      {   // 10 차: 비워진 칸 둘레 nav_trail_r_m 안 깊이 표시도 지움 (RobotEnv::set_vacate — 움직임 추적이 못 잡은 사람 자취, 0 = 끔)
+        const double mem = declare_parameter<double>("nav_vacate_mem_s", 5.0);
+        const int nf = (int)declare_parameter<int>("nav_vacate_free_scans", 3);
+        const double nb = declare_parameter<double>("nav_vacate_nb_m", 0.1);
+        const double kp = declare_parameter<double>("nav_vacate_keep_m", 0.6);
+        // 움직이는 사람 둘레 nav_plan_skip_r_m 안(저장 지도 빈 칸)은 경로 계획에서 뺌 (0 = 끔) — 사람 반지름 0.25 + 다리 벌림 · 예측 0.1 s
+        nav_plan_skip_r_ = declare_parameter<double>("nav_plan_skip_r_m", 0.45);
+        nav_plan_skip_s_ = declare_parameter<double>("nav_plan_skip_s", 1.0);   // 라이다 면 아래 표시(발)는 이 안만 — 다리 굵기 0.12 ~ 0.16 m 의 반 + 칸   // 지금 움직이는 것(거름 통과 맞음) 둘레 이 안은 미룸 — 다리 벌림 0.5 + 칸
+        env_->set_vacate((float)mem, nf, (float)nb, (float)kp);
+      }
       // 경로 없음이 nav_stuck_replan_s 이어지면 목표 쪽을 바라봄 (최대 nav_look_s 동안, 목표 하나에 nav_looks 번) — 카메라 시야 밖 깊이 표시를 보고 걷어내게
       nav_look_s_ = declare_parameter<double>("nav_look_s", 3.0);
       nav_look_max_ = (int)declare_parameter<int>("nav_looks", 3);           // 아래층이 막힘 복구를 다 쓰고 포기해도 포기 목록을 비우고 다시 짜는 수 (목표 하나에)
@@ -406,6 +424,8 @@ class ExplorerNode : public rclcpp::Node {
       {
         const std::string lp = declare_parameter<std::string>("nav_log", "");      // 진단: 주행 목표 걸음 기록 파일 (비면 안 씀)
         if (!lp.empty()) nav_log_ = std::fopen(lp.c_str(), "w");
+        const std::string td = declare_parameter<std::string>("trk_diag_log", "");   // 진단: 걸음마다 추적 거리 안 라이다 점 · 거름 비트 (비면 안 씀)
+        if (!td.empty()) trk_diag_ = std::fopen(td.c_str(), "w");
       }
       const std::string map_topic = declare_parameter<std::string>("map_topic", "/map");
       const std::string nav_name = declare_parameter<std::string>("nav_action", "navigate_to_pose");   // 이름공간 explore 아래 → /explore/navigate_to_pose. 비면 서버 안 띄움
@@ -540,6 +560,9 @@ class ExplorerNode : public rclcpp::Node {
     if (nav_weight_mid_ > 0.0) env_->set_weight_mid((float)nav_weight_mid_);
     env_->set_goal_far((float)nav_.params().arrive_far_m);
     env_->set_people_hold(nav_people_hold_);
+    env_->set_leg_pair((float)nav_leg_pair_m_, (float)nav_leg_w_m_);
+    env_->set_people_escape(nav_ppl_escape_, (float)nav_ppl_esc_m_);
+    env_->set_inside_anchor(nav_inside_anchor_);
     env_->set_turn_first(nav_turn_first_);
     {
       const sim::LpCfg& L0 = hc_.cfg.lp;
@@ -579,6 +602,9 @@ class ExplorerNode : public rclcpp::Node {
     env_->set_weight_mid(hc_.cfg.path_r_mid);   // 탐사 값으로 되돌림
     env_->set_goal_far(hc_.cfg.path_goal_far);
     env_->set_people_hold(hc_.cfg.lp.ppl_hold != 0);
+    env_->set_leg_pair(hc_.cfg.lp.trk_pair, hc_.cfg.lp.trk_leg_w);
+    env_->set_people_escape(hc_.cfg.lp.ppl_escape != 0, hc_.cfg.lp.ppl_esc);
+    env_->set_inside_anchor(hc_.cfg.lp.inside_anchor != 0);
     env_->set_turn_first(hc_.cfg.lp.turn_first != 0);
     env_->set_track_mask(nullptr, 0, 0, 0.f, 0.f, 0.f, 0, 0, 0.f, false);
     env_->set_lp_speed(hc_.cfg.lp.w_v, hc_.cfg.lp.w_clr, hc_.cfg.lp.slow_dist);
@@ -692,6 +718,13 @@ class ExplorerNode : public rclcpp::Node {
     trail_xy_.clear();
     for (const auto& h : trail_hist_)
       if (e.step - h.first >= from) trail_xy_.insert(trail_xy_.end(), h.second.begin(), h.second.end());
+    // 10 차: 비워진 칸 (추적 거름을 통과한 맞음이 떠난 자리) — nav_trail_r_m 안의 라이다 면 높이를 가로지르는 칸(바닥에서 선 다리 · 몸)만 지움 (정강이 · 발 높이만 찍힌
+    // 칸은 남음 — 그것까지 지우는 방법들(모든 높이 · 사람 곁 칸 · 함께 생긴 칸 · 바닥 광선)은 실물 녹화 높은 · 낮은 칸 · 호스를 지워 뺌, reports 18-10). 라이다 면 위에만 있는 칸(매달린 상판 · 벤치 판)과 아래에만 있는 칸(바닥 물체 · 문턱)은 안 지움: 모든 높이를 지우면 멈춘 녹화에서도 자세 흔들림 맞음 곁 칸이 줄었음
+    // (1103_M_drive1 · drive3 주행 목표 높은 칸 평균 48 → 27 · 27 → 13 — 조정자 검증 w10; 라이다 면 아래를 0.1 m 지우면 낮은 칸 47 → 39 — nav10 bag j1, 의자 바닥 관 12 → 8 / 20 — bag f)
+    const std::vector<float>& vac = env_->vacated();
+    if (!vac.empty())
+      env_->clear_cam_discs(vac.data(), (int)(vac.size() / 2), (float)nav_trail_r_m_, band_xy_.data(), (int)(band_xy_.size() / 2), 0xff, true);
+    nav_vacated_ += (long)(vac.size() / 2);
     env_->clear_cam_discs(trail_xy_.data(), (int)(trail_xy_.size() / 2), (float)nav_trail_r_m_, band_xy_.data(), (int)(band_xy_.size() / 2));
   }
   void nav_end(bool ok, const std::string& why) {
@@ -1108,6 +1141,15 @@ class ExplorerNode : public rclcpp::Node {
       if (nav_lidar_clear_m_ > 0.0) env_->clear_cam_by_lidar((float)nav_lidar_clear_m_);
       clear_floor_cells();
     }
+    if (nav_gh_) {   // 10 차: 움직이는 사람 둘레(최근 nav_plan_skip_s 동안 자리)는 경로 계획에서 뺌 — 지역 계획기가 예측으로 피함
+      plan_skip_xy_.clear();
+      const int keep = (int)std::lround(nav_plan_skip_s_ / dt());
+      for (const auto& h : trail_hist_)
+        if (env_->steps() - h.first <= keep) plan_skip_xy_.insert(plan_skip_xy_.end(), h.second.begin(), h.second.end());
+      env_->set_plan_skip(plan_skip_xy_.data(), (int)(plan_skip_xy_.size() / 2), (float)nav_plan_skip_r_);
+    } else {
+      env_->set_plan_skip(nullptr, 0, 0.f);
+    }
     env_->low_prepare();
     if (!nav_gh_ && explore_trk_sthr_ > 0.0)   // 탐사 모드도 오래 맞은 칸(가구 다리 · 모서리)을 사람 추적에서 뺌 (8 차 — 실물 bag 1116 가구 곁 가짜 사람)
       env_->update_track_persist((float)nav_trk_stau_, (float)explore_trk_sthr_, env_->cfg().lp.trk_range, true);
@@ -1171,6 +1213,16 @@ class ExplorerNode : public rclcpp::Node {
         std::fprintf(nav_log_, "\t%.2f %.2f %.2f %.2f %d %d", a, b2, cc, d, e.trk.hit[i], mv);
       }
       std::fputc('\n', nav_log_);
+    }
+    if (trk_diag_) {   // 진단: 장 시각 · 지도 자세 · 점마다 "각도칸 x y 비트" (RobotEnv::track_point)
+      const sim::EnvState& e = env_->state();
+      std::fprintf(trk_diag_, "%.2f\t%.3f\t%.3f\t%.3f\t%d", rclcpp::Time(m->header.stamp).seconds(), e.x + e.ex, e.y + e.ey, e.th + e.eth, nav_gh_ ? 1 : 0);
+      for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
+        float x, y;
+        const int f = env_->track_point(k, &x, &y);
+        if (f >= 0) std::fprintf(trk_diag_, "\t%d %.3f %.3f %d", k, x, y, f);
+      }
+      std::fputc('\n', trk_diag_);
     }
     publish_cmd(m->header.stamp, v, w);
     publish_plan_viz(m->header.stamp);
@@ -1704,6 +1756,7 @@ class ExplorerNode : public rclcpp::Node {
                     (int)e.p_gaveup, (int)e.p_rec, n_sonar_use_, n_sonar_skip_);
       st.data += lb;
     }
+    if (nav_vacated_ > 0) st.data += " · 비워진 칸 " + std::to_string(nav_vacated_);
     if (!use_dec_) st.data += " · 위층 규칙 (판단 모델 끔)";
     else if (dec_up_) {
       char b2[300];
@@ -2188,6 +2241,8 @@ class ExplorerNode : public rclcpp::Node {
   bool static_mask_on_ = false;
   int nav_floor_min_pts_ = 1;
   bool nav_people_hold_ = true, nav_track_static_ = true, nav_turn_first_ = true;
+  double nav_leg_pair_m_ = 0.5, nav_leg_w_m_ = 0.25, nav_ppl_esc_m_ = 0.05;
+  bool nav_ppl_escape_ = true, nav_inside_anchor_ = true;
   double nav_trk_stau_ = 10.0, nav_trk_sthr_ = 3.0, explore_trk_sthr_ = 3.0;
   double nav_track_margin_m_ = 0.25;
   double nav_trail_r_m_ = 0.35, nav_trail_from_s_ = 0.5, nav_trail_to_s_ = 3.0;
@@ -2201,6 +2256,10 @@ class ExplorerNode : public rclcpp::Node {
   int nav_contact_max_ = 3, nav_contacts_ = 0, nav_cphase_ = 0, nav_cwait_from_ = 0, nav_cclear_ = 0;   // 닿음 뒤 재출발: 단계 0 없음 · 1 멈춰 기다림
   double nav_contact_clear_s_ = 1.0, nav_contact_wait_s_ = 5.0, nav_weight_mid_ = 0.25;
   FILE* nav_log_ = nullptr;
+  FILE* trk_diag_ = nullptr;
+  long nav_vacated_ = 0;   // 비워진 칸 수 (진단)
+  double nav_plan_skip_r_ = 0.45, nav_plan_skip_s_ = 1.0;
+  std::vector<float> plan_skip_xy_;
   int nav_gave0_ = 0, nav_kick_ = -1000000;   // 마지막으로 다시 짜게 한 걸음
   double nav_prog_m_ = 0.5, nav_prog_s_ = 15.0, nav_timeout_s_ = 0.0, nav_ax_ = 0, nav_ay_ = 0, nav_at_ = 0;
   rclcpp::Time nav_t0_{0, 0, RCL_ROS_TIME};

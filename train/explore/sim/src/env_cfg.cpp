@@ -274,6 +274,8 @@ EnvHostCfg load_env_cfg(const std::string& path) {
         L.trk_travel = tk["min_travel"].as<float>();
         L.trk_hits = tk["confirm_hits"].as<int>();
         L.trk_miss = tk["drop_misses"].as<int>();
+        L.trk_pair = tk["leg_pair"] ? tk["leg_pair"].as<float>() : 0.f;
+        L.trk_leg_w = tk["leg_max_width"] ? tk["leg_max_width"].as<float>() : 0.f;
         if (!(L.trk_gap > 0.f) || !(L.trk_gate > 0.f) || !(L.trk_r > 0.f) || L.trk_hits < 1 || L.trk_miss < 1)
           throw std::runtime_error(path + ": predict_moving.tracker (cluster_gap · gate · meas_noise > 0, confirm_hits · drop_misses ≥ 1)");
       }

@@ -410,6 +410,7 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
   if (free_min_s_ > 0.f && trk_free_.size() != (size_t)c.size * c.size) trk_free_.assign((size_t)c.size * c.size, 0.f);
   const float dt = (float)c.substeps * c.dt, decay = std::exp(-dt / tau_s);
   // 이번 장 라이다 점이 맞은 칸 (지도 자세 — lp_track 과 같은 점)
+  if (trk_why_.size() != (size_t)c.size * c.size) trk_why_.assign((size_t)c.size * c.size, 0);
   std::vector<uint8_t>& hit = trk_hit_;
   hit.assign((size_t)c.size * c.size, 0);
   const float px = e_.x + e_.ex, py = e_.y + e_.ey, th = e_.th + e_.eth, sn = std::sin(th), co = std::cos(th);
@@ -439,6 +440,7 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
       // 맞아 빈 증거가 안 쌓임 (움직이는 것 찾기의 빈 칸 → 막힘 바뀜 — 아래 free 갱신은 이 판정 뒤라 이번 장의 빔은 다음 장부터 셈)
       const bool fresh = !(free_min_s_ > 0.f) || trk_free_[i] >= free_min_s_;
       trk_mask_[i] = (trk_base_[i] && !pers && fresh) ? 1 : 0;
+      if (!trk_why_.empty()) trk_why_[i] = (uint8_t)((trk_base_[i] ? 1 : 0) | (pers ? 0 : 2) | (fresh ? 4 : 0));
     }
   if (free_min_s_ > 0.f) {   // 이번 장 빔이 지나간 칸 (센서 0.2 m 밖 ~ 맞은 점 free_back_m 앞, 반 칸 걸음) — 맞은 칸은 안 셈
     const float fdecay = std::exp(-dt / free_tau_s_);
@@ -458,7 +460,89 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
     }
     for (size_t i = 0; i < seen.size(); ++i)
       if (seen[i] && !hit[i]) trk_free_[i] += dt;
+    // 10 차 비워진 칸: 거름 통과 맞음(trk_mask_ — 빈 칸에 새로 든 것)이 있던 칸은 그 뒤 맞음마다 시각을 새로 (서 있어 오래 맞은 칸 빼기에 걸려도 — 앞서 새로 든 것이면),
+    // 둘레 vac_nb_m 안에 이번 장 맞음이 없고 빔이 지나가면 하나 셈 · 맞으면 0. vac_n 장 이어지면 비워짐. 자세 흔들림으로 맞는 칸만 옆으로 옮긴 멈춘 물체는
+    // 둘레에 맞음이 남아 안 셈 (가는 다리 · 모서리)
+    vac_xy_.clear();
+    if (vac_mem_s_ > 0.f) {
+      if (vac_hit_.size() != seen.size()) { vac_hit_.assign(seen.size(), -1); vac_cnt_.assign(seen.size(), 0); }
+      // 지금 거름 통과 맞음 (지금 있는 움직이는 것 — 그 둘레 vac_keep_m 안의 비워진 칸은 그것이 떠날 때까지 미룸: 디딘 다리가 떠나도 사람 몸은 아직 곁에 있음)
+      vac_now_.clear();
+      for (int cy = 0; cy < m_.gh; ++cy)
+        for (int cx = 0; cx < m_.gw; ++cx)
+          if (hit[(size_t)cy * c.size + cx] && trk_mask_[(size_t)cy * c.size + cx]) { vac_now_.push_back(cx); vac_now_.push_back(cy); }
+      const float kc = vac_keep_m_ / c.res;
+      const int mem = (int)std::lround(vac_mem_s_ / dt), K = std::max(0, (int)std::ceil(vac_nb_m_ / c.res - 1e-4f));
+      for (int cy = 0; cy < m_.gh; ++cy)
+        for (int cx = 0; cx < m_.gw; ++cx) {
+          const size_t i = (size_t)cy * c.size + cx;
+          if (hit[i] && (trk_mask_[i] || vac_hit_[i] >= 0)) { vac_hit_[i] = e_.step; vac_cnt_[i] = 0; continue; }
+          if (vac_hit_[i] < 0) continue;
+          if (e_.step - vac_hit_[i] > mem) { vac_hit_[i] = -1; continue; }
+          if (!seen[i]) continue;
+          bool nb = false;
+          for (int dy = -K; dy <= K && !nb; ++dy)
+            for (int dx = -K; dx <= K && !nb; ++dx) {
+              const int u = cx + dx, v = cy + dy;
+              nb = u >= 0 && v >= 0 && u < m_.gw && v < m_.gh && hit[(size_t)v * c.size + u];
+            }
+          if (nb) { vac_cnt_[i] = 0; continue; }
+          if (vac_cnt_[i] < 255) ++vac_cnt_[i];
+          bool keep = false;
+          for (size_t q = 0; q + 1 < vac_now_.size() && !keep; q += 2) {
+            const float dx = (float)(vac_now_[q] - cx), dy = (float)(vac_now_[q + 1] - cy);
+            keep = dx * dx + dy * dy <= kc * kc;
+          }
+          if (!keep && vac_cnt_[i] >= vac_n_) {
+            vac_xy_.push_back(m_.ox + ((float)cx + 0.5f) * c.res);
+            vac_xy_.push_back(m_.oy + ((float)cy + 0.5f) * c.res);
+            vac_hit_[i] = -1;
+          }
+        }
+    }
   }
+}
+
+void RobotEnv::set_plan_skip(const float* xy, int n, float r) {
+  const sim::EnvCfg& c = b_.cfg;
+  for (int i : plan_skip_cells_) plan_skip_[(size_t)i] = 0;
+  plan_skip_cells_.clear();
+  if (n <= 0 || !(r > 0.f) || !b_.trk_mask || trk_base_.size() != (size_t)c.size * c.size) { b_.plan_skip = nullptr; return; }
+  if (plan_skip_.size() != trk_base_.size()) plan_skip_.assign(trk_base_.size(), 0);
+  const int R = (int)std::ceil(r / c.res);
+  for (int i = 0; i < n; ++i) {
+    const int cx = (int)std::floor((xy[2 * i] - m_.ox) / c.res), cy = (int)std::floor((xy[2 * i + 1] - m_.oy) / c.res);
+    for (int dy = -R; dy <= R; ++dy)
+      for (int dx = -R; dx <= R; ++dx) {
+        const int u = cx + dx, v = cy + dy;
+        if (u < 0 || v < 0 || u >= m_.gw || v >= m_.gh || (float)(dx * dx + dy * dy) * c.res * c.res > r * r) continue;
+        const size_t ci = (size_t)v * c.size + u;
+        if (!trk_base_[ci] || plan_skip_[ci]) continue;
+        plan_skip_[ci] = 1;
+        plan_skip_cells_.push_back((int)ci);
+      }
+  }
+  b_.plan_skip = plan_skip_cells_.empty() ? nullptr : plan_skip_.data();
+}
+
+int RobotEnv::track_point(int k, float* x, float* y) const {
+  const sim::EnvCfg& c = b_.cfg;
+  float lx, ly, r;
+  if (!sim::scan_point(b_, e_, 0, k, &lx, &ly, &r) || r > c.lp.trk_range) return -1;
+  const float px = e_.x + e_.ex, py = e_.y + e_.ey, th = e_.th + e_.eth, sn = std::sin(th), co = std::cos(th);
+  *x = px + co * lx - sn * ly;
+  *y = py + sn * lx + co * ly;
+  int gx, gy;
+  if (sim::cell_of(c, m_, *x, *y, &gx, &gy) < 0 || gx <= 0 || gy <= 0 || gx + 1 >= m_.gw || gy + 1 >= m_.gh) return 0;
+  const size_t i = (size_t)gy * c.size + gx;
+  if (!b_.trk_mask) {   // 거름 없음 — lp_track 의 로봇 지도 규칙
+    const int16_t l = lmap_[i];
+    bool ok = l != mdp::kUnknownL && l <= 0;
+    for (int dy = -1; dy <= 1 && ok; ++dy)
+      for (int dx = -1; dx <= 1 && ok; ++dx) ok = mdp::cell_class(lmap_[(size_t)(gy + dy) * c.size + gx + dx]) != mdp::kOcc;
+    return ok ? 15 : 6;
+  }
+  return (trk_why_.size() > i ? trk_why_[i] : 0) | (b_.trk_mask[i] ? 8 : 0);
 }
 
 void RobotEnv::vet_tracks() {
@@ -566,7 +650,13 @@ int RobotEnv::clear_cam_cells(const float* xy, int n, const float* keep, int nk,
   return k;
 }
 
-int RobotEnv::clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk) {
+uint8_t RobotEnv::below_lidar_bits() const {
+  const int k = sim::cam_voxel(b_.cfg, b_.cfg.lidar_z);
+  return k <= 0 ? (uint8_t)0 : (uint8_t)((1u << k) - 1u);
+}
+
+int RobotEnv::clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk, uint8_t bits, bool span) {
+  const uint8_t lo = below_lidar_bits(), lb = lidar_bits(), at_or_below = (uint8_t)(lo | lb), at_or_above = (uint8_t)~lo;
   if (cvox_.empty() || n <= 0) return 0;
   const sim::EnvCfg& c = b_.cfg;
   keep_cells_.clear();
@@ -585,8 +675,11 @@ int RobotEnv::clear_cam_discs(const float* xy, int n, float r, const float* keep
         if (u < 0 || v < 0 || u >= m_.gw || v >= m_.gh || (float)(dx * dx + dy * dy) * c.res * c.res > r * r) continue;
         const int ci = v * c.size + u;
         uint8_t& w = cvox_[(size_t)ci];
-        if (!w || std::binary_search(keep_cells_.begin(), keep_cells_.end(), ci)) continue;
-        w = 0;
+        if (!(w & bits) || std::binary_search(keep_cells_.begin(), keep_cells_.end(), ci)) continue;
+        // span: 라이다 면을 가로지르는 칸(선 다리 · 몸)만 — 라이다 면 위에만 있는 칸(매달린 상판 · 벤치 판)과 아래에만 있는 칸(바닥 물체 · 낮은 상자)은 그대로
+        if (span && !((w & at_or_below) && (w & at_or_above))) continue;
+        const uint8_t clr = bits;
+        w &= (uint8_t)~clr;
         ++k;
       }
   }

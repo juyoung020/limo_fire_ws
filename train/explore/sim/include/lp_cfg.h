@@ -29,6 +29,16 @@ struct LpCfg {
   // 움직임으로 믿는 조건: 처음 잡힌 자리에서 trk_travel 넘게 옮김 (지도에 없는 멈춘 물체는 보는 쪽이 바뀌면 군집 중심이 물체 크기 안에서만 흔들림)
   float trk_gap, trk_wmax, trk_range, trk_gate, trk_q, trk_r, trk_v0, trk_travel;
   int32_t trk_hits, trk_miss;
+  // 10 차: 다리 짝 (leg_tracker / Leigh 외 2015 의 다리 둘 → 사람 하나): 폭 ≤ trk_leg_w 인 군집 둘의 중심이 trk_pair 안이면 두 중심의 가운데를 한 측정으로
+  // (걷는 사람은 디딘 다리가 멈춰 보이고 흔드는 다리만 움직여 다리마다 추적하면 속도가 0 ↔ 1 m/s 로 갈림). trk_pair 0 = 끔 (시뮬 탐사 기본 — 실물 노드 주행 목표만 켬)
+  float trk_pair, trk_leg_w;
+  // 10 차: 사람 비켜나기 — 그 자리에 서 있어도 hard_time 안에 예측 사람이 ppl_r 안으로 오면(사람 길 위에 섬), 그 안 예측 거리를 서 있을 때보다 ppl_esc 넘게 늘리는
+  // 궤적은 충돌로 안 봄 (정지 물체의 "이미 안이면 멀어지는 걸음은 됨" 과 같은 꼴 — 섬 · 멈춤이 사람 길 위에서 사람을 기다리던 것). 0 = 끔 (시뮬 탐사 기본)
+  int32_t ppl_escape;
+  float ppl_esc;
+  // 10 차: 안에서 기준 붙들기 — 단단한 반지름 안일 때 "처음보다 inside_dip 넘게 줄면 충돌" 의 처음을 든 때로 붙듦 (걸음마다 지금을 처음으로 잡으면 걸음마다 조금씩
+  // 더 들어가는 것이 허용돼 벽 끝으로 기어 들어가 닿았음 — Webots 10 차 L10d_r6 막다른 칸 벽 끝). 0 = 끔 (시뮬 탐사 기본 — 실물 노드 주행 목표만 켬)
+  int32_t inside_anchor;
   float ring_range;      // 그 장들에서 이 거리(센서에서 m) 안 점만
   float slow_dist, slow_min;   // 막힘 곁 감속: 가운데 틈 < slow_dist 면 목표 속도 ≤ max(slow_min, path_v · 틈 / slow_dist). slow_dist 0 = 끔
   float lag_mix;         // 몸통 속도 = lag_mix · 새 명령 + (1 − lag_mix) · 지난 몸통 (한 걸음 늦게 적용 — 섀시 지연 60–80 ms + 1 차)

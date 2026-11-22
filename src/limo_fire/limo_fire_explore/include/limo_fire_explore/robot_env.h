@@ -115,7 +115,11 @@ class RobotEnv {
   // (지나간 사람 다리 자취 · 번짐). 라이다 면 밖에만 있는 표시(매달린 상판 · 바닥 전선 · 낮은 상자)는 그대로. 주행 목표 모드. 지운 칸 수
   int clear_cam_by_lidar(float range);
   // 원판(가운데 xy n 개, 반지름 r m) 안 깊이 표시를 지움 — 같은 장의 띠 안 점(keep, nk 개)이 든 칸은 빼고. 추적한 사람이 지나간 자리(사람 자취) 걷어내기. 지운 칸 수
-  int clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk);
+  // bits: 지울 높이 칸 비트. span: true 면 라이다 면 높이를 가로지르는 칸(라이다 면 높이 이하 비트와 이상 비트가 둘 다 켜진 칸 — 바닥에서 선 다리 · 몸)만 —
+  // 라이다 면 위에만 있는 칸(매달린 상판 · 벤치 판)과 아래에만 있는 칸(바닥 물체 · 낮은 상자)은 안 건드림
+  int clear_cam_discs(const float* xy, int n, float r, const float* keep, int nk, uint8_t bits = 0xff, bool span = false);
+  // 라이다 면 아래 높이 칸 비트 (라이다 면 높이 칸보다 낮은 칸들)
+  uint8_t below_lidar_bits() const;
   // 이번 걸음 아래층 명령(low_act) 앞에 깊이 열 점(cpts — 지역 계획기 거리 장 · 충돌 감시가 같이 씀) 뒤에 덧붙일 점 (지도 좌표 x, y 차례로 n 개).
   // 초음파 메아리 자리를 넣음. low_prepare 뒤 · low_act 앞에 부름. 깊이 층이 꺼져 있으면(cpts 없음) 아무것도 안 함 — 넣은 점 수를 돌려줌
   int add_points(const float* xy, int n);
@@ -127,6 +131,12 @@ class RobotEnv {
   void set_weight_mid(float r) { b_.cfg.path_r_mid = r; }
   // 지역 계획기 "그 자리 섬" 궤적 (EnvCfg::lp.ppl_hold — 추적한 사람이 있을 때 비켜 선 뒤 기다림). 주행 목표 동안만 켬 (탐사는 env.yaml 값)
   void set_people_hold(bool on) { b_.cfg.lp.ppl_hold = on ? 1 : 0; }
+  // 10 차: 다리 짝 (EnvCfg::lp.trk_pair · trk_leg_w — 다리 폭 군집 둘을 사람 하나로). 주행 목표 동안만 켬 (탐사는 env.yaml 값 — 끔)
+  void set_leg_pair(float pair_m, float leg_w) { b_.cfg.lp.trk_pair = pair_m; b_.cfg.lp.trk_leg_w = leg_w; }
+  // 10 차: 사람 비켜나기 (EnvCfg::lp.ppl_escape · ppl_esc — 사람 길 위에 서 있게 되면 예측 거리를 늘리는 궤적은 됨). 주행 목표 동안만 (탐사는 env.yaml 값 — 끔)
+  void set_people_escape(bool on, float gain_m) { b_.cfg.lp.ppl_escape = on ? 1 : 0; b_.cfg.lp.ppl_esc = gain_m; }
+  // 10 차: 단단한 반지름 안에서 견줄 기준을 든 때로 붙듦 (EnvCfg::lp.inside_anchor). 주행 목표 동안만 (탐사는 env.yaml 값 — 끔)
+  void set_inside_anchor(bool on) { b_.cfg.lp.inside_anchor = on ? 1 : 0; e_.lp_in = 0; }
   // 지역 계획기 "먼저 돌기" (EnvCfg::lp.turn_first — 당근이 90° 넘게 벗어나면 제자리 회전 먼저). 주행 목표 동안만 켬 (탐사는 env.yaml 값)
   void set_turn_first(bool on) { b_.cfg.lp.turn_first = on ? 1 : 0; }
   // 사람 추적 점 거름을 저장 지도로 (/map 값 0 ~ 100, −1 모름): 빈 칸(≤ free_thresh)이고 margin m 안에 막힘(≥ occ_thresh)이 없는 칸만 (EnvBatch::trk_mask).
@@ -140,9 +150,20 @@ class RobotEnv {
   // 움직이는 것 찾기의 빈 칸 → 막힘 바뀜 (Wang 외 2007 SLAMMOT · Vu 외 2007): 가구 다리 · 모서리 · 벽 너머 칸은 빈 증거가 없어 사람으로 안 잡힘. min_s ≤ 0 이면 끔 (8 차 꼴)
   void set_track_free(float tau_s, float min_s, float back_m) { free_tau_s_ = tau_s; free_min_s_ = min_s; free_back_m_ = back_m; }
   void clear_track_mask() { b_.trk_mask = nullptr; }
+  // 10 차: 비워진 칸 — 추적 거름을 통과한 라이다 맞음(빈 칸으로 보이던 곳에 새로 든 것)이 있던 칸이, 둘레 nb_m 안에 맞음 없이 빈 칸으로 n_free 장 이어 보이면
+  // (맞은 지 mem_s 안 · 지금 거름 통과 맞음이 keep_m 안에 없을 때) 그 칸 가운데를 vacated() 에 냄 — 지나간 사람 · 옮긴 물체의 자리 (update_track_persist 안, set_track_free 가 켜져 있을 때). mem_s ≤ 0 이면 끔
+  void set_vacate(float mem_s, int n_free, float nb_m, float keep_m) { vac_mem_s_ = mem_s; vac_n_ = n_free; vac_nb_m_ = nb_m; vac_keep_m_ = keep_m; }
+  const std::vector<float>& vacated() const { return vac_xy_; }
+  // 10 차: 경로 계획에서 뺄 칸 (EnvBatch::plan_skip) — 점 xy n 개 (움직이는 사람 자리) 둘레 r m 안의 저장 지도 빈 칸(set_track_mask 바탕 — 막힘 margin 밖)만.
+  // n 0 이면 끔. set_track_mask 가 없으면(저장 지도 없음) 끔
+  void set_plan_skip(const float* xy, int n, float r);
+
   // 9 차: 추적이 이어 맞을 때 군집 가운데가 예측에서 jump_m 넘게 뛰면 그 추적을 처음부터 (low_act 안 lp_track 바로 뒤 — vet_tracks). 0 이면 끔
   void set_track_jump(float jump_m) { jump_m_ = jump_m; }
   long track_jumps() const { return n_jump_; }
+  // 진단 (10 차 — 추적 점 거름이 어디서 빼는지): 라이다 각도 칸 k 의 점 (지도 자세, 추적 거리 안) 자리와 거름 비트 — 1 바탕(저장 지도 · 로봇 지도 빈 칸) ·
+  // 2 오래 맞은 칸 아님 · 4 빈 칸으로 본 적 있음 · 8 마지막 거름 통과 (lp_track 이 쓴 값). 점 없음 · 거리 밖 −1
+  int track_point(int k, float* x, float* y) const;
   // 지도 틀이 Δ 만큼 바뀜 (odom 에 붙은 점: p' = R(dth) p + (dx, dy)) — 로봇 둘레 radius 안 깊이 층 표시 · 사람 추적을 옮김 (8 차, 지역 층을 odom 틀로 두는 것과 같은 뜻).
   // 돌려줌: 값이 바뀐 칸 수
   int shift_local(double dx, double dy, double dth, float radius);
@@ -190,7 +211,15 @@ class RobotEnv {
   std::vector<int> clear_cells_;
   std::vector<uint8_t> shift_buf_;
   std::vector<float> trk_pers_, trk_free_;
-  std::vector<uint8_t> trk_seen_;
+  std::vector<uint8_t> trk_seen_, trk_why_;
+  std::vector<int32_t> vac_hit_;    // 칸마다 거름 통과 맞음이 이어진 마지막 걸음 (−1 없음)
+  std::vector<uint8_t> vac_cnt_;    // 그 뒤 둘레 맞음 없이 빈 칸으로 본 장 수
+  std::vector<float> vac_xy_;
+  float vac_mem_s_ = 0.f, vac_nb_m_ = 0.1f, vac_keep_m_ = 0.6f;
+  std::vector<int> vac_now_;
+  std::vector<uint8_t> plan_skip_;
+  std::vector<int> plan_skip_cells_;
+  int vac_n_ = 3;
   float free_tau_s_ = 4.f, free_min_s_ = 0.f, free_back_m_ = 0.1f;
   void vet_tracks();
   float jump_m_ = 0.f;
