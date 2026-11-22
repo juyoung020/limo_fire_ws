@@ -4,7 +4,7 @@
   <arg name="config" default="$(find-pkg-share limo_fire_hardware)/config/approach_aim.yaml"/>
   <arg name="motion_enabled" default="false"/>
   <arg name="auto_fire_enabled" default="false"/>
-  <arg name="yaw_alignment_mode" default="nav2"/>
+  <arg name="yaw_alignment_mode" default="yaw_rate"/>
   <arg name="yaw_rate_drive_mode_verified" default="false"/>
   <arg name="target_id" default="" description="불이 여럿이면 하나 (예: fire-1)"/>
   <arg name="use_sim_time" default="false"/>

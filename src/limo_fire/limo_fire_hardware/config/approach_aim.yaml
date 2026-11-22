@@ -17,13 +17,27 @@
     # 허용 ±0.05 m (2026-11-22, 잠정): 실물 불꽃 과녁(맞힐 곳 바닥 6.5~16.5 cm, hardware/modeling/불꽃과녁)에
     # 15°·4.06~4.28 m/s·공기저항 Cd 0.45 로 계산하면 닿는 정지 거리가 1.15~1.30 m 뿐이고, 넘어뜨리는 건 1.20 m 근처뿐
     # (robot-programming simulation/mujoco_ball_mvp README). Nav2 도착 허용(xy_goal_tolerance 0.25)보다 좁아
-    # 멀리 서면 거리 검사에서 실패로 끝난다 — 빗나가게 쏘지 않는다
+    # 아래 거리 맞춤으로 마지막에 직진·후진해 맞춘다. 맞춘 뒤에도 밖이면 실패로 끝난다 — 빗나가게 쏘지 않는다
     distance_tolerance_m: 0.05
+    # 거리 맞춤 (2026-11-22): Webots 시뮬에서 Nav2 가 10 번 모두 0.06~0.22 m 멀리 멈춤(도착 허용 0.25 m 원 가장자리).
+    # 좌우 정렬 뒤 yaw_velocity_topic 에 linear.x 만 내 직진·후진(회전 없음 — Ackermann·차동·메카넘 모두 같음), 그 뒤 다시 정렬·확인
+    distance_trim_enabled: true
+    distance_trim_max_m: 0.35          # 이보다 멀거나 가까우면 맞추지 않고 실패 (Nav2 도착 허용 0.25 + 여유). 한 번 움직임 0.6 m 한도 안
+    distance_trim_deadband_m: 0.015    # 이 안이면 멈춤 (멈출 때 밀림을 거리 허용 0.05 안에 남김)
+    distance_trim_gain: 1.0            # 1/s, 속도 = gain·거리 오차를 [min, max] 로 자름
+    distance_trim_min_mps: 0.03        # 잠정: 실물 LIMO 가 움직이기 시작하는 최소 속도로 다시 정할 것
+    distance_trim_max_mps: 0.10
+    distance_trim_timeout_s: 8.0
+    distance_trim_attempts: 2          # 맞춤 → 다시 정렬 을 몇 번까지
+    distance_trim_max_heading_deg: 20.0   # 회전축→표적 방향이 차체 앞에서 이보다 틀어져 있으면 직진으로 맞추지 않음
     candidate_offsets_deg: [0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0]
     robot_radius_m: 0.22
     footprint_margin_m: 0.03
     blocked_cost: 65
-    sight_target_margin_m: 0.15
+    sight_target_margin_m: 0.15        # 시선 끝에서 빼는 길이(표적 자체 칸). 실물 과녁 폭 62~82 mm
+    # 시선(공이 지나는 길)은 장애물 칸(costmap 100)만 막힘으로 본다. 차체용 팽창 비용(blocked_cost)으로 보면 라이다에 잡힌 표적의
+    # 팽창(inflation_radius 0.45 m)이 시선 끝을 막아 후보가 하나도 안 남는다(2026-11-22 Webots)
+    sight_blocked_cost: 100
     target_freshness_s: 1.0
     target_shift_limit_m: 0.25
     min_confidence: 0.5
@@ -39,11 +53,13 @@
     stop_angular_rps: 0.02
     # 허용 1.5° (2026-11-22): 과녁 몸통 폭 62~82 mm 라 1.2 m 에서 ±2.0~2.4° 를 넘으면 옆으로 빗나간다. 3° 는 6.3 cm 비껴 감
     yaw_tolerance_deg: 1.5
-    # nav2: 두 번째 자세 목표로 정렬. yaw_rate: /cmd_vel angular.z 로 제자리 회전
-    yaw_alignment_mode: nav2
-    # /limo_status.motion_mode 가 차동(0)·메카넘(2) 인지 확인한 뒤에만 true
+    # yaw_rate: /cmd_vel angular.z 로 제자리 회전 (기본). nav2: 두 번째 자세 목표로 정렬 — Nav2 도착 각 허용
+    # (yaw_goal_tolerance 0.25 rad ≈ 14°) 안이면 멈춰서 1.5° 를 못 맞춘다(2026-11-22 Webots 6/7 번 4~11° 로 실패). Ackermann 일 때만
+    yaw_alignment_mode: yaw_rate
+    # /limo_status.motion_mode 가 차동(0)·메카넘(2) 인지 확인한 뒤에만 true (실물은 파랑 메카넘 모드로 운용 — docs/hardware.md).
+    # false 면 yaw_rate 모드의 움직임 요청은 거절된다
     yaw_rate_drive_mode_verified: false
-    yaw_velocity_topic: /cmd_vel
+    yaw_velocity_topic: /cmd_vel    # 제자리 회전(yaw_rate)과 거리 맞춤이 같이 쓰는 속도 명령 토픽
     yaw_rate_gain: 1.2
     yaw_rate_min_rps: 0.05
     yaw_rate_max_rps: 0.25

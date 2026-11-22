@@ -5,7 +5,7 @@
   <arg name="config" default="$(find-pkg-share limo_fire_hardware)/config/approach_aim.yaml"/>
   <arg name="motion_enabled" default="false" description="true: Nav2 로 실제 이동·회전"/>
   <arg name="auto_fire_enabled" default="false" description="true: 조준 뒤 /launcher/launch SHOT 한 번 (motion_enabled 필요)"/>
-  <arg name="yaw_alignment_mode" default="nav2" description="nav2 | yaw_rate (제자리 /cmd_vel)"/>
+  <arg name="yaw_alignment_mode" default="yaw_rate" description="yaw_rate (제자리 /cmd_vel, 기본) | nav2 (Nav2 도착 각 허용 ≈14° 라 1.5° 를 못 맞춤 — Ackermann 일 때만)"/>
   <arg name="yaw_rate_drive_mode_verified" default="false" description="/limo_status.motion_mode 0·2 를 확인했을 때만 true"/>
   <arg name="use_sim_time" default="false"/>
   <node pkg="limo_fire_hardware" exec="approach_aim" name="approach_aim" namespace="launcher" output="screen">

@@ -1,5 +1,5 @@
 // 평면 접근·좌우 조준 계산 — ROS 의존 없음(test_aim_geometry 가 시험).
-// 발사대 각은 기구로 15° 고정이라 상하 계산은 없다. 좌우는 LIMO 차체 회전, 거리는 표적 둘레의 정지 거리 고리로만 맞춘다.
+// 발사대 각은 기구로 15° 고정이라 상하 계산은 없다. 좌우는 LIMO 차체 회전, 거리는 표적 둘레의 정지 거리 고리 + 마지막 짧은 직진(거리 맞춤)으로 맞춘다.
 //   mount = 발사대 회전축(launcher_pivot)의 base_link 기준 위치, mount_yaw = 발사대 수평 방향 (URDF → TF 로 읽음)
 //   거리는 회전축에서 표적까지의 수평 거리. 차체 roll·pitch 는 0 으로 본다(평면 주행).
 // 예전 Python aim_geometry.py·navigation_checks.py·mapper_observation_bridge.py 의 계산을 옮겼다(상하·탄도 계산은 뺌).
@@ -61,12 +61,35 @@ inline double pivot_distance(const Vec3& t, const Pose& b, const Vec3& m) {
   return std::hypot(r.x, r.y);
 }
 
-// 제자리 회전 속도(rad/s): 허용 오차 안이면 0, 밖이면 gain·오차를 [min, max] 로 자름
-inline double yaw_rate_command(double err, double tol, double gain, double min_rps, double max_rps) {
-  require_finite({err, tol, gain, min_rps, max_rps}, "yaw rate 입력");
-  if (tol <= 0 || gain <= 0 || min_rps <= 0 || max_rps < min_rps) throw std::invalid_argument("yaw rate 한계가 틀림");
+// 한계 있는 비례 명령: 오차가 tol 안이면 0, 밖이면 gain·오차를 [min, max] 로 자르고 부호는 오차를 따름
+inline double bounded_command(double err, double tol, double gain, double min_v, double max_v, const char* what) {
+  require_finite({err, tol, gain, min_v, max_v}, what);
+  if (tol <= 0 || gain <= 0 || min_v <= 0 || max_v < min_v) throw std::invalid_argument(std::string(what) + " 한계가 틀림");
   if (std::fabs(err) <= tol) return 0.0;
-  return std::copysign(std::min(max_rps, std::max(min_rps, gain * std::fabs(err))), err);
+  return std::copysign(std::min(max_v, std::max(min_v, gain * std::fabs(err))), err);
+}
+
+// 제자리 회전 속도(rad/s): 좌우 오차(rad, 왼쪽 +)가 허용 안이면 0
+inline double yaw_rate_command(double err, double tol, double gain, double min_rps, double max_rps) {
+  return bounded_command(err, tol, gain, min_rps, max_rps, "yaw rate");
+}
+
+// 거리 맞춤 직진 속도(m/s): 거리 오차(지금 − 목표, m)가 deadband 안이면 0. 멀면(+) 앞으로, 가까우면(−) 뒤로
+inline double distance_trim_speed(double err, double deadband, double gain, double min_mps, double max_mps) {
+  return bounded_command(err, deadband, gain, min_mps, max_mps, "거리 맞춤 속도");
+}
+
+// 차체 앞(+x)과 회전축→표적 수평 방향 사이 각의 cos. 차체가 s 만큼 직진하면 회전축–표적 거리가 대략 s·cos 만큼 준다
+inline double forward_alignment(const Vec3& t, const Pose& b, const Vec3& m) {
+  const Vec3 r = relative_target(t, b, m, 0.0);
+  const double n = std::hypot(r.x, r.y);
+  if (n <= 1e-9) throw std::invalid_argument("표적이 회전축과 수평 거리 0");
+  return r.x / n;
+}
+
+// 차체를 지금 방향으로 s(m) 직진시킨 자세
+inline Pose moved_straight(const Pose& b, double s) {
+  return {b.x + s * std::cos(b.yaw), b.y + s * std::sin(b.yaw), b.z, b.yaw};
 }
 
 // 차체 x·y 를 그대로 두고 발사대가 표적을 향하는 차체 yaw. 해가 둘이면 지금 yaw 에 가까운 쪽
@@ -146,25 +169,29 @@ inline std::optional<int> grid_cell(const GridView& g, double x, double y) {
   return g.data[i];
 }
 
-// 차체를 감싸는 정사각(반지름 radius)과 회전축→표적 시선(표적 앞 target_margin 은 뺌)이 모두 빈 칸(0 ≤ 값 < blocked_cost)인지
+// 차체를 감싸는 정사각(반지름 radius)이 빈 칸(0 ≤ 값 < blocked_cost)이고, 회전축→표적 시선(표적 앞 target_margin 은 뺌)이
+// 0 ≤ 값 < sight_blocked_cost 인지. 시선은 공이 지나는 길이라 차체용 팽창 비용이 아니라 장애물 칸(costmap 100)만 막힘으로 봐야 한다 —
+// 표적 자체가 라이다에 잡히면 그 둘레 팽창(inflation_radius)이 시선 끝을 막는다(2026-11-22 Webots). sight_blocked_cost < 0 이면 blocked_cost 와 같음
 inline bool candidate_clear(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
-                            double target_margin) {
+                            double target_margin, int sight_blocked_cost = -1) {
   const double step = g.resolution * 0.5;
   if (!std::isfinite(step) || step <= 0) return false;
-  auto free = [&](double x, double y) {
+  if (sight_blocked_cost < 0) sight_blocked_cost = blocked_cost;
+  auto free = [&](double x, double y, int limit) {
     const auto v = grid_cell(g, x, y);
-    return v && *v >= 0 && *v < blocked_cost;
+    return v && *v >= 0 && *v < limit;
   };
   const int n = std::max(1, static_cast<int>(std::ceil(2 * radius / step)));
   for (int i = 0; i <= n; ++i)
     for (int j = 0; j <= n; ++j)
-      if (!free(cand.base_x - radius + 2 * radius * i / n, cand.base_y - radius + 2 * radius * j / n)) return false;
+      if (!free(cand.base_x - radius + 2 * radius * i / n, cand.base_y - radius + 2 * radius * j / n, blocked_cost))
+        return false;
   const double dx = target.x - cand.pivot_x, dy = target.y - cand.pivot_y, len = std::hypot(dx, dy);
   const double vis = std::max(0.0, len - target_margin);
   const int k = std::max(1, static_cast<int>(std::ceil(vis / step)));
   for (int i = 0; i <= k; ++i) {
     const double f = len > 0 ? vis / len * i / k : 0.0;
-    if (!free(cand.pivot_x + dx * f, cand.pivot_y + dy * f)) return false;
+    if (!free(cand.pivot_x + dx * f, cand.pivot_y + dy * f, sight_blocked_cost)) return false;
   }
   return true;
 }

@@ -87,14 +87,15 @@ ros2 topic echo /launcher/approach_aim/status --once      # preview_ready: 후�
 ```bash
 # 터미널 3
 ros2 launch limo_fire_hardware real_camera_aim.launch.xml config:=/home/wego/launcher_aim_measured.yaml \
-  motion_enabled:=true auto_fire_enabled:=true
+  motion_enabled:=true auto_fire_enabled:=true yaw_rate_drive_mode_verified:=true   # /limo_status motion_mode 2(메카넘)를 확인했을 때만
 # 터미널 4
 ros2 run limo_fire_hardware launcher_terminal --log /home/wego/launcher-commands.jsonl
 #   a  (한 번)
 ```
 
 기대 순서(표적이 안 보이면 먼저 탐사):
-`planning → approaching → wait_stop → reacquiring → aligning → wait_stop → reacquiring → wait_shot → shot_done`
+`planning → approaching → wait_stop → reacquiring → yaw_aligning → wait_stop → reacquiring → wait_shot → shot_done`
+(거리가 ±0.05 m 밖이면 중간에 `distance_trim → wait_stop → reacquiring → yaw_aligning → wait_stop → reacquiring`)
 
 멈춘 자리에서 표적까지 거리·좌우 오차를 줄자로 기록한다. 이상하면 터미널 4 에서 Ctrl+C(탐사 정지·임무 취소·발사 동작 취소)와 함께 리모컨을 수동으로. 다시 하려면 `r` → `a`.
 

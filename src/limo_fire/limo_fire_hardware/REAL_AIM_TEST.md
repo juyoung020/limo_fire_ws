@@ -66,6 +66,7 @@ ros2 service call /launcher/approach_aim/start std_srvs/srv/Trigger '{}'   # 한
 ```
 
 기대 순서: `planning → approaching → wait_stop → reacquiring → yaw_aligning → wait_stop → reacquiring → aim_ready`.
+Nav2 가 거리 ±0.05 m 밖에 서면 그 뒤에 `distance_trim → wait_stop → reacquiring → yaw_aligning → wait_stop → reacquiring` 이 끼어 짧게 직진·후진한다(최대 0.35 m, 0.03~0.10 m/s).
 이미 좌우가 맞으면 `yaw_aligning` 에서 바로 넘어갈 수 있다. 발사하지 않는다. 방향이 반대로 돌거나 표적·오도메트리가 끊기면 바로 취소하고 정지를 확인한다.
 
 ```bash

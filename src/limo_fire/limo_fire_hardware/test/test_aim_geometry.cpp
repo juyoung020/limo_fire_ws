@@ -68,6 +68,31 @@ TEST(AimGeometry, BoundedYawRateAndDeadband) {
   EXPECT_THROW(yaw_rate_command(0.1, 0.05, 1.2, 0.3, 0.25), std::invalid_argument);
 }
 
+TEST(AimGeometry, DistanceTrimSpeedSignAndDeadband) {
+  auto v = [](double e) { return distance_trim_speed(e, 0.015, 1.0, 0.03, 0.10); };
+  EXPECT_EQ(v(0.01), 0.0);
+  EXPECT_EQ(v(-0.01), 0.0);
+  EXPECT_NEAR(v(0.20), 0.10, 1e-12);    // 멀면 앞으로, 최대 속도로 자름
+  EXPECT_NEAR(v(-0.20), -0.10, 1e-12);  // 가까우면 뒤로
+  EXPECT_NEAR(v(0.02), 0.03, 1e-12);    // 최소 속도
+  EXPECT_NEAR(v(0.05), 0.05, 1e-12);
+  EXPECT_THROW(distance_trim_speed(0.1, 0.0, 1.0, 0.03, 0.1), std::invalid_argument);
+}
+
+TEST(AimGeometry, ForwardAlignmentAndStraightMove) {
+  const Vec3 t{2.0, 0.0, 0.3}, m{-0.04, 0.0, 0.065};
+  EXPECT_NEAR(forward_alignment(t, {0, 0, 0, 0}, m), 1.0, 1e-12);
+  EXPECT_NEAR(forward_alignment(t, {0, 0, 0, r(30)}, {0, 0, 0.065}), std::cos(r(30)), 1e-12);   // 회전축이 차체 중심
+  EXPECT_GT(forward_alignment(t, {0, 0, 0, r(30)}, m), std::cos(r(30)));   // 회전축이 뒤(−x)면 표적 방향과 조금 더 가까움
+  EXPECT_LT(forward_alignment(t, {0, 0, 0, M_PI}, m), 0.0);   // 표적이 뒤
+  // 표적을 향한 채 0.15 m 직진하면 회전축–표적 거리가 0.15 m 준다
+  const Pose b{0.5, 0, 0, 0};
+  EXPECT_NEAR(pivot_distance(t, b, m) - pivot_distance(t, moved_straight(b, 0.15), m), 0.15, 1e-12);
+  const Pose c = moved_straight({0, 0, 0, r(90)}, 0.2);
+  EXPECT_NEAR(c.x, 0.0, 1e-12);
+  EXPECT_NEAR(c.y, 0.2, 1e-12);
+}
+
 TEST(AimGeometry, BodyYawAccountsForLateralOffset) {
   const Vec3 t{2.0, 0.0, 0.5}, m{0.3, 0.2, 0.25};
   const Pose b{0, 0, 0, 0.4};
@@ -165,6 +190,18 @@ TEST(NavigationChecks, CostThresholdIsInclusive) {
   EXPECT_TRUE(candidate_clear(g.view(), kCand, kTarget, 0.2, 65, 0.15));
   g.set(18, 8, 65);
   EXPECT_FALSE(candidate_clear(g.view(), kCand, kTarget, 0.2, 65, 0.15));
+}
+// 시선은 따로 기준: 팽창 비용(80)은 차체 외곽 기준(65)으론 막힘이지만 시선 기준(100)으론 지나감, 장애물 칸(100)은 막힘
+TEST(NavigationChecks, SightUsesOwnCostThreshold) {
+  Grid g;
+  g.set(18, 8, 80);
+  EXPECT_FALSE(candidate_clear(g.view(), kCand, kTarget, 0.2, 65, 0.15));
+  EXPECT_TRUE(candidate_clear(g.view(), kCand, kTarget, 0.2, 65, 0.15, 100));
+  g.set(18, 8, 100);
+  EXPECT_FALSE(candidate_clear(g.view(), kCand, kTarget, 0.2, 65, 0.15, 100));
+  Grid h;
+  h.set(9, 9, 80);   // 차체 외곽은 여전히 blocked_cost
+  EXPECT_FALSE(candidate_clear(h.view(), kCand, kTarget, 0.2, 65, 0.15, 100));
 }
 TEST(NavigationChecks, RotatedOrigin) {
   Grid g;

@@ -93,8 +93,9 @@ class FakeRobot : public rclcpp::Node {
  public:
   bool delay_navigation = false;
   double nav_yaw_bias_deg = 0.0;
+  double nav_short_m = 0.0;   // 첫 Nav2 목표에서 목표 방향 뒤로 이만큼 덜 가서 섬 (도착 허용 가장자리 흉내)
   bool fake_launcher = false;
-  std::atomic<int> nav_goals{0}, nav_cancels{0}, launch_goals{0}, nonzero_yaw{0};
+  std::atomic<int> nav_goals{0}, nav_cancels{0}, launch_goals{0}, nonzero_yaw{0}, nonzero_linear{0};
 
   FakeRobot() : Node("fake_approach_aim_robot") {
     static_tf_ = std::make_shared<tf2_ros::StaticTransformBroadcaster>(*this);
@@ -113,7 +114,9 @@ class FakeRobot : public rclcpp::Node {
     yaw_sub_ = create_subscription<geometry_msgs::msg::Twist>("/cmd_vel", 10, [this](geometry_msgs::msg::Twist::SharedPtr t) {
       std::lock_guard<std::mutex> l(mu_);
       rate_ = t->angular.z;
+      speed_ = t->linear.x;
       if (t->angular.z != 0.0) ++nonzero_yaw;
+      if (t->linear.x != 0.0) ++nonzero_linear;
     });
     group_ = create_callback_group(rclcpp::CallbackGroupType::Reentrant);
     planner_ = rclcpp_action::create_server<Plan>(
@@ -187,9 +190,10 @@ class FakeRobot : public rclcpp::Node {
     double yaw = std::atan2(2 * p.orientation.w * p.orientation.z, 1 - 2 * p.orientation.z * p.orientation.z);
     {
       std::lock_guard<std::mutex> l(mu_);
-      if (++navigated_ == 1) yaw += nav_yaw_bias_deg * M_PI / 180.0;
-      x_ = p.position.x;
-      y_ = p.position.y;
+      const bool first = ++navigated_ == 1;
+      x_ = p.position.x - (first ? nav_short_m * std::cos(yaw) : 0.0);
+      y_ = p.position.y - (first ? nav_short_m * std::sin(yaw) : 0.0);
+      if (first) yaw += nav_yaw_bias_deg * M_PI / 180.0;
       yaw_ = yaw;
     }
     gh->succeed(std::make_shared<Nav::Result>());
@@ -207,14 +211,16 @@ class FakeRobot : public rclcpp::Node {
   }
   void publish_sensors() {
     const auto t = now();
-    double x, y, yaw, rate;
+    double x, y, yaw, rate, speed;
     {
       std::lock_guard<std::mutex> l(mu_);
       const auto m = std::chrono::steady_clock::now();
       const double dt = std::min(0.1, std::chrono::duration<double>(m - last_).count());
       last_ = m;
       yaw_ += rate_ * dt;
-      x = x_, y = y_, yaw = yaw_, rate = rate_;
+      x_ += speed_ * std::cos(yaw_) * dt;
+      y_ += speed_ * std::sin(yaw_) * dt;
+      x = x_, y = y_, yaw = yaw_, rate = rate_, speed = speed_;
     }
     geometry_msgs::msg::TransformStamped tr;
     tr.header.frame_id = "map";
@@ -239,6 +245,7 @@ class FakeRobot : public rclcpp::Node {
     o.header.stamp = t;
     o.child_frame_id = "base_link";
     o.twist.twist.angular.z = rate;
+    o.twist.twist.linear.x = speed;
     odom_pub_->publish(o);
     limo_msgs::msg::LimoStatus b;
     b.header.stamp = t;
@@ -260,7 +267,7 @@ class FakeRobot : public rclcpp::Node {
   rclcpp_action::Server<Launch>::SharedPtr launch_srv_;
   rclcpp::TimerBase::SharedPtr sensor_timer_, grid_timer_;
   std::mutex mu_;
-  double x_ = 0, y_ = 0, yaw_ = 0, rate_ = 0;
+  double x_ = 0, y_ = 0, yaw_ = 0, rate_ = 0, speed_ = 0;
   int navigated_ = 0;
   std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
 };
@@ -270,7 +277,7 @@ class AimRos : public ::testing::Test {
   // 시험마다 바꾸는 것
   std::vector<std::string> aim_params;
   bool fake_launcher = false, delay_navigation = false;
-  double nav_yaw_bias_deg = 0.0;
+  double nav_yaw_bias_deg = 0.0, nav_short_m = 0.0;
 
   void SetUp() override {
     char tmpl[] = "/tmp/approach_aim_test_XXXXXX";
@@ -282,6 +289,7 @@ class AimRos : public ::testing::Test {
     robot_ = std::make_shared<FakeRobot>();
     robot_->delay_navigation = delay_navigation;
     robot_->nav_yaw_bias_deg = nav_yaw_bias_deg;
+    robot_->nav_short_m = nav_short_m;
     if (fake_launcher) robot_->start_fake_launcher();
     probe_ = std::make_shared<rclcpp::Node>("aim_probe");
     state_sub_ = probe_->create_subscription<std_msgs::msg::String>(
@@ -297,6 +305,7 @@ class AimRos : public ::testing::Test {
     spin_ = std::thread([this] { exec_->spin(); });
     std::vector<std::string> argv = {APPROACH_AIM_EXE, "--ros-args", "--params-file", CONFIG_YAML, "-r", "__ns:=/launcher",
                                      "-r", "__node:=approach_aim", "-p", "mount_calibrated:=true", "-p", "stop_dwell_s:=0.1",
+                                     "-p", "yaw_rate_drive_mode_verified:=true",   // 가짜 로봇은 차동(motion_mode 0)
                                      "-p", "plan_timeout_s:=2.0", "-p", "navigation_timeout_s:=6.0", "-p",
                                      "reacquire_timeout_s:=3.0"};
     for (const auto& p : aim_params) argv.insert(argv.end(), {"-p", p});
@@ -386,7 +395,7 @@ TEST_F(AimRos, PreviewHasNoActuatorCommands) {
 }
 
 TEST_F(AimRos, Nav2ApproachAndAlignEndsAimedWithoutFiring) {
-  aim_params = {"motion_enabled:=true"};
+  aim_params = {"motion_enabled:=true", "yaw_alignment_mode:=nav2"};
   start_fixture();
   const auto r = call(start_);
   ASSERT_TRUE(r.success) << r.message;
@@ -394,6 +403,59 @@ TEST_F(AimRos, Nav2ApproachAndAlignEndsAimedWithoutFiring) {
   EXPECT_EQ(robot_->nav_goals.load(), 2);   // 접근 + 좌우 정렬
   EXPECT_TRUE(seen("approaching"));
   EXPECT_TRUE(seen("aligning"));
+  EXPECT_FALSE(seen("distance_trim"));       // 제자리에 섰으면 거리 맞춤 없음
+  EXPECT_EQ(robot_->nonzero_linear.load(), 0);
+}
+
+// Nav2 가 도착 허용 가장자리(0.18 m 덜 감)에 서면 직진으로 거리를 맞추고 다시 정렬한 뒤 조준 완료
+TEST_F(AimRos, ShortNav2StopIsTrimmedThenAimed) {
+  aim_params = {"motion_enabled:=true", "yaw_alignment_mode:=nav2"};
+  nav_short_m = 0.18;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 20s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_TRUE(seen("distance_trim"));
+  EXPECT_GT(robot_->nonzero_linear.load(), 0);
+  EXPECT_EQ(robot_->nav_goals.load(), 3);   // 접근 + 정렬 + 맞춤 뒤 다시 정렬
+}
+
+// 기본(yaw_rate): 짧게 서고 6° 틀어져도 직진으로 거리를 맞추고 제자리 회전으로 좌우를 맞춘다 (Nav2 목표는 접근 하나뿐)
+TEST_F(AimRos, DefaultYawRateTrimsDistanceAndRotates) {
+  aim_params = {"motion_enabled:=true"};
+  nav_short_m = 0.18;
+  nav_yaw_bias_deg = 6.0;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_TRUE(seen("distance_trim"));
+  EXPECT_TRUE(seen("yaw_aligning"));
+  EXPECT_GT(robot_->nonzero_linear.load(), 0);
+  EXPECT_GT(robot_->nonzero_yaw.load(), 0);
+  EXPECT_EQ(robot_->nav_goals.load(), 1);
+}
+
+// 거리 맞춤을 끄면 예전처럼 거리 허용 밖에서 실패하고 직진하지 않는다
+TEST_F(AimRos, ShortStopFailsWhenTrimDisabled) {
+  aim_params = {"motion_enabled:=true", "distance_trim_enabled:=false"};
+  nav_short_m = 0.18;
+  start_fixture();
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("failed", 15s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_FALSE(seen("distance_trim"));
+  EXPECT_EQ(robot_->nonzero_linear.load(), 0);
+}
+
+// 맞춤 한계(0.35 m)보다 멀리 서면 직진하지 않고 실패
+TEST_F(AimRos, StopBeyondTrimLimitFailsWithoutDriving) {
+  aim_params = {"motion_enabled:=true"};
+  nav_short_m = 0.5;
+  start_fixture();
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("failed", 15s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_FALSE(seen("distance_trim"));
+  EXPECT_EQ(robot_->nonzero_linear.load(), 0);
 }
 
 TEST_F(AimRos, YawRateRotatesToTarget) {
@@ -409,7 +471,7 @@ TEST_F(AimRos, YawRateRotatesToTarget) {
 }
 
 TEST_F(AimRos, UnverifiedYawDriveIsRefused) {
-  aim_params = {"motion_enabled:=true", "yaw_alignment_mode:=yaw_rate"};
+  aim_params = {"motion_enabled:=true", "yaw_rate_drive_mode_verified:=false"};   // 저장소 기본 = yaw_rate·미확인
   start_fixture();
   const auto r = call(start_);
   EXPECT_FALSE(r.success);
