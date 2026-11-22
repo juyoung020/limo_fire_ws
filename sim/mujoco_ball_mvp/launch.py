@@ -66,7 +66,8 @@ def launcher_aim_quats(args: argparse.Namespace) -> tuple[np.ndarray, np.ndarray
 
 def launcher_local_to_world(args: argparse.Namespace, local_pos: tuple[float, float, float]) -> np.ndarray:
     yaw_quat, pitch_quat, _ = launcher_aim_quats(args)
-    pitch_pivot = np.array((0.0, 0.0, 0.229))
+    # Pitch-axis height comes from the scene's launcher_pitch_root (load_model sets it).
+    pitch_pivot = np.array((0.0, 0.0, getattr(args, "pitch_pivot_z", 0.229)))
     point = pitch_pivot + quat_rotate(pitch_quat, np.array(local_pos, dtype=float))
     return quat_rotate(yaw_quat, point)
 
@@ -78,9 +79,9 @@ def arguments(argv=None) -> argparse.Namespace:
     p.add_argument("--speed", type=positive, default=5.0, help="initial ball speed in m/s")
     p.add_argument("--pitch", type=angle, default=20.0, help="elevation in degrees")
     p.add_argument("--yaw", type=angle, default=0.0, help="horizontal aim in degrees")
-    p.add_argument("--aim-demo", action="store_true", help="smoothly move from a miss to --yaw/--pitch, then fire")
+    p.add_argument("--aim-demo", action="store_true",
+                   help="turn the chassis from a miss to --yaw, then fire; launcher pitch stays fixed at --pitch")
     p.add_argument("--aim-start-yaw", type=angle, default=20.0, help="starting chassis yaw for --aim-demo")
-    p.add_argument("--aim-start-pitch", type=angle, default=5.0, help="starting launcher pitch for --aim-demo")
     p.add_argument("--aim-time", type=positive, default=1.2, help="seconds spent visibly aiming")
     p.add_argument("--distance", type=positive, default=1.25, help="target pivot x coordinate in m")
     p.add_argument("--drag-coefficient", type=nonnegative, default=0.0,
@@ -90,6 +91,8 @@ def arguments(argv=None) -> argparse.Namespace:
     p.add_argument("--duration", type=positive, default=6.0, help="simulation time in seconds")
     p.add_argument("--elastic-launcher", action="store_true",
                    help="use the documented DS3218 load/catch/release sequence and calibrated launch")
+    p.add_argument("--juyoung-v5-launcher", action="store_true",
+                   help="animate Juyoung v5 launcher in the merged main scene and hold the ball at its muzzle")
     p.add_argument("--launch-delay", type=nonnegative, default=None,
                    help="time from simulation start until the ball leaves the muzzle")
     p.add_argument("--csv", type=Path, help="optional CSV path for time, target angle and ball pose")
@@ -105,6 +108,8 @@ def arguments(argv=None) -> argparse.Namespace:
     p.add_argument("--hide-panels", action="store_true",
                    help="start the GUI with both MuJoCo side panels hidden")
     args = p.parse_args(raw)
+    if args.elastic_launcher and args.juyoung_v5_launcher:
+        p.error("choose either --elastic-launcher or --juyoung-v5-launcher")
     if args.elastic_launcher:
         if "--scene" not in raw:
             args.scene = ROOT / "scene_elastic_launcher.xml"
@@ -112,10 +117,23 @@ def arguments(argv=None) -> argparse.Namespace:
             args.speed = 4.20
         if "--pitch" not in raw:
             args.pitch = 15.0
+        # Robot stop distance (approach_aim.yaml desired_distance_m) and table-tennis-ball drag:
+        # at 4.2 m/s drag is about a quarter of the 2.7 g ball's weight, so it is on by default here.
+        if "--distance" not in raw:
+            args.distance = 1.20
+        if "--drag-coefficient" not in raw:
+            args.drag_coefficient = 0.45
         if args.launch_delay is None:
-            args.launch_delay = (args.aim_time + 1.275) if args.aim_demo else 1.275
+            args.launch_delay = (args.aim_time + 1.692) if args.aim_demo else 1.692
         if "--duration" not in raw:
             args.duration = (args.launch_delay + 2.0) if args.aim_demo else 12.0
+    elif args.juyoung_v5_launcher:
+        if "--scene" not in raw:
+            args.scene = ROOT / "scene.xml"
+        if args.launch_delay is None:
+            args.launch_delay = 1.692
+        if "--duration" not in raw:
+            args.duration = 6.0
     elif args.launch_delay is None:
         args.launch_delay = 0.0
     return args
@@ -124,30 +142,34 @@ def arguments(argv=None) -> argparse.Namespace:
 def load_model(args):
     # Compile after overrides so mass and inertia remain physically consistent.
     root = ET.parse(args.scene).getroot()
+    pitch_root = root.find(".//body[@name='launcher_pitch_root']")
+    if pitch_root is not None:
+        args.pitch_pivot_z = float(pitch_root.get("pos").split()[2])
     if args.elastic_launcher:
-        aim_yaw, aim_pitch = args.yaw, args.pitch
+        aim_yaw = args.yaw
         if args.aim_demo:
-            args.yaw, args.pitch = args.aim_start_yaw, args.aim_start_pitch
+            args.yaw = args.aim_start_yaw
         yaw_quat, pitch_quat, _ = launcher_aim_quats(args)
-        args.yaw, args.pitch = aim_yaw, aim_pitch
+        args.yaw = aim_yaw
         root.find(".//body[@name='limo_yaw_root']").set("quat", " ".join(map(str, yaw_quat)))
         root.find(".//body[@name='launcher_pitch_root']").set("quat", " ".join(map(str, pitch_quat)))
+    elif args.juyoung_v5_launcher:
+        yaw_quat, pitch_quat, _ = launcher_aim_quats(args)
+        root.find(".//body[@name='launcher_pitch_root']").set("quat", " ".join(map(str, pitch_quat)))
+        ball_geom = root.find(".//geom[@name='ball_geom']")
+        ball_geom.set("size", "0.020")
+        ball_geom.set("rgba", "0.08 0.52 0.98 1")
     body = root.find(".//body[@name='fire_target']")
     if args.pivot_height is not None:
         pos = body.get("pos").split()
         pos[2] = str(args.pivot_height)
         body.set("pos", " ".join(pos))
     if args.target_mass is not None:
-        panel = body.find("geom[@name='target_hitbox']")
-        counterweight = body.find("geom[@name='target_counterweight']")
-        if counterweight is None:
-            panel.set("mass", str(args.target_mass))
-        else:
-            panel_mass = float(panel.get("mass"))
-            counterweight_mass = float(counterweight.get("mass"))
-            panel_fraction = panel_mass / (panel_mass + counterweight_mass)
-            panel.set("mass", str(args.target_mass * panel_fraction))
-            counterweight.set("mass", str(args.target_mass * (1.0 - panel_fraction)))
+        # Scale every massed target geom (panel pieces, counterweight) by the same factor.
+        massed = [g for g in body.findall("geom") if g.get("mass") is not None]
+        total = sum(float(g.get("mass")) for g in massed)
+        for g in massed:
+            g.set("mass", str(args.target_mass * float(g.get("mass")) / total))
     joint = body.find("joint[@name='target_hinge']")
     for name in ("damping", "frictionloss"):
         if getattr(args, name) is not None:
@@ -173,67 +195,64 @@ def setup(model: mujoco.MjModel, data: mujoco.MjData, args: argparse.Namespace) 
     velocity = (speed_xy * math.cos(yaw), speed_xy * math.sin(yaw), args.speed * math.sin(pitch))
 
     mujoco.mj_resetData(model, data)
+    stand = model.body("target_stand_visual").id if mujoco.mj_name2id(
+        model, mujoco.mjtObj.mjOBJ_BODY, "target_stand_visual") >= 0 else None
+    if stand is not None:
+        model.body_pos[stand, 0] = args.distance
     aim_yaw, aim_pitch = args.yaw, args.pitch
     if args.aim_demo:
-        args.yaw, args.pitch = args.aim_start_yaw, args.aim_start_pitch
-    ball_start = (launcher_local_to_world(args, (0.042, 0.0, 0.071))
-                  if args.elastic_launcher else np.array((0.042, 0.0, 0.30)))
+        args.yaw = args.aim_start_yaw
+    if args.elastic_launcher or args.juyoung_v5_launcher:
+        ball_local_x = 0.0457 if args.elastic_launcher else 0.0157
+        ball_start = launcher_local_to_world(args, (ball_local_x, 0.0, 0.071))
+    else:
+        ball_start = np.array((0.0457, 0.0, 0.30))
     args.yaw, args.pitch = aim_yaw, aim_pitch
     data.qpos[q_adr:q_adr + 7] = (*ball_start, 1.0, 0.0, 0.0, 0.0)
     if args.launch_delay <= 0.0 and not args.elastic_launcher:
         data.qvel[v_adr:v_adr + 6] = (*velocity, 0.0, 0.0, 0.0)
     mujoco.mj_forward(model, data)
-    return q_adr, target_qadr, model.geom("ball_geom").id, model.geom("target_hitbox").id
+    # Every colliding geom on the target body counts as the target (the flame uses two panels).
+    target_gids = frozenset(
+        g for g in range(model.ngeom)
+        if model.geom_bodyid[g] == body_id and (model.geom_contype[g] or model.geom_conaffinity[g])
+    )
+    return q_adr, target_qadr, model.geom("ball_geom").id, target_gids
 
 
 def launcher_phase(t: float, args: argparse.Namespace) -> str:
-    if not args.elastic_launcher:
+    if not (args.elastic_launcher or args.juyoung_v5_launcher):
         return "direct_launch"
-    if t < 0.12:
-        return "load_66deg"
-    if t < 0.72:
-        return "loaded_wait_0.60s"
-    if t < 1.05:
+    # The mechanism sequence starts after the aim-demo turn, as in launcher_pose().
+    launch_delay = args.launch_delay - (args.aim_time if args.aim_demo else 0.0)
+    t = t - (args.aim_time if args.aim_demo else 0.0)
+    if t < 0.0:
+        return "aim_turn"
+    if t < 0.10:
+        return "load_67.3deg"
+    if t < 1.10:
+        return "loaded_wait_1.00s"
+    if t < 1.437:
         return "return_to_rest_0deg"
-    if t < 1.15:
+    if t < 1.557:
         return "sear_catch"
-    if t < 1.22:
-        return "release_lever_minus_18deg"
-    if t < args.launch_delay:
+    if t < 1.637:
+        return "release_lever_minus_24deg"
+    if t < launch_delay:
         return "elastic_release_lag_0.055s"
     return "projectile_flight"
 
 
 def animate_launcher(model: mujoco.MjModel, data: mujoco.MjData, args: argparse.Namespace) -> None:
-    if not args.elastic_launcher:
+    if not (args.elastic_launcher or args.juyoung_v5_launcher):
         return
-    t = float(data.time) - (args.aim_time if args.aim_demo else 0.0)
-    if t < 0.0:
-        t = 0.0
-    lever = 0.0
-    plunger = 0.0
-    sear = 0.0
-    if t < 0.12:
-        f = t / 0.12
-        lever, plunger, sear = 66.0 * f, -0.030 * f, 10.0 * (1.0 - f)
-    elif t < 0.72:
-        lever, plunger = 66.0, -0.030
-    elif t < 1.05:
-        f = (t - 0.72) / 0.33
-        lever, plunger = 66.0 * (1.0 - f), -0.030
-    elif t < 1.15:
-        plunger = -0.030
-    elif t < 1.22:
-        f = (t - 1.15) / 0.07
-        lever, plunger, sear = -18.0 * f, -0.030, 21.0 * f
-    elif t < args.launch_delay:
-        lever, plunger, sear = -18.0, -0.030 * (1.0 - (t - 1.22) / max(1e-9, args.launch_delay - 1.22)), 21.0
-    else:
-        lever = -18.0
+    lever, plunger, sear = launcher_pose(float(data.time), args)
     _, _, aim_quat = launcher_aim_quats(args)
+    lever_pos = (-0.070, 0.0271, 0.057) if args.juyoung_v5_launcher else (-0.088, 0.034, 0.071)
+    sear_pos = (-0.100, 0.0326, 0.017) if args.juyoung_v5_launcher else (-0.100, 0.0346, 0.071)
     for name, angle_deg, pos in (
-        ("launcher_lever_visual", lever, (-0.075, 0.034, 0.071)),
-        ("launcher_sear_visual", sear, (-0.100, 0.0346, 0.071)),
+        ("launcher_lever_visual", lever, lever_pos),
+        ("launcher_sear_visual", sear, sear_pos),
     ):
         body = model.body(name)
         mid = int(model.body_mocapid[body.id])
@@ -245,15 +264,41 @@ def animate_launcher(model: mujoco.MjModel, data: mujoco.MjData, args: argparse.
     body = model.body("launcher_plunger_visual")
     mid = int(model.body_mocapid[body.id])
     if mid >= 0:
-        data.mocap_pos[mid] = launcher_local_to_world(args, (-0.028 + plunger, 0.0, 0.071))
+        data.mocap_pos[mid] = launcher_local_to_world(args, (-0.0243 + plunger, 0.0, 0.071))
         data.mocap_quat[mid] = aim_quat
+
+
+def launcher_pose(time_s: float, args: argparse.Namespace) -> tuple[float, float, float]:
+    """Return animated lever angle, plunger stroke and sear angle for the v5 visual sequence."""
+    t = max(0.0, time_s - (args.aim_time if args.aim_demo else 0.0))
+    lever = 0.0
+    plunger = 0.0
+    sear = 0.0
+    if t < 0.10:
+        f = t / 0.10
+        lever, plunger, sear = 67.3 * f, -0.050 * f, 10.0 * (1.0 - f)
+    elif t < 1.10:
+        lever, plunger = 67.3, -0.050
+    elif t < 1.437:
+        f = (t - 1.10) / 0.337
+        lever, plunger = 67.3 * (1.0 - f), -0.050
+    elif t < 1.557:
+        plunger = -0.050
+    elif t < 1.637:
+        f = (t - 1.557) / 0.080
+        lever, plunger, sear = -24.0 * f, -0.050, 21.0 * f
+    elif t < args.launch_delay:
+        lever, plunger, sear = -24.0, -0.050 * (1.0 - (t - 1.637) / max(1e-9, args.launch_delay - 1.637)), 21.0
+    else:
+        lever = -24.0
+    return lever, plunger, sear
 
 
 def run(args, quiet=False) -> dict:
     model = load_model(args)
     data = mujoco.MjData(model)
-    final_yaw, final_pitch = args.yaw, args.pitch
-    ball_qadr, target_qadr, ball_gid, target_gid = setup(model, data, args)
+    final_yaw = args.yaw
+    ball_qadr, target_qadr, ball_gid, target_gids = setup(model, data, args)
     ball_body_id = model.body("ball").id
     ball_velocity_adr = model.joint("ball_free").dofadr[0]
     ball_area = math.pi * float(model.geom_size[ball_gid, 0]) ** 2
@@ -281,13 +326,13 @@ def run(args, quiet=False) -> dict:
         if args.aim_demo:
             f = min(1.0, data.time / args.aim_time)
             f = f * f * (3.0 - 2.0 * f)
+            # Launcher pitch is mechanically fixed; aiming only turns the chassis.
             args.yaw = args.aim_start_yaw + (final_yaw - args.aim_start_yaw) * f
-            args.pitch = args.aim_start_pitch + (final_pitch - args.aim_start_pitch) * f
-            yaw_quat, pitch_quat, _ = launcher_aim_quats(args)
+            yaw_quat, _, _ = launcher_aim_quats(args)
             model.body_quat[model.body("limo_yaw_root").id] = yaw_quat
-            model.body_quat[model.body("launcher_pitch_root").id] = pitch_quat
             if not launched:
-                data.qpos[ball_qadr:ball_qadr + 3] = launcher_local_to_world(args, (0.042, 0.0, 0.071))
+                ball_local = (0.0457 if args.elastic_launcher else 0.0157, 0.0, 0.071)
+                data.qpos[ball_qadr:ball_qadr + 3] = launcher_local_to_world(args, ball_local)
                 data.qvel[ball_velocity_adr:ball_velocity_adr + 6] = 0.0
         animate_launcher(model, data, args)
         if not launched and data.time >= args.launch_delay:
@@ -316,14 +361,15 @@ def run(args, quiet=False) -> dict:
             if {int(c.geom1), int(c.geom2)} == {ground_gid, ball_gid} and c.dist <= 0:
                 if ball_ground_contact_time is None:
                     ball_ground_contact_time = contact_time
-            if {int(c.geom1), int(c.geom2)} == {ball_gid, target_gid} and c.dist <= 0:
+            pair = {int(c.geom1), int(c.geom2)}
+            if ball_gid in pair and pair & target_gids and c.dist <= 0:
                 ball_contact = True
                 if min_contact_time is None:
                     # mj_step contacts describe the beginning of this integration step.
                     min_contact_time = contact_time
                     impact_pos = [float(v) for v in c.pos]
                     impact_velocity = [float(v) for v in velocity_before]
-            if {int(c.geom1), int(c.geom2)} == {ground_gid, target_gid} and c.dist <= 0:
+            if ground_gid in pair and pair & target_gids and c.dist <= 0:
                 ground_contact = True
                 max_ground_penetration = max(max_ground_penetration, -float(c.dist))
                 if ground_contact_time is None:
@@ -375,12 +421,15 @@ def run(args, quiet=False) -> dict:
             threshold_deg=45, hold_seconds=0.20,
             launch_delay_s=float(args.launch_delay),
             launcher_sequence=(
-                {"lever_load_deg": 66, "load_dwell_s": 0.60, "return_to_rest_s": 0.33,
-                 "load_travel_s": 0.12, "catch_dwell_s": 0.10,
-                 "release_travel_s": 0.07, "lever_release_deg": -18, "ball_exit_lag_s": 0.055,
-                 "release_speed_source": "Notion launcher MuJoCo v4, 15-degree three-shot series",
-                 "release_speed_samples_m_s": [4.26, 4.06, 4.28]}
-                if args.elastic_launcher else None
+                {"lever_load_deg": 67.3, "load_dwell_s": 1.00, "return_to_rest_s": 0.337,
+                 "plunger_travel_mm": 50, "load_travel_s": 0.10, "catch_dwell_s": 0.12,
+                 "release_travel_s": 0.08, "lever_release_deg": -24, "ball_exit_lag_s": 0.055,
+                 "release_speed_source": (
+                     "Notion launcher MuJoCo v4, 15-degree three-shot series"
+                     if args.elastic_launcher else "merged main-scene launch parameters"
+                 ),
+                 "release_speed_samples_m_s": [4.26, 4.06, 4.28] if args.elastic_launcher else None}
+                if (args.elastic_launcher or args.juyoung_v5_launcher) else None
             ),
         )
         if args.csv:

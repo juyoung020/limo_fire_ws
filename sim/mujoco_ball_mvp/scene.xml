@@ -10,6 +10,13 @@
     <material name="floor" texture="grid" texrepeat="6 6" reflectance="0.05"/>
     <mesh name="limo_base_mesh" file="assets/limo/limo_base_visual.stl" scale="0.001 0.001 0.001"/>
     <mesh name="limo_wheel_mesh" file="assets/limo/limo_wheel.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_body_mesh" file="assets/juyoung_launcher_v5/print_body.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_cradle_mesh" file="assets/juyoung_launcher_v5/print_cradle.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_hopper_mesh" file="assets/juyoung_launcher_v5/print_hopper_tube.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_hopper_cap_mesh" file="assets/juyoung_launcher_v5/print_hopper_cap.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_plunger_mesh" file="assets/juyoung_launcher_v5/print_plunger.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_lever_mesh" file="assets/juyoung_launcher_v5/print_lever.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="launcher_sear_mesh" file="assets/juyoung_launcher_v5/print_sear.stl" scale="0.001 0.001 0.001"/>
   </asset>
   <worldbody>
     <light pos="0 -2 3" dir="0 0 -1" diffuse="0.9 0.9 0.9"/>
@@ -31,9 +38,32 @@
       <body name="limo_wheel_rear_right_visual" pos="-0.100 -0.065 0.050" euler="180 0 0">
         <geom type="mesh" mesh="limo_wheel_mesh" rgba="0.07 0.08 0.09 1" contype="0" conaffinity="0" density="0"/>
       </body>
+      <!-- Juyoung v5 launcher assembly, visual-only and aligned to the main scene muzzle. -->
+      <body name="launcher_cradle_visual" pos="0.22 0 0.167">
+        <geom type="mesh" mesh="launcher_cradle_mesh" rgba="0.30 0.34 0.39 1" contype="0" conaffinity="0" density="0"/>
+      </body>
+      <body name="launcher_pitch_root" pos="0.22 0 0.229">
+        <body name="launcher_body_visual" pos="0 0 0.015">
+          <geom type="mesh" mesh="launcher_body_mesh" rgba="0.72 0.75 0.78 1" contype="0" conaffinity="0" density="0"/>
+        </body>
+        <body name="launcher_hopper_visual" pos="0 0 0.087">
+          <geom type="mesh" mesh="launcher_hopper_mesh" rgba="0.82 0.84 0.86 1" contype="0" conaffinity="0" density="0"/>
+        </body>
+        <body name="launcher_hopper_cap_visual" pos="-0.019 0 0.2518">
+          <geom type="mesh" mesh="launcher_hopper_cap_mesh" rgba="0.68 0.71 0.74 1" contype="0" conaffinity="0" density="0"/>
+        </body>
+      </body>
     </body>
-    <geom name="muzzle_marker" type="cylinder" pos="-0.03 0 0.30" size="0.055 0.10" euler="0 90 0" rgba="0.2 0.2 0.23 1" contype="0" conaffinity="0"/>
-    <body name="ball" pos="0 0 0.3">
+    <body name="launcher_lever_visual" mocap="true" pos="-0.070 0.0271 0.286">
+      <geom type="mesh" mesh="launcher_lever_mesh" euler="90 0 0" rgba="0.96 0.34 0.06 1" contype="0" conaffinity="0" density="0"/>
+    </body>
+    <body name="launcher_sear_visual" mocap="true" pos="-0.100 0.0326 0.246">
+      <geom type="mesh" mesh="launcher_sear_mesh" pos="0.100 0 0" euler="90 0 0" rgba="0.95 0.72 0.12 1" contype="0" conaffinity="0" density="0"/>
+    </body>
+    <body name="launcher_plunger_visual" mocap="true" pos="-0.0243 0 0.300">
+      <geom type="mesh" mesh="launcher_plunger_mesh" euler="0 90 0" rgba="0.72 0.75 0.78 1" contype="0" conaffinity="0" density="0"/>
+    </body>
+    <body name="ball" pos="0.0457 0 0.3">
       <freejoint name="ball_free"/>
       <geom name="ball_geom" type="sphere" size="0.055" mass="0.10" rgba="0.13 0.55 0.96 1" friction="0.8 0.01 0.001"/>
     </body>

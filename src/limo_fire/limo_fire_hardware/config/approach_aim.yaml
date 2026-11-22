@@ -14,7 +14,11 @@
     # 정지 거리 = 회전축에서 표적까지 수평 거리. 15° 고정이라 이 거리로 탄착이 정해진다 — 잠정(예시값), 실물 사거리 표로 정할 것
     # 참고(계산만, 잠정): 공기저항 없는 탄도로 3.9 m/s·15°·같은 높이면 v²·sin(2θ)/g ≈ 0.78 m. 실제 공은 공기저항·높이 차로 다르다
     desired_distance_m: 1.2
-    distance_tolerance_m: 0.15
+    # 허용 ±0.05 m (2026-11-22, 잠정): 실물 불꽃 과녁(맞힐 곳 바닥 6.5~16.5 cm, hardware/modeling/불꽃과녁)에
+    # 15°·4.06~4.28 m/s·공기저항 Cd 0.45 로 계산하면 닿는 정지 거리가 1.15~1.30 m 뿐이고, 넘어뜨리는 건 1.20 m 근처뿐
+    # (robot-programming simulation/mujoco_ball_mvp README). Nav2 도착 허용(xy_goal_tolerance 0.25)보다 좁아
+    # 멀리 서면 거리 검사에서 실패로 끝난다 — 빗나가게 쏘지 않는다
+    distance_tolerance_m: 0.05
     candidate_offsets_deg: [0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0]
     robot_radius_m: 0.22
     footprint_margin_m: 0.03
@@ -33,7 +37,8 @@
     stop_dwell_s: 0.5
     stop_linear_mps: 0.01
     stop_angular_rps: 0.02
-    yaw_tolerance_deg: 3.0
+    # 허용 1.5° (2026-11-22): 과녁 몸통 폭 62~82 mm 라 1.2 m 에서 ±2.0~2.4° 를 넘으면 옆으로 빗나간다. 3° 는 6.3 cm 비껴 감
+    yaw_tolerance_deg: 1.5
     # nav2: 두 번째 자세 목표로 정렬. yaw_rate: /cmd_vel angular.z 로 제자리 회전
     yaw_alignment_mode: nav2
     # /limo_status.motion_mode 가 차동(0)·메카넘(2) 인지 확인한 뒤에만 true

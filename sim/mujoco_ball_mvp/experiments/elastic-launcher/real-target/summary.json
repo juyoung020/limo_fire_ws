@@ -1,0 +1,75 @@
+{
+  "contact": true,
+  "contact_time_s": 1.9980000000000016,
+  "toppled": true,
+  "toppled_at_s": 2.3339999999999645,
+  "max_tilt_deg": 58.079602558216436,
+  "final_tilt_deg": -0.005024785864438019,
+  "simulated_s": 12.000000000000677,
+  "completed": true,
+  "termination": "duration",
+  "ground_contact_time_s": null,
+  "ball_ground_contact_time_s": 2.1179999999999883,
+  "ground_before_target": false,
+  "max_ground_penetration_m": 0.0,
+  "impact_position_m": [
+    1.197046787906283,
+    -1.9485448413980795e-64,
+    0.1585263823969782
+  ],
+  "impact_velocity_m_s": [
+    3.491824243750732,
+    -2.3609258506996697e-63,
+    -1.8553891085368461
+  ],
+  "ball_final_position_m": [
+    -2.7092121417962645,
+    -6.876145488361897e-17,
+    0.01947507935937901
+  ],
+  "ball_final_velocity_m_s": [
+    -0.3311421712818295,
+    -1.2992874163146975e-17,
+    1.958829474158066e-16
+  ],
+  "speed_m_s": 4.2,
+  "pitch_deg": 15.0,
+  "yaw_deg": 0.0,
+  "distance_m": 1.2,
+  "duration_s": 12.0,
+  "drag_coefficient": 0.45,
+  "air_density_kg_m3": 1.2044,
+  "projected_area_m2": 0.0012566370614359172,
+  "initial_air_drag_N": 0.006007056403193079,
+  "pivot_height_m": 0.061,
+  "target_mass_kg": 0.059590000000000004,
+  "principal_inertia_kg_m2": [
+    0.00011463912292677744,
+    0.00010343107292677743,
+    2.178111666666667e-05
+  ],
+  "damping": 0.00015,
+  "frictionloss": 1e-06,
+  "timestep_s": 0.002,
+  "mujoco_version": "3.3.0",
+  "threshold_deg": 45,
+  "hold_seconds": 0.2,
+  "launch_delay_s": 1.692,
+  "launcher_sequence": {
+    "lever_load_deg": 67.3,
+    "load_dwell_s": 1.0,
+    "return_to_rest_s": 0.337,
+    "plunger_travel_mm": 50,
+    "load_travel_s": 0.1,
+    "catch_dwell_s": 0.12,
+    "release_travel_s": 0.08,
+    "lever_release_deg": -24,
+    "ball_exit_lag_s": 0.055,
+    "release_speed_source": "Notion launcher MuJoCo v4, 15-degree three-shot series",
+    "release_speed_samples_m_s": [
+      4.26,
+      4.06,
+      4.28
+    ]
+  }
+}

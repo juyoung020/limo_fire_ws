@@ -1,13 +1,15 @@
 # MuJoCo 공 발사 → 화재 모형 전도 MVP
 
-고정 힌지 표적에 공을 발사하는 물리 시뮬레이션이다. **힌지 각도의 절댓값이 45° 이상인 상태를 0.20초 연속 유지**해야 성공한다. 판정 기준은 원본 그대로이며 충돌만으로 성공 처리하지 않는다. 실제 장치 제어, ROS 2/Nav2, MPC는 포함하지 않는다.`r`n`r`n이 폴더는 개인 저장소 [`choejunhyeok2005/robot-programming`](https://github.com/choejunhyeok2005/robot-programming/tree/2c905d3/simulation/mujoco_ball_mvp)의 `main` 커밋 `2c905d3`에서 복사한 독립 데모 스냅샷이다. MuJoCo 장면에는 LIMO 시각 메시가 있지만 이동 베이스·센서·ROS 2 브리지는 없으므로, 여기의 데모는 팀의 Nav2·탐지·임무 BT 통합 결과가 아니다. 변경은 양쪽 저장소에 각각 반영해야 한다.
+고정 힌지 표적에 공을 발사하는 물리 시뮬레이션이다. **힌지 각도의 절댓값이 45° 이상인 상태를 0.20초 연속 유지**해야 성공한다. 판정 기준은 원본 그대로이며 충돌만으로 성공 처리하지 않는다. 실제 장치 제어, ROS 2/Nav2, MPC는 포함하지 않는다.
+
+이 폴더는 개인 저장소 [`choejunhyeok2005/robot-programming`](https://github.com/choejunhyeok2005/robot-programming/tree/26bcd69/simulation/mujoco_ball_mvp)의 `main` 커밋 `26bcd69`에서 복사한 독립 데모 스냅샷이다. MuJoCo 장면에는 LIMO 시각 메시가 있지만 이동 베이스·센서·ROS 2 브리지는 없으므로, 여기의 데모는 팀의 Nav2·탐지·임무 BT 통합 결과가 아니다. 변경은 양쪽 저장소에 각각 반영해야 한다.
 
 ## 실행 환경과 사용법
 
 2026-11-09 실제 검증: Windows 11, CPython 3.12.14 (64-bit), MuJoCo 3.17.0. 정확한 의존성은 [requirements-lock.txt](experiments/2026-11-09/requirements-lock.txt)에 저장했다. 저장소 루트에서:
 
 ```powershell
-cd sim/mujoco_ball_mvp
+cd simulation/mujoco_ball_mvp
 # py가 없으면 설치된 Windows CPython 실행 파일의 절대 경로를 사용한다.
 py -3.12 -m venv .venv
 .\.venv\Scripts\python.exe -m pip install -r experiments/2026-11-09/requirements-lock.txt
@@ -110,12 +112,16 @@ CSV의 `time_s`는 적분 후 상태 시각이다. MuJoCo `mj_step`의 접촉은
 
 작업 브랜치: `feat/mujoco-topple-validation`. main에 직접 변경을 올리지 않는다.
 
-[MuJoCo 적분/접촉 설명](https://github.com/google-deepmind/mujoco/blob/main/doc/programming/simulation.rst) · [공식 passive viewer 설명](https://github.com/google-deepmind/mujoco/blob/main/doc/python.rst) · [팀 시뮬레이션 구조](../../docs/simulation.md)
+[MuJoCo 적분/접촉 설명](https://github.com/google-deepmind/mujoco/blob/main/doc/programming/simulation.rst) · [공식 passive viewer 설명](https://github.com/google-deepmind/mujoco/blob/main/doc/python.rst) · [기존 전체 설계](../../docs/mujoco_ball_launch_control_plan.md)
 
 
 ## CAD launcher scene (2026-11-09)
 
-The original `scene.xml` remains the marker-only baseline. `scene_cad.xml` adds four visual-only meshes from the referenced XRP ball-shooter STEP assembly; the CAD ball is represented by the MuJoCo sphere so the existing launch and collision detector operate on the exact 40 mm, 2.7 g projectile. Run the reproducible headless example from this directory:
+The merged `scene.xml` now shows Juyoung's v5 launcher assembly on the LIMO. Use `--juyoung-v5-launcher` to hold a 40 mm ball at the muzzle and animate the lever/plunger before launch. This mode keeps the merged scene's 100 g impact mass and target physics so the earlier topple result remains reproducible; the real v5 ball mass and elastic forces are not dynamically modeled. Without the option, the historical direct-launch run remains available. `scene_cad.xml` is a separate legacy reference scene with four visual-only meshes from the XRP ball-shooter STEP assembly and its own 40 mm, 2.7 g sphere. The merged default direct-launch scene was run after adding the launcher: contact occurred at 0.230 s and the unchanged topple rule passed at 0.532 s (maximum tilt 94.0 degrees). Its [CSV](experiments/juyoung-v5-apply-2026-11-14/main-scene-trace.csv) and [summary](experiments/juyoung-v5-apply-2026-11-14/main-scene-summary.json) record the baseline run. Start the animated main scene with:
+
+```powershell
+.\.venv\Scripts\python.exe launch.py --juyoung-v5-launcher
+```
 
 ```powershell
 .\.venv\Scripts\python.exe launch.py --headless --scene scene_cad.xml --speed 4.2 --pitch 30 --duration 6 --csv experiments/2026-11-09/cad-demo/trace.csv --summary experiments/2026-11-09/cad-demo/summary.json
@@ -135,17 +141,62 @@ Run the new mechanism sequence from this directory:
 
 The GUI shows the sequence and runs for 12 simulated seconds by default so the target's return is visible. Add `--headless` to run without the viewer.
 
-To see a single-window live aiming demo, run `launch.py --elastic-launcher --aim-demo --yaw 0 --pitch 15`. The LIMO rotates from the deliberately offset starting yaw (`--aim-start-yaw`, default 20 degrees), the launcher elevates from `--aim-start-pitch` (default 5 degrees), and the held ball follows the muzzle. It then runs the launcher sequence and fires. `--aim-time` controls how long the smooth aim adjustment takes.
+To see a single-window live aiming demo, run `launch.py --elastic-launcher --aim-demo --yaw 0`. The LIMO turns from the deliberately offset starting yaw (`--aim-start-yaw`, default 20 degrees) and the held ball follows the muzzle; the launcher stays at its fixed 15-degree elevation, as on the robot, which has no tilt servo since 2026-11-20. It then runs the launcher sequence and fires. `--aim-time` controls how long the turn takes, and the CSV labels that time `aim_turn`.
 
-This preset uses the attached design's 40 mm, 2.7 g ball; 15-degree elevation; nominal 4.20 m/s launch speed (the three documented 15-degree simulation samples are 4.26, 4.06, and 4.28 m/s); and a 1.275-second mechanism cycle. The visible sequence animates DS3218 lever +66 degrees, 0.60 seconds loaded, return to rest over 0.33 seconds, 0.10 seconds for sear capture, release to -18 degrees, then the documented 0.055-second ball-exit lag. The target uses the provided flame and base STL visuals and a collision panel at the STL's measured 82.7 x 169.1 x 6 mm envelope, with its broad face aligned toward the launcher.
+This preset uses a 40 mm, 2.7 g ball; 15-degree elevation; nominal 4.20 m/s launch speed calibrated from the earlier v4 simulation (samples 4.26, 4.06, and 4.28 m/s); and a 1.692-second visible v5-style mechanism cycle. The lever loads to +67.3 degrees, holds for 1.0 second, returns over 0.337 seconds, waits for sear capture, then releases to -24 degrees. The plunger animates through 50 mm and the ball exits after a 0.055-second lag. The target is the printed auto-reset flame on its base, with its broad face toward the launcher; see the real-size target section below.
 
-The scene uses x-forward, y-lateral, z-up coordinates: `--yaw` turns the LIMO chassis and mounted launcher together around vertical z, while `--pitch` tilts the launcher around lateral y. Pitch transforms both the muzzle position and the ball's launch vector.
+The scene uses x-forward, y-lateral, z-up coordinates: `--yaw` turns the LIMO chassis and mounted launcher together around vertical z. `--pitch` sets the launcher's fixed elevation around lateral y (15 degrees on the robot) and transforms both the muzzle position and the ball's launch vector. The pitch axis is 0.210 m above the floor, the height measured on the robot; the muzzle offset from that axis still comes from the earlier scene, not from the v5 CAD muzzle (65.7 mm forward, 45 mm up).
 
-The launcher body, cradle, hopper, cap, plunger, lever, and sear use the supplied print STL meshes, positioned from the documented millimeter dimensions. The LIMO chassis and four wheels use the visual meshes and poses from AgileX Robotics' official [limo_ros2](https://github.com/agilexrobotics/limo_ros2/tree/humble/limo_description) description; they are static visual geometry. The elastic-band/plunger forces are not dynamically solved. The ball is held at the muzzle during the animation, then receives the documented MuJoCo launch speed at release. The target's 40 g moving mass is an initial estimate: 30 g is assigned to the return weight and 10 g to the panel. The weight center is 28.3 mm below the hinge and hinge damping/friction are set low so the panel can tip and return. These values need replacement with measurements of the assembled target. MuJoCo collides against a rectangular panel proxy rather than the concave flame silhouette.
+The launcher body, cradle, hopper, cap, plunger, lever, and sear use Juyoung's v5 STL meshes, positioned from the documented millimeter dimensions. Their source commit and modeling notes are in [the asset source note](assets/juyoung_launcher_v5/SOURCE.md). In the merged base scene, `--juyoung-v5-launcher` animates the lever and plunger and holds a 40 mm visual ball at the muzzle. This demo mode retains the merged MVP's 100 g projectile mass and existing target model; the v5 design's 2.7 g ball mass, elastic-band force, servo torque, sear contact, plunger impact, and launcher recoil are not dynamically solved. The separate `--elastic-launcher` scene uses the calibrated 4.20 m/s initial speed from earlier v4 simulation data, which has not been remeasured for v5. The LIMO chassis and four wheels use the visual meshes and poses from AgileX Robotics' official [limo_ros2](https://github.com/agilexrobotics/limo_ros2/tree/humble/limo_description) description; they are static visual geometry. Target dimensions and masses are described in the real-size target section below.
 
-The retained nominal run contacts the target at 1.574 s, reaches 114.7 degrees, passes the existing 45-degree / 0.20-second success condition at 1.922 s, and is back within 5.6 degrees of upright after 12 s. Ball-to-target contact is normal-only so the thin panel does not impart an artificial sideways kick. These are outputs from the estimated design model, not measured hardware results.
+The original v4 nominal run (rectangular 82.7 x 169.1 mm panel on a 70 mm hinge, 40 g estimated moving mass, no drag, 1.25 m) contacted the target at 1.574 s, reached 114.7 degrees, passed the existing 45-degree / 0.20-second success condition at 1.922 s, and returned within 5.6 degrees of upright after 12 s. Ball-to-target contact is normal-only so the thin panel does not impart an artificial sideways kick. These are outputs from the estimated design model, not measured hardware results.
 
-CAD source: [XRP ball shooter, CAD reference](https://app.notion.com/p/CAD-40f454b08de281f59782e2f8e31add9a). The source model is attributed to Tyler Jacques on Printables (model 951454), licensed CC BY 4.0. The OBJ files in `cad_assets/` are tessellated visual derivatives of the named STEP assembly components.
+### Real-size flame target and fixed elevation (2026-11-22)
+
+The elastic scene now follows the printed parts in Juyoung's `hardware/modeling/불꽃과녁/` (auto-reset flame `target_flame_*.stl`, base, counterweight box) and the robot's measured launcher height:
+
+| Item | Before | Now | Source |
+|---|---|---|---|
+| Hinge (axle) height | 70 mm | **61 mm** | base hole 26 mm above the 70 mm base's centre (`check_assembly.py`) |
+| Collision shape | one 82.7 x 169.1 mm box from the hinge up | **body 65-145 mm above the floor, 73 mm wide; upper lobes 145-165 mm, 47 mm wide** | flame STL sliced by height (body 62-82 mm wide, tips above 165 mm under 10 mm) |
+| Flame visual | 8.5 mm above the hinge | axle on the hinge axis; flame 17-186 mm above the floor | STL axle at (y -32, z 2.5) mm |
+| Base visual | half below the floor | on the floor, axle along y | |
+| Moving mass | 10 g panel + 30 g weight 28 mm below (estimates) | **20.4 g flame, centre 38.9 mm above the axle (provisional: volume x 1.24 g/cm3) + 39.19 g printed weight, centre 33.9 mm below** | `check_assembly.py` |
+| Launcher pitch axis | 0.229 m | **0.210 m** | measured 2026-11-20 (`limo_fire.urdf.xacro`) |
+| Aim demo | yaw and pitch both move | **yaw only, pitch fixed at 15 deg** | tilt servo removed 2026-11-20 |
+| Default distance, drag | 1.25 m, Cd 0 | **1.20 m, Cd 0.45** | robot `desired_distance_m`; drag is about a quarter of the ball's weight at 4.2 m/s |
+
+With these values the whole moving target's centre of mass is about 9 mm below the axle, so it rights itself much more strongly than the old 40 g estimate. The nominal run (`launch.py --elastic-launcher --headless`, saved in [real-target](experiments/elastic-launcher/real-target/)) contacts at 1.998 s, 15.9 cm above the floor, reaches 58.1 degrees, passes the unchanged 45-degree / 0.20-second check at 2.334 s and is upright again by 12 s.
+
+Stop-distance sweep at 15 degrees (T = toppled, c = hit without topple, . = miss), 25 mm steps:
+
+| Cd, speed | 1.075-1.40 m |
+|---|---|
+| 0.45, 4.06 m/s | hits 1.075-1.30 m, no topple |
+| 0.45, 4.20 m/s | hits 1.125-1.35 m, **topples only at 1.20 m** |
+| 0.45, 4.28 m/s | hits 1.15-1.40 m, no topple |
+| 0, 4.06-4.28 m/s | hits only from 1.15-1.25 m outward to 1.40-1.50 m, no topple |
+
+At 4.2 m/s, Cd 0.45 the maximum tilt by stop distance was 11 deg (1.15 m), 45 deg (1.175 m), 58 deg (1.20 m), 36 deg (1.225 m), 26 deg (1.25 m), 15 deg (1.30 m): only a hit high on the flame tips it far enough. Lateral error at 1.20 m still hits up to 2.5 deg but topples only near 0 deg. With the old 40 g total mass the same 1.20 m shot reached 84 deg. **So in this model the 2.7 g ball at 4.2 m/s is marginal for this target.** The flame mass, ball speed and drag are not measured; weigh the printed flame and measure the launch speed before trusting these margins. `record_mobile_cad_demo.py` was updated to keep the 15-degree elevation and turn from the stop yaw, but its video was not regenerated (it needs the Windows font and ffmpeg).
+
+### Juyoung v5 launcher structure (2026-11-14)
+
+The elastic-launcher scene now uses Juyoung's v5 body, cradle, hopper, cap, plunger, lever, and sear STL files from [`assets/juyoung_launcher_v5/`](assets/juyoung_launcher_v5/). The XML uses the v5 outlet position, and the visible sequence follows its 50 mm plunger stroke, +67.3-degree lever loading, 1.0-second dwell, 0.337-second return, and -24-degree release. The measured/calibrated launch speed remains the earlier v4 value (4.20 m/s at 15 degrees), since the v5 documentation's 6.7 m/s value is a CAD simulation result and has not been reproduced here. No elastic force or actuator dynamics are claimed.
+
+The animated v5 main-scene mode was run with MuJoCo 3.17.0 at the merged scene's default 5 m/s and 20-degree pitch: contact occurred at 1.940 s and the target passed the unchanged 45-degree / 0.20-second rule at 2.248 s (maximum tilt 94.26 degrees). The [14-second slow-motion clip](experiments/juyoung-v5-apply-2026-11-14/main-v5-launcher-slow.mp4) plays at 0.2x, starts close on the launcher while the blue 40 mm ball is held at its muzzle, then cuts wide for flight and topple. Orange and yellow moving parts plus an on-screen lever-angle/plunger-stroke gauge make the loading motion easier to follow. The animation is visual-only; the ball receives velocity from the existing launch model at release. Recreate the main-scene run and video with:
+
+```powershell
+.\.venv\Scripts\python.exe launch.py --headless --juyoung-v5-launcher --duration 6 --csv experiments/juyoung-v5-apply-2026-11-14/main-v5-animated-trace.csv --summary experiments/juyoung-v5-apply-2026-11-14/main-v5-animated-summary.json
+.\.venv\Scripts\python.exe record_main_v5_launcher_demo.py --trace experiments/juyoung-v5-apply-2026-11-14/main-v5-animated-trace.csv --output experiments/juyoung-v5-apply-2026-11-14/main-v5-launcher-slow.mp4 --playback 0.2 --end-time 2.8
+```
+
+A separate 22.27-second [search, aim, and fire video](experiments/juyoung-v5-apply-2026-11-14/video/mobile_search_aim_fire.mp4) shows the same v5 meshes and launcher animation in the LIMO scene; in that drag-enabled run the shot fired at 12.45 s and topple confirmation occurred at 14.93 s. The six-second trace and full parameters for that elastic-scene run are in [CSV](experiments/juyoung-v5-apply-2026-11-14/trace.csv) and [JSON summary](experiments/juyoung-v5-apply-2026-11-14/summary.json). Video mission timing, shot trace, and render previews are retained beside its MP4.
+
+```powershell
+.\.venv\Scripts\python.exe launch.py --headless --elastic-launcher --duration 6 --csv experiments/juyoung-v5-apply-2026-11-14/trace.csv --summary experiments/juyoung-v5-apply-2026-11-14/summary.json
+```
+
+Legacy CAD source for the separate XRP reference scene: [XRP ball shooter, CAD reference](https://app.notion.com/p/CAD-40f454b08de281f59782e2f8e31add9a). The launcher used by `scene_elastic_launcher.xml` is Juyoung's v5 design; see its [source note](assets/juyoung_launcher_v5/SOURCE.md).
 
 
 GUI verification (2026-11-09): launched `scene_cad.xml` with `--duration 6 --auto-close --view-hold 5`. MuJoCo completed the full six simulated seconds, recorded contact and the 45-degree / 0.20-second topple success, then exited after its five-second final-view hold. The GUI run's [summary](experiments/2026-11-09/cad-demo/gui-summary.json) reports `completed: true` and `termination: duration`; its [CSV trace](experiments/2026-11-09/cad-demo/gui-trace.csv) is retained separately from the headless trace.
@@ -269,7 +320,7 @@ The current `record_mobile_cad_demo.py` is a presentation replay, not a percepti
 
 ### Design direction informed by the team repository
 
-The team repository [`juyoung020/limo_fire_ws`](https://github.com/juyoung020/limo_fire_ws) separates mission logic from navigation and perception. Its current design describes Nav2 Behavior Tree orchestration, mapped patrol for routine inspection, frontier-based exploration for first-map building, YOLO instance segmentation for fire/smoke/equipment/person/door/stair observations, and object-map detections as the mission interface. It proposes measuring fire size from depth, then LiDAR or a ground-plane estimate as fallbacks. The exploration roadmap selects among frontier candidates at 1 Hz and sends chassis velocity actions at 10 Hz; safe path planning and map-building remain rule-based. Its approach/aim choice is still an experiment: compare learned aiming with PID plus a distance correction table. These are team design directions, not capabilities of this MuJoCo demo.
+The team repository [`juyoung020/robot-programming-team`](https://github.com/juyoung020/robot-programming-team) separates mission logic from navigation and perception. Its current design describes Nav2 Behavior Tree orchestration, mapped patrol for routine inspection, frontier-based exploration for first-map building, YOLO instance segmentation for fire/smoke/equipment/person/door/stair observations, and object-map detections as the mission interface. It proposes measuring fire size from depth, then LiDAR or a ground-plane estimate as fallbacks. The exploration roadmap selects among frontier candidates at 1 Hz and sends chassis velocity actions at 10 Hz; safe path planning and map-building remain rule-based. Its approach/aim choice is still an experiment: compare learned aiming with PID plus a distance correction table. These are team design directions, not capabilities of this MuJoCo demo.
 
 For this project, evolve the scene in reviewable stages:
 

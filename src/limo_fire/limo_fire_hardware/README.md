@@ -50,6 +50,8 @@ source install/setup.bash
   실물 설정 파일에서 `mount_calibrated: true` (저장소 기본 `false`).
 - `desired_distance_m`: 회전축에서 표적까지 **수평 정지 거리**. 각이 15° 고정이라 이 거리가 탄착을 정한다. 기본 1.2 m 는 **잠정 예시값** — 실물 사거리 표로 정한다
   (공기저항 없는 계산으로는 3.9 m/s·15°·같은 높이에서 약 0.78 m. 실제 공은 공기저항·높이 차·옆 휨으로 다르다).
+- 허용 오차: 거리 `distance_tolerance_m` ±0.05 m, 좌우 `yaw_tolerance_deg` 1.5°. 실물 불꽃 과녁의 맞힐 곳은 바닥 6.5~16.5 cm·폭 62~82 mm 라
+  1.2 m 에서 좌우 ±2° 남짓, 정지 거리 1.15~1.30 m 에서만 닿는다(계산·MuJoCo, 잠정). Nav2 도착 허용 0.25 m 보다 좁아 멀리 서면 실패로 끝난다.
 - `robot_radius_m + footprint_margin_m` 은 차체 외곽을 포함해야 한다.
 - 발사 직후 공 속도(사용자 제공 근삿값, 2026-11-18, 재측정 안 함): 파란 공 약 3.9 m/s, 노란 공 약 4.2 m/s. 계산에는 쓰지 않고 거리 고를 때 참고만.
 
@@ -61,7 +63,7 @@ source install/setup.bash
    움직임(`motion_enabled`)이면 + `mount_calibrated`, Nav2 이동 서버, (yaw_rate 모드) 확인된 차동·메카넘 모드, (auto_fire) 발사대 액션 서버와 발사대 상태 `ready`·`off`.
 2. **후보**: 표적 둘레 정지 거리 고리 위의 자리(0°, ±15°, ±30°, ±60°)를 차례로, 차체 외곽 정사각과 회전축→표적 시선이 costmap 빈 칸인지 본다(표적 앞 `sight_target_margin_m` 는 뺌). Nav2 가 그 자리까지 경로를 만드는 첫 후보를 쓴다.
 3. `motion_enabled=false` → `preview_ready` (후보 자리·yaw·회전축 값을 글로). 움직이지 않는다.
-4. 접근 → 정지 확인(`stop_dwell_s`) → **다시 본 표적**으로 거리·좌우 오차 → 정렬: `nav2`(두 번째 자세 목표) 또는 `yaw_rate`(`/cmd_vel` 최대 0.25 rad/s, 3° 안이면 0, 45° 넘거나 8 s 안에 못 맞추면 0 속도 후 실패) → 정지 → 오차 확인.
+4. 접근 → 정지 확인(`stop_dwell_s`) → **다시 본 표적**으로 거리·좌우 오차 → 정렬: `nav2`(두 번째 자세 목표) 또는 `yaw_rate`(`/cmd_vel` 최대 0.25 rad/s, 1.5° 안이면 0, 45° 넘거나 8 s 안에 못 맞추면 0 속도 후 실패) → 정지 → 오차 확인.
 5. `auto_fire_enabled=false` → `aim_ready`. 켜져 있으면 발사대 상태를 다시 보고 `SHOT` 한 번 → `shot_done` / `shot_rejected`(다리가 거절) / `shot_unconfirmed`(고장·시간 초과).
 - 진행 중 다른 표적 ID 는 받지 않고, 고른 표적이 처음 자리에서 `target_shift_limit_m` 넘게 움직이면 취소한다.
 - 취소·실패는 `cancelling` → 보낸 목표가 모두 끝나고 정지를 확인하면 `cancelled`/`failed`. 확인 못 하면 `stop_unconfirmed` 이고 그동안 새 시작을 받지 않는다.

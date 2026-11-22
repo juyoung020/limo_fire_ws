@@ -137,7 +137,7 @@ for k in range(2400):
                 index+=1
             else:
                 stopped=t
-                yaw=0
+                stop_yaw=yaw
                 events.append(dict(event='stopped',time_s=t))
     scan=math.radians(55)*math.sin(t*2.0)
     target_yaw=math.atan2(target_y-y,target_x-x)
@@ -149,7 +149,7 @@ for k in range(2400):
         if seen_for>=0.25:
             detected=t
             events.append(dict(event='truth_fov_detected',time_s=t,range_m=target_range))
-    pitch=0.0
+    pitch=math.radians(shot_pitch)  # launcher elevation is fixed on the robot (no tilt servo)
     stage='SEARCH'
     if detected is not None:
         stage='DETECTED' if t-detected<0.8 else 'APPROACH'
@@ -157,9 +157,8 @@ for k in range(2400):
         stage='AIM'
         aim_f=min(1.0,max(0.0,(t-stopped)/1.2))
         aim_f=aim_f*aim_f*(3-2*aim_f)
-        yaw_start=math.radians(-25.0)
-        yaw=yaw_start+(target_yaw-yaw_start)*aim_f
-        pitch=math.radians(-5.0+20.0*aim_f)
+        # Aiming only turns the chassis from where it stopped toward the target.
+        yaw=stop_yaw+wrap(target_yaw-stop_yaw)*aim_f
         sensor_yaw=yaw
         if t-stopped>=2.5 and detected is not None:
             shot_time=t
@@ -215,7 +214,7 @@ def decorate(renderer, mission_t, slow=False):
         mid=int(model.body_mocapid[model.body(name).id])
         data.mocap_pos[mid,:2] += (x,y)
     if mission_t<shot_time:
-        data.qpos[ball_adr:ball_adr+3]=np.array([x,y,0.0])+launch.launcher_local_to_world(args,(0.042,0.0,0.071))
+        data.qpos[ball_adr:ball_adr+3]=np.array([x,y,0.0])+launch.launcher_local_to_world(args,(0.0457,0.0,0.071))
         data.qvel[ball_vel_adr:ball_vel_adr+6]=0.0
     mujoco.mj_forward(model,data)
     blend=max(0,min(1,(mission_t-stopped)/1.2))

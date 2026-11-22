@@ -60,7 +60,7 @@ class ApproachAim : public rclcpp::Node {
     max_launcher_tilt_ = rad(p<double>("max_launcher_tilt_deg", 1.0));
     launcher_pitch_deg_ = p<double>("launcher_pitch_deg", 15.0);
     distance_ = p<double>("desired_distance_m", 1.2);
-    distance_tol_ = p<double>("distance_tolerance_m", 0.15);
+    distance_tol_ = p<double>("distance_tolerance_m", 0.05);
     for (double d : p<std::vector<double>>("candidate_offsets_deg", {0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0}))
       offsets_.push_back(rad(d));
     radius_ = p<double>("robot_radius_m", 0.22) + p<double>("footprint_margin_m", 0.03);
@@ -79,7 +79,7 @@ class ApproachAim : public rclcpp::Node {
     stop_dwell_ = p<double>("stop_dwell_s", 0.5);
     stop_lin_ = p<double>("stop_linear_mps", 0.01);
     stop_ang_ = p<double>("stop_angular_rps", 0.02);
-    yaw_tol_ = rad(p<double>("yaw_tolerance_deg", 3.0));
+    yaw_tol_ = rad(p<double>("yaw_tolerance_deg", 1.5));
     yaw_mode_ = p<std::string>("yaw_alignment_mode", "nav2");
     yaw_drive_verified_ = p<bool>("yaw_rate_drive_mode_verified", false);
     yaw_gain_ = p<double>("yaw_rate_gain", 1.2);
