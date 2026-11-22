@@ -54,6 +54,18 @@ ament_target_dependencies(explorer_component rclcpp rclcpp_components rclcpp_act
 rclcpp_components_register_nodes(explorer_component "limo_fire_explore::ExplorerNode")
 
 install(TARGETS explorer_component ARCHIVE DESTINATION lib LIBRARY DESTINATION lib RUNTIME DESTINATION bin)
+
+# 녹화를 노드로 다시 돌리기 (README "녹화를 노드로 다시 돌리기"): .rec → rosbag2 (rec_to_bag) · 녹화 둘 걸음마다 견줌 (rec_diff)
+find_package(rosbag2_cpp REQUIRED)
+find_package(tf2_msgs REQUIRED)
+add_executable(rec_to_bag src/rec_to_bag.cpp)
+target_include_directories(rec_to_bag PRIVATE ${EXPLORE_DIR}/sim/tools)
+target_link_libraries(rec_to_bag limo_fire_explore_core)
+ament_target_dependencies(rec_to_bag rclcpp rosbag2_cpp sensor_msgs nav_msgs geometry_msgs tf2 tf2_msgs)
+add_executable(rec_diff src/rec_diff.cpp)
+target_include_directories(rec_diff PRIVATE ${EXPLORE_DIR}/sim/tools)
+target_link_libraries(rec_diff limo_fire_explore_core)
+install(TARGETS rec_to_bag rec_diff RUNTIME DESTINATION lib/${PROJECT_NAME})
 # include/limo_fire_explore/class_ask.h (지시 → 클래스 묻기) · decider_client.h · decider_io.h 는 저장 지도 object_goto(limo_fire_navigation) 도 씀
 install(DIRECTORY include/ DESTINATION include)
 ament_export_include_directories(include)

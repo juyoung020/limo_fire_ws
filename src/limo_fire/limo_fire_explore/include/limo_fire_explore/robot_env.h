@@ -136,7 +136,13 @@ class RobotEnv {
   // 벤치 · 책상 다리가 보는 쪽에 따라 한 추적으로 모여 움직이는 것처럼 잡히던 것. 디딘 발(2 s 쯤)이나 지나가는 사람은 thr_s 에 못 미침. set_track_mask 뒤 걸음마다
   // from_lmap: 탐사 모드 — 저장 지도 거름 대신 로봇 지도 규칙(lp_track 기본과 같음)을 바탕으로 걸음마다 다시 그림
   void update_track_persist(float tau_s, float thr_s, float range, bool from_lmap = false);
+  // 9 차: 추적 점 거름에 '빈 칸으로 보인 적' 조건을 더함 — 라이다 빔이 그 칸을 지나간 시간(맞은 칸 free_back_m 앞까지)을 tau_s 로 잊으며 쌓아 min_s 넘은 칸만.
+  // 움직이는 것 찾기의 빈 칸 → 막힘 바뀜 (Wang 외 2007 SLAMMOT · Vu 외 2007): 가구 다리 · 모서리 · 벽 너머 칸은 빈 증거가 없어 사람으로 안 잡힘. min_s ≤ 0 이면 끔 (8 차 꼴)
+  void set_track_free(float tau_s, float min_s, float back_m) { free_tau_s_ = tau_s; free_min_s_ = min_s; free_back_m_ = back_m; }
   void clear_track_mask() { b_.trk_mask = nullptr; }
+  // 9 차: 추적이 이어 맞을 때 군집 가운데가 예측에서 jump_m 넘게 뛰면 그 추적을 처음부터 (low_act 안 lp_track 바로 뒤 — vet_tracks). 0 이면 끔
+  void set_track_jump(float jump_m) { jump_m_ = jump_m; }
+  long track_jumps() const { return n_jump_; }
   // 지도 틀이 Δ 만큼 바뀜 (odom 에 붙은 점: p' = R(dth) p + (dx, dy)) — 로봇 둘레 radius 안 깊이 층 표시 · 사람 추적을 옮김 (8 차, 지역 층을 odom 틀로 두는 것과 같은 뜻).
   // 돌려줌: 값이 바뀐 칸 수
   int shift_local(double dx, double dy, double dth, float radius);
@@ -183,7 +189,14 @@ class RobotEnv {
   std::vector<uint8_t> trk_mask_, trk_base_, trk_hit_;
   std::vector<int> clear_cells_;
   std::vector<uint8_t> shift_buf_;
-  std::vector<float> trk_pers_;
+  std::vector<float> trk_pers_, trk_free_;
+  std::vector<uint8_t> trk_seen_;
+  float free_tau_s_ = 4.f, free_min_s_ = 0.f, free_back_m_ = 0.1f;
+  void vet_tracks();
+  float jump_m_ = 0.f;
+  long n_jump_ = 0;
+  float vt_x_[sim::kTrk] = {}, vt_y_[sim::kTrk] = {}, vt_vx_[sim::kTrk] = {}, vt_vy_[sim::kTrk] = {}, vt_p0_[sim::kTrk] = {}, vt_p1_[sim::kTrk] = {}, vt_p2_[sim::kTrk] = {};
+  int32_t vt_hit_[sim::kTrk] = {};
   std::vector<int32_t> done_buf_, cand_, cand_cur_;
   std::vector<sim::EpInfo> ep_;
   // 아래층 걸음 길 (env_host.cpp 가 cfg.low_rl 일 때 잡는 칸과 같은 것)

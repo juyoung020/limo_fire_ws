@@ -651,11 +651,10 @@ struct PathStep {
   int lp_block;       // 지역 계획기: 가장 좋은 궤적도 곧 부딪힘 (진짜 끼임) → 충돌 검사 막힘 가지로
   float lp_w;         // 그때 가장 좋은 궤적이 돌려던 쪽 (local_planner.h lp_follow w_want — 막히면 회전 EnvCfg::imm_rot 의 쪽, wc 는 0 이라)
 };
-// a: 추종기
-DEV void path_step_a(const EnvBatch& b, EnvState& e, int env, const PathPre* pre, PathStep& s) {
+// a: 추종기. 뒤쪽 (추적 뒤): 실물 노드(RobotEnv::low_act)는 추적과 이것 사이에 추적 거름(vet_tracks)을 끼움 — 시뮬은 path_step_a 그대로
+DEV void path_step_a_follow(const EnvBatch& b, EnvState& e, int env, const PathPre* pre, PathStep& s) {
   s.lp_block = 0;
   s.lp_w = 0.f;
-  lp_track(b, e, env);   // 움직이는 것 추적 (지역 계획기 · predict_moving 을 켰을 때만 — 걸음마다)
   // 지역 계획기 (EnvCfg::lp — 켰을 때만): 쓰면 RPP 추종기·RPP 충돌 검사 대신 (계획기가 궤적마다 충돌을 봄). 도착·목표 없음·경로 없음은 추종기 그대로
   const bool lp = b.cfg.lp.on && lp_follow(b, e, env, &s.vc, &s.wc, &s.lp_block, b.low ? &s.why : nullptr, &s.lp_w);
   if (lp) s.cd = 1e9f;
@@ -663,6 +662,10 @@ DEV void path_step_a(const EnvBatch& b, EnvState& e, int env, const PathPre* pre
   s.bkind = 0;
   s.want_imm = !lp && e.p_rec <= 0 && (s.vc != 0.f || s.wc != 0.f) ? 1 : 0;
   s.v = s.w = 0.f;
+}
+DEV void path_step_a(const EnvBatch& b, EnvState& e, int env, const PathPre* pre, PathStep& s) {
+  lp_track(b, e, env);   // 움직이는 것 추적 (지역 계획기 · predict_moving 을 켰을 때만 — 걸음마다)
+  path_step_a_follow(b, e, env, pre, s);
 }
 // b: 복구·충돌 검사 결과(imm = want_imm 이고 path_imminent)·제자리 회전 검사 → velocity_smoother
 DEV void path_step_b(const EnvBatch& b, EnvState& e, int env, bool imm, const PathPre* pre, PathStep& s) {

@@ -111,3 +111,16 @@ far:
   - {bag: 1104_R_static_aligned, role: fit}      # 세워 둔 580 장 (벽 3~9 m)
   - {bag: 1104_M_cmd_mecanum, role: fit}         # 명령 사이 멈춤 23 곳 (각 8~79 장)
   - {bag: 1104_M_cmd_mix, role: validate}        # 명령 사이 멈춤 36 곳 (각 11~71 장, 크게 돈 뒤 맞추기 실패 5 곳 뺌)
+
+# 실물 노드 사람 추적 거름 (explorer.yaml track_jump_m · track_free_*, 2026-11-22 우리 회피 9 차 — reports/obstacle_nav.md 17 절, lp_runs/obsnav/nav9/bag)
+#   원인 · 값은 맞춤 녹화로 정하고(값 자체는 사람 걸음 · 라이다 오차 근거), 확인 녹화로는 바꾸지 않음
+track_filter:
+  - {bag: 1104_M_cmd_mix, role: fit}         # 사람 없음 — 나온 사람 예측은 모두 가짜 (돌 때 몰림)
+  - {bag: 1103_M_drive1, role: fit}
+  - {bag: 1116_fuel_rl_1, role: validate}    # 가구 곁 가짜 사람 기준 (198 → ≤ 20)
+  - {bag: 1103_M_drive3, role: validate}
+
+# Webots 사람 다리 (sim/webots/controllers/limo_fire_pedestrian): 실물 걷는 사람 녹화가 없어 다리 굵기만 녹화로, 걸음 꼴은 문헌 (analysis/real_limo.md)
+pedestrian_leg:
+  - {bag: 1103_M_drive3, role: fit, kind: leg_width}   # 앉은 사람 다리 호 0.12 ~ 0.16 m (49.5 · 50.0 s)
+  - {bag: 1104_M_cmd_mix, role: validate, kind: leg_width}   # 120.6 s 신발 옆면 0.23 m

@@ -217,7 +217,7 @@ Solid {
 Pedestrian {
   translation 5.7 0.9 1.27
   name "person_walk"
-  controller "pedestrian"
+  controller "limo_fire_pedestrian"   # ../controllers/limo_fire_pedestrian (make — 실제 사람 걸음 꼴 다리, 9 차)
   controllerArgs [
     "--trajectory=5.7 0.9, 5.7 3.9"
     "--speed=0.4"

@@ -225,7 +225,9 @@ void RobotEnv::low_act(float* v, float* w) {
   e_.collided = 0;
   sim::lowrl_begin(b_, e_, 0);
   sim::PathStep ps;
-  sim::path_step_a(b_, e_, 0, nullptr, ps);
+  sim::lp_track(b_, e_, 0);   // = sim::path_step_a 의 앞쪽 — 그 뒤 추적 거름(9 차)을 끼우고 뒤쪽
+  vet_tracks();
+  sim::path_step_a_follow(b_, e_, 0, nullptr, ps);
   const bool imm = ps.want_imm && sim::path_imminent(b_, e_, 0, ps.vc, ps.wc, ps.cd);
   sim::path_step_b(b_, e_, 0, imm, nullptr, ps);
   sim::path_step_c(b_, e_, 0, sim::path_monitor_scale(b_, e_, 0, ps.v, ps.w), ps);
@@ -405,6 +407,7 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
     b_.trk_mask = trk_mask_.data();
   }
   if (!b_.trk_mask) return;
+  if (free_min_s_ > 0.f && trk_free_.size() != (size_t)c.size * c.size) trk_free_.assign((size_t)c.size * c.size, 0.f);
   const float dt = (float)c.substeps * c.dt, decay = std::exp(-dt / tau_s);
   // 이번 장 라이다 점이 맞은 칸 (지도 자세 — lp_track 과 같은 점)
   std::vector<uint8_t>& hit = trk_hit_;
@@ -432,8 +435,62 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
           const int u = cx + dx, v = cy + dy;
           if (u >= 0 && v >= 0 && u < m_.gw && v < m_.gh && trk_pers_[(size_t)v * c.size + u] >= thr_s) pers = true;
         }
-      trk_mask_[i] = (trk_base_[i] && !pers) ? 1 : 0;
+      // 9 차: 빈 칸으로 보인 적이 있는 칸만 — 방금 그 칸을 빔이 지나갔다(trk_free_ ≥ free_min_s)가 지금 맞으면 '새로 들어온 것'. 가구 · 벽 모서리는 보일 때마다
+      // 맞아 빈 증거가 안 쌓임 (움직이는 것 찾기의 빈 칸 → 막힘 바뀜 — 아래 free 갱신은 이 판정 뒤라 이번 장의 빔은 다음 장부터 셈)
+      const bool fresh = !(free_min_s_ > 0.f) || trk_free_[i] >= free_min_s_;
+      trk_mask_[i] = (trk_base_[i] && !pers && fresh) ? 1 : 0;
     }
+  if (free_min_s_ > 0.f) {   // 이번 장 빔이 지나간 칸 (센서 0.2 m 밖 ~ 맞은 점 free_back_m 앞, 반 칸 걸음) — 맞은 칸은 안 셈
+    const float fdecay = std::exp(-dt / free_tau_s_);
+    for (float& f : trk_free_) f *= fdecay;
+    std::vector<uint8_t>& seen = trk_seen_;
+    seen.assign((size_t)c.size * c.size, 0);
+    for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
+      float x, y, r;
+      if (!sim::scan_point(b_, e_, 0, k, &x, &y, &r) || r > range) continue;
+      const float ux = (x - c.mount_x) / r, uy = (y - c.mount_y) / r;
+      for (float d = 0.2f; d < r - free_back_m_; d += 0.5f * c.res) {
+        const float bx = c.mount_x + ux * d, by = c.mount_y + uy * d;
+        int gx, gy;
+        if (sim::cell_of(c, m_, px + co * bx - sn * by, py + sn * bx + co * by, &gx, &gy) < 0) break;
+        seen[(size_t)gy * c.size + gx] = 1;
+      }
+    }
+    for (size_t i = 0; i < seen.size(); ++i)
+      if (seen[i] && !hit[i]) trk_free_[i] += dt;
+  }
+}
+
+void RobotEnv::vet_tracks() {
+  // 9 차: 이번 걸음 추적 갱신에서 군집 가운데가 예측과 jump_m 넘게 어긋난 추적(뜀)은 처음부터 다시 — 자리 · 속도 · 처음 자리 · 맞은 수를 지움.
+  // 실물 bag 의 가구 곁 가짜 사람은 대개 돌 때(|ω| > 0.8 rad/s) 군집이 갈리거나 합쳐져 가운데가 한 번 뛰고, 그 뜀이 칼만 속도로 들어가 0.5 ~ 1 m/s 로
+  // 몇 걸음 살다 줄어드는 꼴이었음 (lp_runs/obsnav/nav9 ppl.py). 걷는 사람은 가운데가 예측 둘레 몇 cm 안에서 이어짐. jump_m ≤ 0 이면 끔 (8 차 꼴)
+  sim::LpTracks& T = e_.trk;
+  const sim::LpCfg& L = b_.cfg.lp;
+  if (jump_m_ > 0.f && L.on && L.ppl) {
+    const float dt = (float)b_.cfg.substeps * b_.cfg.dt, q = L.trk_q, R2 = L.trk_r * L.trk_r;
+    for (int i = 0; i < sim::kTrk; ++i) {
+      if (T.hit[i] <= 1 || vt_hit_[i] != T.hit[i] - 1 || T.miss[i] != 0) continue;   // 이번 걸음에 이어 맞은 추적만 (새 추적 · 못 맞음은 그대로)
+      const float xp = vt_x_[i] + vt_vx_[i] * dt, yp = vt_y_[i] + vt_vy_[i] * dt;      // lp_track 의 예측 (등속) — 앞 걸음 끝 상태에서
+      const float p0 = vt_p0_[i] + 2.f * dt * vt_p1_[i] + dt * dt * vt_p2_[i] + q * dt * dt * dt * dt * 0.25f;
+      const float k0 = p0 / (p0 + R2);
+      if (!(k0 > 1e-4f)) continue;
+      const float ix = (T.x[i] - xp) / k0, iy = (T.y[i] - yp) / k0;                      // 군집 가운데 − 예측 (칼만 갱신을 되돌려 셈)
+      if (ix * ix + iy * iy <= jump_m_ * jump_m_) continue;
+      T.x0[i] = T.x[i] = xp + ix;   // 군집 가운데에서 새로 (속도 0 · 처음 자리 여기)
+      T.y0[i] = T.y[i] = yp + iy;
+      T.vx[i] = T.vy[i] = 0.f;
+      T.p0[i] = R2;
+      T.p1[i] = 0.f;
+      T.p2[i] = L.trk_v0;
+      T.hit[i] = 1;
+      ++n_jump_;
+    }
+  }
+  for (int i = 0; i < sim::kTrk; ++i) {
+    vt_x_[i] = T.x[i]; vt_y_[i] = T.y[i]; vt_vx_[i] = T.vx[i]; vt_vy_[i] = T.vy[i];
+    vt_p0_[i] = T.p0[i]; vt_p1_[i] = T.p1[i]; vt_p2_[i] = T.p2[i]; vt_hit_[i] = T.hit[i];
+  }
 }
 
 int RobotEnv::mask_cam_wall() {

@@ -25,6 +25,16 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 
 맵마다 YOLO 7 클래스(불·연기·소화기·유도등·사람·문·계단)를 모두 놓았다.
 
+### 걷는 사람 (`controllers/limo_fire_pedestrian`, 처음 한 번 빌드)
+`Pedestrian` 은 Webots 기본 컨트롤러 대신 우리 C++ 컨트롤러로 걷는다 — 기본 것은 빠르기와 상관없이 한 걸음 0.88 m 이고 흔드는 다리를 높이 들어,
+라이다 면(0.111 m)에 "디딘 발 하나가 2 s 멈췄다 0.6 m 앞에 나타남" 으로 보였다. 우리 것은 0.4 m/s 에서 한 걸음 0.41 m · 1.0 s, 디딘 발은 바닥에 붙고
+흔드는 발은 바닥 가까이 지나가 두 다리가 늘 보인다 (근거 · 측정: 소스 머리 주석, `train/explore/sim/analysis/real_limo.md` "Webots 사람의 라이다 모양").
+월드의 `controllerArgs`(`--trajectory` · `--speed`)는 기본 컨트롤러와 같다. **빌드하지 않으면 사람이 서 있기만 한다** (Webots 콘솔에 컨트롤러 없음 경고).
+
+```bash
+make -C sim/webots/controllers/limo_fire_pedestrian WEBOTS_HOME=/usr/local/webots
+```
+
 ### 맵 더하기
 같은 이름으로 파일만 넣으면 된다. launch 는 고치지 않는다.
 

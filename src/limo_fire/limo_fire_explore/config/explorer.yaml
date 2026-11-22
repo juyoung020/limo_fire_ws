@@ -86,6 +86,17 @@
     camera_pitch_check_deg: 1.0  # ° — 바닥 면으로 잰 깊이 카메라 숙임이 env.yaml body.camera_pitch 와 이만큼 넘게 다르면 경고 · /explore/status 에 실측 값 (0 = 끔).
                               # 2026-11-20 실물: 실측 7.2° · 설정 5.2° 로 먼 바닥이 장애물로 찍혀 제자리 회전 → '대충 다 앎' (README "깊이 카메라 숙임"). 1° = 2.5 m 에서 4.4 cm
     camera_pitch_check_s: 5.0 # s — 이 간격마다 맞춤 (1 s 마다 깊이 영상 한 장의 바닥 점)
+    # 라이다 자기 몸 점 거르기 (include/limo_fire_explore/scan_self.h, README "라이다 자기 몸 점"): 몸통 안 점은 늘 빼고, 판 시작(켬) 뒤 로봇이 아직 안 움직인 동안
+    # 몸통에서 scan_self_zone_m 안 점을 자기 몸(선 · 부품)으로 외워 판 끝까지 뺌. 2026-11-20 녹화 1839: 회로선 점(몸통 앞 변 밖 1 ~ 14 mm)이 지도 칸으로 발자국에
+    # 겹쳐 아래층 충돌 검사가 475 / 476 걸음 막혀 47.6 s 섬. 맞추기 1839 · 확인 1837 · 1831 · 1842 (nav9/rec1120 — 걸음 재생 sdiag · 노드 경로 run.sh)
+    scan_self: true
+    scan_self_zone_m: 0.02    # m — 1839 외운 점 몸통 간격 최대 0.015 (막힘이 0 이 되는 가장 작은 띠도 0.015); 1831 은 0.017 까지 있어 0.015 면 12 걸음 중 2 막힘 →
+                              #   라이다 σ 4.2 mm(sensor_model.yaml)를 더한 0.02 (= nav2 footprint_padding — 켤 때 자세가 패딩 발자국에 걸리는 점). 1842 의 실제 가까운 점은 0.053 m 밖
+    scan_self_tol_m: 0.01     # m — 외운 자리와 같은 것 (라이다 σ 4.2 mm 의 2.4 배; 1839 에서 0.005 · 0.01 결과 같음 — 가까운 빔 간격 1.4 mm 라 깜빡이는 빔도 덮음)
+    scan_self_max_m: 0.06     # m — 외운 점 상자 대각이 이보다 크면 자기 몸이 아님(벽 · 큰 물체에 붙여 켬): 1839 0.018 · 1831 0.023 의 약 3 배, 몸통 폭 0.22 보다 작게 — 잠정
+    scan_self_cal_s: 1.0      # s — 켠 뒤 외우는 최대 시간 (그 전에 자이로 scan_self_still_deg · 바퀴 scan_self_still_m 넘게 움직이면 거기서 끝) — 잠정
+    scan_self_still_deg: 2.0
+    scan_self_still_m: 0.02
     contact_resume_s: 0.0     # > 0 이면 닿음으로 멈춘 뒤 이 시간 뒤 저절로 다시 켬 (0 = /explore/enable true 를 따로)
     max_speed: -1.0           # m/s, 음수 = 시뮬 한도 그대로 (자르지 않음)
     # 닿음 정의 (SIM_CON_MASK 71 = 라이다 1 · 깊이 2 · 멈춤 4 · 가속 64, SIM_CON_STALL 2, SIM_CON_ACC 15 m/s²) — 그만둔 아래층 RL 학습(low_w3)에서 정한 값 그대로
@@ -105,6 +116,14 @@
     nav_track_static_s: 3.0       #   이만큼(s) 넘으면 멈춘 물체 (벤치 · 책상 다리 · 가구 모서리).
                                   #   Webots 사람의 디딘 발은 2 s 쯤 · 같은 길 15 s 마다 다시 와도 쌓임 2.6 s 아래. 오래 서 있는 사람도 빠짐 (서 있으면 거리 장이 맡음), 잠정
     explore_track_static_s: 3.0   # 탐사 모드도 같은 거름 (로봇 지도 빈 칸 바탕 — 실물 bag 1116 가구 곁 가짜 사람 198 덩어리, 0 = 끔)
+    # 9 차 사람 추적 거름 (탐사 · 주행 목표 둘 다, 0 = 끔 — 8 차 꼴). 실물 bag 가짜 사람은 거의 다 돌 때(|ω| > 0.8 rad/s) 나왔고 (1116 탐사 26 덩어리 중 26),
+    # 군집이 갈리거나 합쳐져 가운데가 한 번 뛴 것이 칼만 속도로 들어가 0.5 ~ 1 m/s 로 몇 걸음 살다 줄어드는 꼴이었음 (lp_runs/obsnav/nav9 bag/ppl.py · movw.py).
+    # 맞추기 녹화 = 1104_M_cmd_mix(사람 없음 — 나온 사람은 모두 가짜) · 1103_M_drive1, 확인 = 1116_fuel_rl_1 · 1103_M_drive3 (값은 아래 근거로 정하고 확인 녹화로는 안 바꿈)
+    track_jump_m: 0.25        # 이어 맞은 추적의 군집 가운데가 예측에서 이만큼(m) 넘게 뛰면 그 추적을 처음부터 (속도 0 · 처음 자리 여기) — 걷는 사람 0.1 s 에
+                              # 0.16 m(1.6 m/s) + 군집 가운데 흔들림 0.08 (meas_noise) 보다 크게, 잠정
+    track_free_s: 0.3         # 추적 점은 라이다 빔이 최근 지나간(빈 칸으로 본) 칸만 — 빈 시간을 track_free_tau_s 로 잊으며 쌓아 이만큼(s, 3 장) 넘은 칸.
+    track_free_tau_s: 4.0     #   가구 다리 · 모서리 · 벽 너머 칸은 보일 때마다 맞아 빈 증거가 안 쌓임 (움직이는 것 찾기의 빈 칸 → 막힘 바뀜 — Wang 외 2007 · Vu 외 2007)
+    track_free_back_m: 0.1    #   빔이 맞은 점 이만큼 앞까지만 빈 칸으로 셈 (라이다 거리 오차 ~ 2 cm + 칸 크기 5 cm 여유)
     nav_turn_first: true      # 주행 목표 동안 경로 쪽이 90° 넘게 벗어나면 제자리 회전 먼저 (탐사는 env.yaml local_planner.turn_first — 끔)
     viz: true                 # 계획 지도 · 경로 · 궤적 · 발자국 발행 (/explore/plan_map · plan_path · lp_traj · footprint — limo_fire.rviz "우리 회피·탐사")
     viz_period_s: 0.5         # 지도 · 경로 주기 (궤적 · 발자국은 걸음마다). Jetson 부하가 크면 늘리거나 viz false

@@ -258,6 +258,37 @@ ros2 topic echo /explore/goal_status        # 푼 클래스 · 고른 물체 · 
 - 경고가 나면: 마운트를 고치거나 `--floor-fit` 값으로 env.yaml `camera_pitch` 를 고치고(analysis/calibration.yaml `depth_pitch` 에 맞춤·확인 녹화), 노드를 다시 빌드·실행.
 - 발사대(launcher_v5)는 카메라 시야에 없다: 축이 base_link 뒤 0.04 m · 총구가 앞 0.01 m 쯤이고 카메라는 앞 0.15 m 에서 앞을 봄. 녹화에서도 늘 같은 픽셀에 찍히는 점이 없다(`--depth-pix`).
 
+### 라이다 자기 몸 점 (2026-11-20 실물 1839 — 켜자마자 47 s 섬)
+
+증상: 켜자마자 명령 `v 0.00 ω 0.00` 이 이어지고 닿음·끝 알림이 없음 (`/explore/status` 아래층 분류 13 = 충돌 검사 막힘). 녹화 `app_1120_1839` 를 보면
+라이다 장 476 장 중 470 장에 **오른쪽 앞 회로선 점**(라이다 방위 −50° ~ −38°, 8.7 ~ 9.0 cm — 몸통 앞 변 밖 1 ~ 14 mm)이 같은 자리로 찍혔다(로봇이 안 움직였는데 거리 흔들림 2 mm).
+그 점이 지도 칸(5 cm)으로 발자국에 겹쳐 충돌 검사가 475 / 476 걸음 막고, 회전도 두 쪽 다 막혀(점이 회전 반경 안) 물러나기 없는 아래층은 설 수밖에 없었다.
+라이다 닿음(몸통 1 cm)은 그때 닿음 마스크(70)에 없어 알림도 없었다 — 1831 · 1837(마스크 71)은 같은 선 때문에 걸음 1 에 '닿음' 으로 멈춤. 깊이 층은 1 m 안에 아무것도 안 찍혀 원인이 아님.
+몸에 붙은 것은 로봇과 같이 움직이므로 어디로 가도 안 빠져나온다 — 장애물에서 빼야 한다.
+
+- **bringup** `config/scan_self_filter.yaml` (laser_filters 상자 — 발자국 + 그 선 자리)가 `/scan_raw → /scan` 에서 먼저 지운다 (이 녹화 뒤에 넣음, 1842 부터). 상자는 손으로 잰 자리라 선이 옮기면 다시 샌다.
+- **노드** (`scan_self*`, `include/limo_fire_explore/scan_self.h`): 몸통 안 점은 늘 빼고, 켠 뒤 로봇이 아직 안 움직인 동안(1 s · 2° · 2 cm) 몸통에서 2 cm 안 점을
+  자기 몸으로 외워(몸 좌표) 판 끝까지 뺀다. 외운 점이 6 cm 넘게 퍼지면(벽·큰 물체에 붙여 켬) 안 외운다. 외웠으면 경고 한 줄과 `/explore/status` 에
+  `라이다 자기 몸 점 뺌 …` — 실제 물체를 외웠으면 치우고 다시 켤 것 (세상에 붙은 것이면 로봇이 돌 때 외운 자리를 벗어나 다시 장애물로 보임).
+  라이다 닿음(1 cm)과 같은 띠라 켤 때 몸에 닿아 있던 물체는 닿음으로 못 잡는다 — 켜기 전 곁을 비우는 것(점검표)에 기댐.
+
+### 녹화를 노드로 다시 돌리기 (`rec_to_bag` · `rec_diff`)
+
+`low_explore_replay` 는 `RobotEnv` 만 돌려 노드 쪽(TF · 자세 매끈하게 · 오래 맞은 칸 빼기 · 자기 몸 점 · 판 다시 시작)을 안 지난다. 녹화(`record:=`)를 rosbag2 로 바꿔 노드에 그대로 물린다:
+
+```bash
+ros2 run limo_fire_explore rec_to_bag app_1120_1839.rec out/          # → out/ep1 … (판마다), 깊이 합성 재현도 · 자세 float 일치를 적음
+ros2 launch limo_fire_explore app.launch.xml dry_run:=false require_rc:=false decider:=false record:=again.rec params_override:=p.yaml
+#   p.yaml: use_sim_time true · enabled true · env_rec <원 녹화> (그 녹화 머리의 설정으로) · con_mask/con_stall/con_acc −1 · cmd_vel_topic /rec_sink/cmd_vel
+ros2 bag play out/ep1 --clock 100
+ros2 run limo_fire_explore rec_diff app_1120_1839.rec again.rec --ep 1 --tsv steps.tsv   # 입력 · 명령이 걸음마다 같은지
+```
+
+- bag: `/scan` (`--scan-topic /scan_raw` 면 bringup 상자 거름을 같이 띄워 거침) · `/tf` (odom → base_link = 바퀴 · 자이로 적분, map → odom = 녹화 지도 자세 ∘ odom⁻¹ —
+  `pose_smooth:=false` 면 노드 자세가 녹화와 float 까지 같음) · `/odom` · `/imu` · 깊이 16UC1 + camera_info (녹화에 원본이 없어 관측 'D' · 층 'L' 바이트에서 합성 —
+  같은 다시 투영 함수로 되돌리면 녹화와 바이트가 같다). 시각은 걸음 간격(0.1 s)으로 다시 매김. `/tf_static` 은 안 담음 (노드는 안 씀 — 필요하면 `description.launch.xml use_sim_time:=true`).
+- 열린 고리: 명령이 녹화와 갈라지면 로봇은 녹화대로(안) 움직여 '멈춤' 닿음이 생긴다 — 그 뒤를 보려면 `dry_run:=true` (멈춤 비트를 뺌).
+
 ### 위층 판단 모델 띄우기
 
 로봇 안에서 llama-server(판단 모델 d1-3B, `/v1/systemone` 이 있는 빌드)를 먼저 띄운다. `-lm dio` 를 꼭 준다: 기본(mmap)이면 모델 파일(2.9 GB)이 page cache 에 남은 채

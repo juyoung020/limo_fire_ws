@@ -65,6 +65,7 @@
 #include "limo_fire_explore/decider_client.h"
 #include "limo_fire_explore/rc_watch.h"
 #include "limo_fire_explore/robot_env.h"
+#include "limo_fire_explore/scan_self.h"
 #include "cam_floor.h"
 #include "low_decider.h"
 #include "low_explore_ctl.h"
@@ -113,6 +114,17 @@ class ExplorerNode : public rclcpp::Node {
       RCLCPP_INFO(get_logger(), "지시 클래스: 판단 모델이 %zu 클래스 중에서 고름", cls_ask_.classes().size());
     }
     const bool camera_layer = declare_parameter<bool>("camera_layer", true);
+    {   // 라이다 자기 몸 점 거르기 (include/limo_fire_explore/scan_self.h — 몸 안 점은 늘, 켤 때 몸 곁 띠 점은 외워 판 끝까지). 값 근거는 config/explorer.yaml
+      ScanSelfCfg k;
+      k.on = declare_parameter<bool>("scan_self", true);
+      k.zone = (float)declare_parameter<double>("scan_self_zone_m", k.zone);
+      k.tol = (float)declare_parameter<double>("scan_self_tol_m", k.tol);
+      k.max_extent = (float)declare_parameter<double>("scan_self_max_m", k.max_extent);
+      k.cal_s = (float)declare_parameter<double>("scan_self_cal_s", k.cal_s);
+      k.still_rad = (float)(declare_parameter<double>("scan_self_still_deg", k.still_rad * 57.2958) / 57.2958);
+      k.still_m = (float)declare_parameter<double>("scan_self_still_m", k.still_m);
+      scan_self_ = ScanSelf(k);
+    }
     // 깊이 카메라 숙임 점검 (sim/include/cam_floor.h): 바닥 면으로 잰 숙임이 env.yaml body.camera_pitch 와 이만큼(°) 넘게 다르면 알림 (0 = 끔).
     // 더 숙였으면 먼 바닥이 깊이 층에 장애물로 찍혀 후보가 사라지고 제자리에서 돌다 '대충 다 앎' 으로 끝난다 (2026-11-20 실물 — README "깊이 카메라 숙임")
     pitch_check_deg_ = declare_parameter<double>("camera_pitch_check_deg", 1.0);
@@ -146,7 +158,14 @@ class ExplorerNode : public rclcpp::Node {
     dp.image = declare_parameter<std::string>("decider_image", "A") == "B" ? 1 : 0;
     dp.max_cands = (int)declare_parameter<int>("decider_max_cands", dp.max_cands);   // 요청에 넣는 후보 수 상한 (0 = 다)
     dp.log_k = (int)declare_parameter<int>("decider_log_k", dp.log_k);   // 결정 기록 최근 K 개 (글 + 지도 번호), 0 = 끔
-    hc_ = sim::load_env_cfg(env_yaml_);
+    // 녹화 다시 돌리기 (rec_to_bag — README "녹화를 노드로 다시 돌리기"): 비우지 않으면 env.yaml 대신 그 녹화 머리의 설정(EnvHostCfg)으로 — 그때 노드와 같은 값.
+    // 아래 파라미터 덮어쓰기(camera_* · con_*)는 그 위에 그대로 (녹화 값을 지키려면 con_* 를 −1 로)
+    const std::string env_rec = declare_parameter<std::string>("env_rec", "");
+    if (env_rec.empty()) hc_ = sim::load_env_cfg(env_yaml_);
+    else {
+      hc_ = lowrec::Reader(env_rec).hc;
+      RCLCPP_WARN(get_logger(), "설정을 녹화 머리에서 읽음: %s (env.yaml 안 씀)", env_rec.c_str());
+    }
     {   // 깊이 카메라 자리 덮어쓰기 (시뮬 Webots 처럼 실물과 장착이 다를 때만 — 비면 env.yaml body.camera_mount · camera_pitch 그대로)
       const auto cm = declare_parameter<std::vector<double>>("camera_mount", std::vector<double>{});
       const double cp = declare_parameter<double>("camera_pitch", std::numeric_limits<double>::quiet_NaN());
@@ -349,6 +368,12 @@ class ExplorerNode : public rclcpp::Node {
       nav_trk_stau_ = declare_parameter<double>("nav_track_static_tau_s", 10.0);
       nav_trk_sthr_ = declare_parameter<double>("nav_track_static_s", 3.0);
       explore_trk_sthr_ = declare_parameter<double>("explore_track_static_s", 3.0);   // 탐사 모드 같은 거름 (0 = 끔 — 7 차 꼴)
+      {   // 9 차: 추적 점은 라이다 빔이 최근 지나간(빈 칸으로 본) 칸만 (RobotEnv::set_track_free — 0 = 끔, 8 차 꼴). 탐사 · 주행 목표 둘 다
+        const double fmin = declare_parameter<double>("track_free_s", 0.3), ftau = declare_parameter<double>("track_free_tau_s", 4.0);
+        const double fback = declare_parameter<double>("track_free_back_m", 0.1);
+        env_->set_track_free((float)ftau, (float)fmin, (float)fback);
+        env_->set_track_jump((float)declare_parameter<double>("track_jump_m", 0.25));   // 9 차: 군집 가운데가 예측에서 이만큼 뛰면 추적을 처음부터 (0 = 끔)
+      }
       // 주행 목표 동안 지역 계획기 "먼저 돌기" 켬 (당근이 90° 넘게 벗어나면 제자리 회전 먼저 — 좁은 틈 · 전선 끝에서 맴돌던 것, 탐사는 env.yaml turn_first 끔)
       nav_turn_first_ = declare_parameter<bool>("nav_turn_first", true);
       // 주행 목표 동안 사람 추적 점을 저장 지도(/map)가 빈 칸으로 아는 칸으로 거름 (false = 로봇 지도로 — 탐사와 같음). 같은 길을 오가는 사람 칸은 로봇 지도에서
@@ -1061,10 +1086,12 @@ class ExplorerNode : public rclcpp::Node {
     last_tf_t_ = now();
     // 꺼짐·멈춤 동안은 판을 세움: 판 시계(진척 없음·시간·닫힘)는 켠 동안만 감. 판은 처음 켤 때 시작
     if (!running()) return;
-    const Scan s = to_scan(*m, T);
+    Scan s = to_scan(*m, T);
     cur_scan_ = m;
     const Proprio p = proprio();
     const auto t0 = clk::now();
+    if (!started_) scan_self_.reset();
+    self_filter(s, p);
     if (!started_) start_episode(s, p);
     else if (!sense(s, p)) return;   // 판이 끝남
     if (nav_pending_) nav_begin();
@@ -1333,6 +1360,29 @@ class ExplorerNode : public rclcpp::Node {
     s.th = (float)yaw_of(T.transform.rotation);
     s.w = (float)imu_->angular_velocity.z;
     return s;
+  }
+
+  // 라이다 자기 몸 점을 장에서 뺌 (RobotEnv · 녹화에 들어가기 전 — scan_self.h). 알림: 켤 때 외운 것 한 번 · 몸 안 점(자기 몸 거름이 안 도는 표시) 5 s 마다
+  void self_filter(Scan& s, const Proprio& p) {
+    scan_self_.apply(env_->cfg(), p, (float)dt(), s);
+    if (scan_self_.just_done()) {
+      if (scan_self_.rejected())
+        RCLCPP_WARN(get_logger(), "켤 때 몸 곁 %.0f cm 안 라이다 점이 %.2f m 넘게 퍼짐 — 자기 몸이 아니라고 봄 (벽·물체에 붙여 켰으면 떼고 다시 켤 것)",
+                    scan_self_.cfg().zone * 100.0, scan_self_.cfg().max_extent);
+      else if (scan_self_.n_points() > 0) {
+        char b[512];
+        std::snprintf(b, sizeof b, "켤 때 몸 곁 라이다 점을 자기 몸으로 봄 (판 끝까지 뺌): 자리 %d 곳 · 라이다 방위 %.0f ~ %.0f° · 몸통에서 %.3f ~ %.3f m · 크기 %.3f m — "
+                      "선·부품이면 정리하고(bringup scan_self_filter), 실제 물체면 치우고 다시 켤 것", scan_self_.n_points(), scan_self_.deg_lo(), scan_self_.deg_hi(),
+                      scan_self_.gap_lo(), scan_self_.gap_hi(), scan_self_.extent());
+        self_msg_ = b;
+        RCLCPP_WARN(get_logger(), "%s", b);
+      }
+    }
+    if (scan_self_.n_body() > 0) {
+      ++n_self_body_scans_;
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "라이다 장에 몸통 안 점 %d 개 — 뺌 (bringup scan_self_filter 가 안 도는지 확인)", scan_self_.n_body());
+    }
+    n_self_drop_ += scan_self_.n_body() + scan_self_.n_self();
   }
 
   // 판 시작 (시뮬 리셋 관측 — 장 없음): 관측·결정만
@@ -1646,6 +1696,7 @@ class ExplorerNode : public rclcpp::Node {
     st.data = buf;
     st.data += " · " + rc_info();
     if (!pitch_msg_.empty()) st.data += " · " + pitch_msg_;
+    if (n_self_drop_ > 0) st.data += " · 라이다 자기 몸 점 뺌 " + std::to_string(n_self_drop_) + " (몸 안 장 " + std::to_string(n_self_body_scans_) + ")" + (self_msg_.empty() ? "" : " — " + self_msg_);
     {   // 아래층 상태 (막힘·복구를 밖에서 보려고): 걸음 분류(low_task.h kLow*) · 쉼 · 막힘 판정 · 포기 · 물러나기 남은 걸음 · 초음파 씀/뺌
       const sim::EnvState& e = env_->state();
       char lb[200];
@@ -2021,6 +2072,9 @@ class ExplorerNode : public rclcpp::Node {
   long n_ = 0, n_dec_ = 0;
   int rc_button_ = 1, rc_auto_ = 2, why_dec_ = 0;
   sim::EnvHostCfg hc_;
+  ScanSelf scan_self_;
+  std::string self_msg_;
+  long n_self_drop_ = 0, n_self_body_scans_ = 0;
   sim::World world_;
   std::unique_ptr<RobotEnv> env_;
   lxc::Params lp_;
