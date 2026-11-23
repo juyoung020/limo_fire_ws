@@ -336,10 +336,12 @@ void RobotEnv::set_track_mask(const int8_t* occ, int w, int h, float res, float 
         for (int dx = -R; dx <= R && ok; ++dx)
           if ((float)(dx * dx + dy * dy) * c.res * c.res <= margin * margin + 1e-6f) ok = !occ_cell[(size_t)(cy + dy) * m_.gw + cx + dx];
       trk_mask_[(size_t)cy * c.size + cx] = ok ? 1 : 0;
+      if (ok) tp_base_rect_.add(cx, cy);
     }
   trk_base_ = trk_mask_;
   trk_pers_.assign((size_t)c.size * c.size, 0.f);
   b_.trk_mask = trk_mask_.data();
+  tp_full_ = true;   // 바탕이 통째로 바뀜 — 다음 update_track_persist 는 칸 전부
 }
 
 int RobotEnv::shift_local(double dx, double dy, double dth, float radius) {
@@ -392,12 +394,20 @@ int RobotEnv::shift_local(double dx, double dy, double dth, float radius) {
 void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool from_lmap) {
   if (!(tau_s > 0.f) || !(thr_s > 0.f)) return;
   const sim::EnvCfg& c = b_.cfg;
+  const size_t n = (size_t)c.size * c.size;
+  // 도는 칸 범위 (robot_env.h tp_rect_): 모드 · 빈 칸 조건 · 지도 창이 바뀌면 이번 한 번은 칸 전부
+  if (from_lmap != tp_lmap_ || free_min_s_ != tp_free_min_ || m_.gw != tp_gw_ || m_.gh != tp_gh_) tp_full_ = true;
+  tp_lmap_ = from_lmap; tp_free_min_ = free_min_s_; tp_gw_ = m_.gw; tp_gh_ = m_.gh;
   if (from_lmap) {   // 탐사 모드 (저장 지도 거름 없음): 바탕 = lp_track 의 로봇 지도 규칙 (빈 칸 · 둘레 8 칸 막힘 없음) — 그 위에 오래 맞은 칸 빼기
-    if (trk_base_.size() != (size_t)c.size * c.size) trk_base_.assign((size_t)c.size * c.size, 0);
-    if (trk_mask_.size() != (size_t)c.size * c.size) trk_mask_.assign((size_t)c.size * c.size, 0);
-    if (trk_pers_.size() != (size_t)c.size * c.size) trk_pers_.assign((size_t)c.size * c.size, 0.f);
-    for (int cy = 1; cy + 1 < m_.gh; ++cy)
-      for (int cx = 1; cx + 1 < m_.gw; ++cx) {
+    if (trk_base_.size() != n) { trk_base_.assign(n, 0); tp_full_ = true; }
+    if (trk_mask_.size() != n) { trk_mask_.assign(n, 0); tp_full_ = true; }
+    if (trk_pers_.size() != n) { trk_pers_.assign(n, 0.f); tp_full_ = true; }
+    // 바탕이 1 일 수 있는 칸 = 가운데가 아는 칸 = 로봇 지도 건드린 범위(kb — 라이다 넣기 · 저장 지도 채우기가 넓힘) 안
+    tp_rect_.grow(e_.kb_x0, e_.kb_y0, e_.kb_x1, e_.kb_y1);
+    const int y0 = tp_full_ ? 1 : std::max(1, tp_rect_.y0), y1 = tp_full_ ? m_.gh - 2 : std::min(m_.gh - 2, tp_rect_.y1);
+    const int x0 = tp_full_ ? 1 : std::max(1, tp_rect_.x0), x1 = tp_full_ ? m_.gw - 2 : std::min(m_.gw - 2, tp_rect_.x1);
+    for (int cy = y0; cy <= y1; ++cy)
+      for (int cx = x0; cx <= x1; ++cx) {
         const int16_t l = lmap_[(size_t)cy * c.size + cx];
         bool ok = l != mdp::kUnknownL && l <= 0;
         for (int dy = -1; dy <= 1 && ok; ++dy)
@@ -405,14 +415,16 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
         trk_base_[(size_t)cy * c.size + cx] = ok ? 1 : 0;
       }
     b_.trk_mask = trk_mask_.data();
+  } else {
+    tp_rect_.grow(tp_base_rect_.x0, tp_base_rect_.y0, tp_base_rect_.x1, tp_base_rect_.y1);   // 저장 지도 거름 바탕 (set_track_mask)
   }
   if (!b_.trk_mask) return;
-  if (free_min_s_ > 0.f && trk_free_.size() != (size_t)c.size * c.size) trk_free_.assign((size_t)c.size * c.size, 0.f);
+  if (free_min_s_ > 0.f && trk_free_.size() != n) { trk_free_.assign(n, 0.f); tp_full_ = true; }
   const float dt = (float)c.substeps * c.dt, decay = std::exp(-dt / tau_s);
   // 이번 장 라이다 점이 맞은 칸 (지도 자세 — lp_track 과 같은 점)
-  if (trk_why_.size() != (size_t)c.size * c.size) trk_why_.assign((size_t)c.size * c.size, 0);
+  if (trk_why_.size() != n) { trk_why_.assign(n, 0); tp_full_ = true; }
   std::vector<uint8_t>& hit = trk_hit_;
-  hit.assign((size_t)c.size * c.size, 0);
+  hit.assign(n, 0);
   const float px = e_.x + e_.ex, py = e_.y + e_.ey, th = e_.th + e_.eth, sn = std::sin(th), co = std::cos(th);
   for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
     float x, y, r;
@@ -420,15 +432,23 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
     int gx, gy;
     if (sim::cell_of(c, m_, px + co * x - sn * y, py + sn * x + co * y, &gx, &gy) < 0) continue;
     hit[(size_t)gy * c.size + gx] = 1;
+    tp_rect_.add(gx, gy);
   }
-  for (int cy = 0; cy < m_.gh; ++cy)
-    for (int cx = 0; cx < m_.gw; ++cx) {
+  // 칸 범위: R = 값이 0 이 아닐 수 있는 칸 (맞은 시간 · 빈 시간 · 바탕 · 비워진 칸 기억), P = R 둘레 한 칸 (오래 맞은 칸 둘레 판정)
+  const bool full = tp_full_;
+  const int W = m_.gw, Hh = m_.gh;
+  int rx0 = full ? 0 : std::max(0, tp_rect_.x0), rx1 = full ? W - 1 : std::min(W - 1, tp_rect_.x1);
+  int ry0 = full ? 0 : std::max(0, tp_rect_.y0), ry1 = full ? Hh - 1 : std::min(Hh - 1, tp_rect_.y1);
+  const int qx0 = full ? 0 : std::max(0, rx0 - 1), qx1 = full ? W - 1 : std::min(W - 1, rx1 + 1);
+  const int qy0 = full ? 0 : std::max(0, ry0 - 1), qy1 = full ? Hh - 1 : std::min(Hh - 1, ry1 + 1);
+  for (int cy = ry0; cy <= ry1; ++cy)
+    for (int cx = rx0; cx <= rx1; ++cx) {
       const size_t i = (size_t)cy * c.size + cx;
       trk_pers_[i] = trk_pers_[i] * decay + (hit[i] ? dt : 0.f);
     }
   // 오래 맞은 칸(둘레 한 칸까지)은 추적 점에서 뺌 — 지도에 없는 멈춘 물체 (벤치 · 책상 다리)
-  for (int cy = 0; cy < m_.gh; ++cy)
-    for (int cx = 0; cx < m_.gw; ++cx) {
+  for (int cy = qy0; cy <= qy1; ++cy)
+    for (int cx = qx0; cx <= qx1; ++cx) {
       const size_t i = (size_t)cy * c.size + cx;
       bool pers = false;
       for (int dy = -1; dy <= 1 && !pers; ++dy)
@@ -442,11 +462,11 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
       trk_mask_[i] = (trk_base_[i] && !pers && fresh) ? 1 : 0;
       if (!trk_why_.empty()) trk_why_[i] = (uint8_t)((trk_base_[i] ? 1 : 0) | (pers ? 0 : 2) | (fresh ? 4 : 0));
     }
+  tp_full_ = false;
   if (free_min_s_ > 0.f) {   // 이번 장 빔이 지나간 칸 (센서 0.2 m 밖 ~ 맞은 점 free_back_m 앞, 반 칸 걸음) — 맞은 칸은 안 셈
     const float fdecay = std::exp(-dt / free_tau_s_);
-    for (float& f : trk_free_) f *= fdecay;
     std::vector<uint8_t>& seen = trk_seen_;
-    seen.assign((size_t)c.size * c.size, 0);
+    seen.assign(n, 0);
     for (int k = 0; k < mdp::obs::LIDAR_BINS; ++k) {
       float x, y, r;
       if (!sim::scan_point(b_, e_, 0, k, &x, &y, &r) || r > range) continue;
@@ -456,25 +476,37 @@ void RobotEnv::update_track_persist(float tau_s, float thr_s, float range, bool 
         int gx, gy;
         if (sim::cell_of(c, m_, px + co * bx - sn * by, py + sn * bx + co * by, &gx, &gy) < 0) break;
         seen[(size_t)gy * c.size + gx] = 1;
+        tp_rect_.add(gx, gy);
       }
     }
-    for (size_t i = 0; i < seen.size(); ++i)
-      if (seen[i] && !hit[i]) trk_free_[i] += dt;
+    if (!full) {   // 빔이 지나간 칸이 범위를 넓혔을 수 있음
+      rx0 = std::max(0, tp_rect_.x0); rx1 = std::min(W - 1, tp_rect_.x1);
+      ry0 = std::max(0, tp_rect_.y0); ry1 = std::min(Hh - 1, tp_rect_.y1);
+    }
+    // 빈 시간은 배열 전체(지도 창 밖 칸 포함)를 잊음 — 창이 줄었으면 창 밖에도 값이 남아 있을 수 있어 범위는 창으로 자르지 않음
+    const int fx0 = full ? 0 : std::max(0, tp_rect_.x0), fx1 = full ? c.size - 1 : std::min(c.size - 1, tp_rect_.x1);
+    const int fy0 = full ? 0 : std::max(0, tp_rect_.y0), fy1 = full ? c.size - 1 : std::min(c.size - 1, tp_rect_.y1);
+    for (int cy = fy0; cy <= fy1; ++cy)
+      for (int cx = fx0; cx <= fx1; ++cx) {
+        const size_t i = (size_t)cy * c.size + cx;
+        trk_free_[i] *= fdecay;
+        if (seen[i] && !hit[i]) trk_free_[i] += dt;
+      }
     // 10 차 비워진 칸: 거름 통과 맞음(trk_mask_ — 빈 칸에 새로 든 것)이 있던 칸은 그 뒤 맞음마다 시각을 새로 (서 있어 오래 맞은 칸 빼기에 걸려도 — 앞서 새로 든 것이면),
     // 둘레 vac_nb_m 안에 이번 장 맞음이 없고 빔이 지나가면 하나 셈 · 맞으면 0. vac_n 장 이어지면 비워짐. 자세 흔들림으로 맞는 칸만 옆으로 옮긴 멈춘 물체는
-    // 둘레에 맞음이 남아 안 셈 (가는 다리 · 모서리)
+    // 둘레에 맞음이 남아 안 셈 (가는 다리 · 모서리). 기억(vac_hit_ ≥ 0)은 맞은 칸에만 생겨 범위 R 안
     vac_xy_.clear();
     if (vac_mem_s_ > 0.f) {
       if (vac_hit_.size() != seen.size()) { vac_hit_.assign(seen.size(), -1); vac_cnt_.assign(seen.size(), 0); }
       // 지금 거름 통과 맞음 (지금 있는 움직이는 것 — 그 둘레 vac_keep_m 안의 비워진 칸은 그것이 떠날 때까지 미룸: 디딘 다리가 떠나도 사람 몸은 아직 곁에 있음)
       vac_now_.clear();
-      for (int cy = 0; cy < m_.gh; ++cy)
-        for (int cx = 0; cx < m_.gw; ++cx)
+      for (int cy = ry0; cy <= ry1; ++cy)
+        for (int cx = rx0; cx <= rx1; ++cx)
           if (hit[(size_t)cy * c.size + cx] && trk_mask_[(size_t)cy * c.size + cx]) { vac_now_.push_back(cx); vac_now_.push_back(cy); }
       const float kc = vac_keep_m_ / c.res;
       const int mem = (int)std::lround(vac_mem_s_ / dt), K = std::max(0, (int)std::ceil(vac_nb_m_ / c.res - 1e-4f));
-      for (int cy = 0; cy < m_.gh; ++cy)
-        for (int cx = 0; cx < m_.gw; ++cx) {
+      for (int cy = ry0; cy <= ry1; ++cy)
+        for (int cx = rx0; cx <= rx1; ++cx) {
           const size_t i = (size_t)cy * c.size + cx;
           if (hit[i] && (trk_mask_[i] || vac_hit_[i] >= 0)) { vac_hit_[i] = e_.step; vac_cnt_[i] = 0; continue; }
           if (vac_hit_[i] < 0) continue;

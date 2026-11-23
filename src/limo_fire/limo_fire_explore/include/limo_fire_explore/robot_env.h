@@ -149,7 +149,7 @@ class RobotEnv {
   // 9 차: 추적 점 거름에 '빈 칸으로 보인 적' 조건을 더함 — 라이다 빔이 그 칸을 지나간 시간(맞은 칸 free_back_m 앞까지)을 tau_s 로 잊으며 쌓아 min_s 넘은 칸만.
   // 움직이는 것 찾기의 빈 칸 → 막힘 바뀜 (Wang 외 2007 SLAMMOT · Vu 외 2007): 가구 다리 · 모서리 · 벽 너머 칸은 빈 증거가 없어 사람으로 안 잡힘. min_s ≤ 0 이면 끔 (8 차 꼴)
   void set_track_free(float tau_s, float min_s, float back_m) { free_tau_s_ = tau_s; free_min_s_ = min_s; free_back_m_ = back_m; }
-  void clear_track_mask() { b_.trk_mask = nullptr; }
+  void clear_track_mask() { b_.trk_mask = nullptr; tp_full_ = true; }
   // 10 차: 비워진 칸 — 추적 거름을 통과한 라이다 맞음(빈 칸으로 보이던 곳에 새로 든 것)이 있던 칸이, 둘레 nb_m 안에 맞음 없이 빈 칸으로 n_free 장 이어 보이면
   // (맞은 지 mem_s 안 · 지금 거름 통과 맞음이 keep_m 안에 없을 때) 그 칸 가운데를 vacated() 에 냄 — 지나간 사람 · 옮긴 물체의 자리 (update_track_persist 안, set_track_free 가 켜져 있을 때). mem_s ≤ 0 이면 끔
   void set_vacate(float mem_s, int n_free, float nb_m, float keep_m) { vac_mem_s_ = mem_s; vac_n_ = n_free; vac_nb_m_ = nb_m; vac_keep_m_ = keep_m; }
@@ -221,6 +221,22 @@ class RobotEnv {
   std::vector<int> plan_skip_cells_;
   int vac_n_ = 3;
   float free_tau_s_ = 4.f, free_min_s_ = 0.f, free_back_m_ = 0.1f;
+  // update_track_persist 가 도는 칸 범위 (2026-11-23 CPU): 위 칸 배열들이 0 이 아닐 수 있는 칸(로봇 지도 건드린 범위 kb · 저장 지도 거름 바탕 ·
+  // 지금까지 라이다가 맞은 칸 · 빔이 지나간 칸)을 모은 사각형 — 줄지 않음. 그 밖 칸은 값이 늘 0 이라(0 × 잊음 + 0 = 0) 지도 전체(512² 칸)를
+  // 장마다 여러 번 돌던 것과 결과가 비트까지 같다. 배열을 새로 잡거나 · 모드 · 거름 · 창이 바뀌면 한 번 전체를 돈다 (tp_full_)
+  struct CellRect {
+    int x0 = 1 << 30, y0 = 1 << 30, x1 = -1, y1 = -1;   // 칸 범위 (끝 포함), 비면 x1 < x0
+    void grow(int ax0, int ay0, int ax1, int ay1) {
+      if (ax1 < ax0 || ay1 < ay0) return;
+      x0 = ax0 < x0 ? ax0 : x0; y0 = ay0 < y0 ? ay0 : y0;
+      x1 = ax1 > x1 ? ax1 : x1; y1 = ay1 > y1 ? ay1 : y1;
+    }
+    void add(int x, int y) { grow(x, y, x, y); }
+  };
+  CellRect tp_rect_, tp_base_rect_;
+  bool tp_full_ = true, tp_lmap_ = false;
+  float tp_free_min_ = -1.f;
+  int tp_gw_ = -1, tp_gh_ = -1;
   void vet_tracks();
   float jump_m_ = 0.f;
   long n_jump_ = 0;

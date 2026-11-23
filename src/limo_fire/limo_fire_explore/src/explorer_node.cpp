@@ -458,6 +458,7 @@ class ExplorerNode : public rclcpp::Node {
     watchdog_ = create_wall_timer(std::chrono::milliseconds(50), [this] { check_inputs(); });
     if (pitch_check_deg_ > 0.0) pitch_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { check_pitch(); });
     tf_retry_ = create_wall_timer(std::chrono::milliseconds(5), [this] { try_scans(); });   // 장 시각 TF 를 기다리는 장 (막지 않고 5 ms 마다)
+    tf_retry_->cancel();   // 기다리는 장이 있을 때만 돎 (on_scan 이 켜고 try_scans 가 줄을 비우면 끔) — 늘 돌면 초당 200 번 실행기를 깨움 (2026-11-23 CPU)
     if (enabled_ && require_rc_) {   // 켠 채로 띄워도 리모컨 오토를 한 번 본 뒤에만
       enabled_ = false;
       RCLCPP_WARN(get_logger(), "enabled:=true 지만 리모컨 오토를 아직 못 봄 — /explore/enable true 로 켤 것");
@@ -1009,6 +1010,7 @@ class ExplorerNode : public rclcpp::Node {
       scans_.pop_front();
       head_t_ = std::chrono::steady_clock::now();
     }
+    if (tf_retry_ && tf_retry_->is_canceled()) tf_retry_->reset();
     try_scans();
   }
   void try_scans() {
@@ -1109,6 +1111,7 @@ class ExplorerNode : public rclcpp::Node {
       on_scan_tf(p.scan, T);
       odom_ = o; imu_ = i; depth_ = d; info_ = f;
     }
+    if (tf_retry_) tf_retry_->cancel();   // 줄이 빔 — 다음 장이 올 때까지 쉼
   }
   // ---- 걸음 하나 (장 한 장, 0.1 s) — 위에서 아래로: 감각 → 판 끝 → 깊이 → 위층 결정 → 아래층 추종 → 명령·상태 발행
   using clk = std::chrono::steady_clock;

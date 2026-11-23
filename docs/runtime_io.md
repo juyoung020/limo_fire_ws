@@ -211,6 +211,22 @@ ros2 launch limo_fire_explore app.launch.xml perception:=true camera_in_app:=tru
 
 (이 PC 는 TensorRT 가 없어 `object_detector` 없이 잼 — 로봇 값은 로봇에서. 결정은 앞·뒤가 같음: 같은 걸음에 같은 목표 칸 133400 · 179432 · 154847, 같은 명령)
 
+### CPU 줄이기 (2026-11-23) — 실물 입력 끊김(라이다·TF·오도메트리 0.3 s) 대응
+
+실물 Orin(6 코어) top: Cartographer 144 % · 카메라 72 % · RViz 67 % · 녹화 67 % · `/app` 61 % · EKF 33 %, load 9 — 바쁠 때 탐사가 "입력 끊김"으로 명령 0.
+PC 에서 실물 bag(`1103_M_drive1` · `1103_M_drive3` · `1116_fuel_rl_1` · `1104_M_cmd_mix`) 1x 재생으로 모듈마다 잼 (perf 가 막힌 PC 라 표본 프로파일러 — `LD_PRELOAD` SIGPROF 1 ms).
+
+| 모듈 | 바꾼 것 | PC 재생 결과 | 품질 확인 |
+|---|---|---|---|
+| 탐사 `/explore/explorer` | `RobotEnv::update_track_persist` 가 걸음마다 지도 512² 칸 전체를 여러 번(3×3 둘레 포함) 돌던 것을, 값이 0 이 아닐 수 있는 칸 사각형(로봇 지도 건드린 범위 · 라이다 맞은 칸 · 빔 지나간 칸 · 저장 지도 거름 바탕)만 | `/app` CPU 표본의 53 % 가 이 함수 → 10 %. 관측 시간(`obs`) 6.8 ~ 8.9 → 1.6 ~ 3.0 ms, 장→명령 지연 p50 7.5 ~ 11.2 → 3.0 ~ 4.7 ms, 노드 CPU s −27 ~ −41 % (같은 날 HEAD 빌드와 nav9 9 판) | 새 · 옛 판을 걸음마다 둘 다 돌려 결과 배열 비트 비교: 재생 7 개(탐사 · 주행 목표, map · odom 틀) 5 100 번 넘게 불러 다름 0 · nav9 판정 9 판 |
+| 탐사 | 장 시각 TF 기다림 5 ms 타이머를 기다리는 장이 있을 때만 | 실행기 헛깸 초당 200 → 0 (기다릴 때만) | 같음 |
+| Cartographer (`cartographer_2d.lua`) | `trajectory_publish_period` 30 ms → 0.5 s · 백그라운드 스레드 4 → 2 · 최적화 Ceres 스레드 7 → 2 | 평균 −8 ~ −21 %, 0.1 s 창 최대 1.3 ~ 3.5 → 1.1 ~ 2.1 코어 (최적화 때 코어를 다 잡지 않음) | 최종 궤적 · 지도: 같은 설정 반복끼리 차이 안 (drive1 · fuel 은 비트까지 같음) |
+| 카메라 (`orbbec_dabai_dc1.yaml`) | `tf_publish_rate` 10 → 0: 카메라 안 고정 프레임 4 개를 `/tf_static` 한 번으로 | `/tf` 98 → 88 장/s (bag 1116 기준) — 받는 노드 모두 덜 깸. PC 에서 EKF 차이는 잴 수 없을 만큼 작음 | 같은 값 (고정) |
+| 녹화 (`record.launch.xml`) | `storage:=mcap` 선택 더함 (기본 sqlite3 그대로 — 분석 스크립트가 .db3 를 읽음) | 녹화 CPU 7.3 → 5.1 % (3 번씩) | 같은 토픽 · 크기 233 → 227 MB |
+| EKF | 안 바꿈 — `print_diagnostics` 끄기는 CPU 차이 없음 | | |
+
+YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로봇에서. 측정 스크립트 · 결과는 저장소 밖 `limo_upper_keep/cpu_runs`, 보고 `limo_upper_keep/reports/cpu_opt.md`.
+
 ## 모듈별 입출력
 
 ### `limo_fire_base` — `/limo/limo_fire_base` (`src/limo_driver.cpp`, 설정 `limo_fire_bringup/config/limo_base.yaml`)
@@ -251,7 +267,7 @@ ros2 launch limo_fire_explore app.launch.xml perception:=true camera_in_app:=tru
 | 냄 | `/camera/color/camera_info` | `sensor_msgs/CameraInfo` | R / V | 30 Hz | 같음 |
 | 냄 | `/camera/depth/image_raw` | `sensor_msgs/Image` 16UC1 mm, 컬러에 정렬 640×480 (`depth_registration: true`) | R / V | 약 29 Hz | `camera_color_optical_frame` |
 | 냄 | `/camera/depth/camera_info` | `sensor_msgs/CameraInfo` (fx 489.39 = 컬러) | R / V | 30 Hz | 같음 |
-| 냄 | TF `camera_link → camera_{color,depth}_frame → _optical_frame` | `publish_tf: true` | | | |
+| 냄 | TF `camera_link → camera_{color,depth}_frame → _optical_frame` | `publish_tf: true` | `/tf_static` (TL, 켤 때 한 번 — `tf_publish_rate: 0`, 2026-11-23 전에는 `/tf` 10 Hz) | | |
 
 ### EKF · Cartographer (외부 코드)
 

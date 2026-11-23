@@ -51,7 +51,10 @@
     ir_exposure: -1
     ir_gain: -1
     publish_tf: true
-    tf_publish_rate: 10.0
+    # 0 (2026-11-23 CPU): 카메라 안 프레임 4 개(camera_link → color·depth → optical)는 고정값이라 /tf_static 에 한 번만 (드라이버 publishStaticTransforms —
+    # tf_publish_rate > 0 이면 따로 스레드가 같은 값을 /tf 로 초당 10 번 다시 냄). 실물 bag 1116 의 /tf 98 장/s 중 10 장/s 가 이것이었고,
+    # /tf 를 받는 노드(EKF·Cartographer·탐사·물체 지도·Nav2·RViz·녹화)가 장마다 깨어 풀어 봄
+    tf_publish_rate: 0.0
     ir_info_url: ""
     color_info_url: ""
     log_level: none
