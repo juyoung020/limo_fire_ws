@@ -33,7 +33,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 | IMU | 빛을 안 써서 영향 없음 | **씀** — 방향(EKF), 부딪힘 감지 |
 | 2D 라이다 YDLIDAR T-mini Plus | 연기 입자에 반사돼 거리가 틀어짐 | 안 씀 |
 | 깊이·컬러 카메라 Orbbec Dabai DC1 | 보이는 빛·적외선 패턴이 연기에 가림 | 안 씀 |
-| 초음파 HC-SR04 × 2 (앞 범퍼 아래 좌우 ±10°) | 빛이 아니라 소리라 덜 막힐 것으로 본다(잠정 — Starr & Lattimer 2014 시험 대상에 초음파 센서 2 종이 있으나 결과 수치는 원문 확인 필요, 열기·기류 영향도 확인 필요) | **씀** — 장애물·감속, `smoke_localization: wall` 이면 위치 보정도. 시뮬엔 있음, 실물은 장착 전([limo_fire_esp32_bridge](../limo_fire_esp32_bridge/README.md)) |
+| 초음파 HC-SR04 × 2 (앞 범퍼 아래 좌우 ±10°) | 빛이 아니라 소리라 덜 막힐 것으로 본다(잠정 — Starr & Lattimer 2014 시험 대상에 초음파 센서 2 종이 있으나 결과 수치는 원문 확인 필요, 열기·기류 영향도 확인 필요) | **씀** — 위치 보정(`wall`, 기본)·지도에 없는 장애물(갱신 지도)·감속. 시뮬·실물 같은 토픽([limo_fire_esp32_bridge](../limo_fire_esp32_bridge/README.md)) |
 | 레이더·열화상 | — | 아직 안 달아서 다루지 않음 (부품 대기, [spec.md](../../../docs/spec.md#연기-모드)) |
 
 근거: Starr & Lattimer, "Evaluation of Navigation Sensors in Fire Smoke Environments", *Fire Technology* 50, 2014
@@ -48,23 +48,38 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 
 | 할 일 | 평상시 | 연기 모드 |
 |---|---|---|
-| `map → odom` TF | AMCL 자세(`/amcl_pose`)로 계산해 냄 | `hold`: 들어갈 때 값을 붙잡아 냄 → 위치는 EKF(바퀴 + IMU) 만 따라감 · `wall`: `hold` 에 더해 초음파 메아리를 저장 지도의 벽에 맞춰 조금씩 고침(아래) |
+| `map → odom` TF | AMCL 자세(`/amcl_pose`)로 계산해 냄 | `wall`(기본): 들어갈 때 값을 붙잡고 위치는 EKF(바퀴 + IMU)를 따라가며, 초음파 메아리를 저장 지도의 벽에 맞춰 조금씩 고침 — 초음파가 끊기거나 지도와 안 맞으면 고치기를 쉼(아래) · `hold`: 고치지 않음 |
 | AMCL 이 받는 스캔 `scan_localization` | `/scan` 그대로 | 끊음 |
-| 장애물 지도가 받는 라이다 `scan_obstacles` | `/scan` 그대로 | 저장 지도에서 광선을 쏜 **가상 스캔** — 지도의 벽만 남고 연기가 찍은 가짜 장애물은 지워짐 |
+| 장애물 지도가 받는 라이다 `scan_obstacles` | `/scan` 그대로 | 갱신 지도에서 광선을 쏜 **가상 스캔** — 지도의 벽 + 초음파로 찾은 장애물만 남고 연기가 찍은 가짜 장애물은 지워짐 |
 | 최고 속도 (`speed_limit`) | 한도 없음 | 0.70 m/s, 앞 초음파가 **지도에 없는 것**을 0.6 m 안에 보면 0.08 m/s (`slow.*`, 잠정 — 지도에 있는 벽에는 안 늦춤, 0.3 m 안이면 늘) |
-| 지도에 없는 장애물 | — | 초음파가 지도보다 가까이 잰 곳을 기억해 가상 스캔에 넣고(`sonar_obstacles.*`), 원뿔 안 빈 곳은 지움. 연기 모드를 나오면 지움 |
+| 지도에 없는 장애물 | 장애물 지도엔 안 넣음(라이다가 봄), 갱신 지도는 남아 있음 | 초음파가 지도보다 가까이 잰 곳을 **갱신 지도**(`smoke_mode/map`)에 더해 가상 스캔에 넣고(`sonar_obstacles.*`), 원뿔 안 빈 곳은 지움. 나와도 남음(아래) |
 | 추정 자세 `smoke_mode/pose` | — | 자세 + 이동·회전에 비례해 커지는 불확실성 |
 | 부딪힘 `smoke_mode/bump` | — | IMU 수평 가속도가 4 m/s² (잠정) 넘으면 그 지도 위치 |
+| 상태 `smoke_mode/status` (`limo_fire_msgs/SmokeStatus`) | 꺼짐·더한 칸 수 | 켜짐·위치 방식·벽 맞추기 쉼과 까닭·더한 칸 수 (바뀔 때 + 1 Hz, transient local) |
 
-- 연기 속 위치 방식 `smoke_localization`(`config/smoke_mode.yaml`, 기본 `hold`) — `hold` · `wall`. 연기 모드가 꺼져 있을 때만 바꿀 수 있다: `ros2 param set /smoke_mode smoke_localization wall`.
+- 연기 속 위치 방식 `smoke_localization`(`config/smoke_mode.yaml`, 기본 `wall` — 2026-11-23 `hold` 에서 바꿈) — `wall` · `hold`. 연기 모드가 꺼져 있을 때만 바꿀 수 있다: `ros2 param set /smoke_mode smoke_localization hold`.
 - `wall`(초음파 벽 맞추기, `include/limo_fire_navigation/sonar_wall.hpp`, 값은 `config/smoke_mode.yaml` `wall.*`):
-  최근 4 초 메아리를 각각 그 시각 odom 자세와 함께 모아, 2 Hz 로 **지금 추정 근처에서만** 저장 지도 벽 면에 맞춘다(점-면 가우스-뉴턴).
+  최근 2.5 초 메아리를 각각 그 시각 odom 자세와 함께 모아, 2 Hz 로 **지금 추정 근처에서만** 저장 지도 벽 면에 맞춘다(점-면 가우스-뉴턴).
   - 메아리마다 지금 추정에서 "보여야 할 거리"를 지도로 구하고, 잰 거리와 0.25 m 넘게 다르면 버린다 — 지도에 없는 물체·다른 벽.
   - 고침은 보인 벽에 **수직인 방향만** 정보가 있다. 긴 복도를 따라가는 방향은 그대로 둔다 → 지도 전체에서 다시 찾는 AMCL 처럼 비슷한 복도의 엉뚱한 자리로 뛰지 않는다.
   - 추정 불확실성을 같이 든다: 움직인 만큼 커지고(`q_xy`·`q_yaw`) 맞출 때마다 줄어든다. 이것이 사전이라 지도와 조금 다른 물체가
     같은 쪽으로 계속 당겨도 추정이 끝없이 밀려가지 않는다. 한 번에 0.1 m · 0.05 rad 넘게 고치지 않는다.
-  - 맞추기마다 `smoke_mode/wall_fix`(`std_msgs/Float64MultiArray`: 쓴 메아리 · 모은 메아리 · 고치기 전·후 잔차 · dx · dy · dyaw · 고쳤나 · 정보 · 사전 σ)를 낸다.
-- 초음파는 장애물 지도(전역·지역)의 `range_layer`(`nav2_costmap_2d::RangeSensorLayer`, 확률로 찍고 지움)로도 들어간다 — 연기 속 지도에 없는 장애물(4 단계).
+  - 찾은 고침의 30 %(`blend`)씩 옮긴다 — 한 번에 다 옮기면 경로가 옆으로 튀어 좁은 곳에서 멈칫했다(benchmarks 결과 11).
+  - 맞추기마다 `smoke_mode/wall_fix`(`std_msgs/Float64MultiArray`: 쓴 메아리 · 모은 메아리 · 고치기 전·후 잔차 · dx · dy · dyaw · 고쳤나 · 정보 · 사전 σ · 쉬는 중)를 낸다.
+- **벽 맞추기 쉼** (`include/limo_fire_navigation/wall_health.hpp`, 값은 `wall.health.*`, 모두 잠정): 이상하면 고치기를 쉬고 바퀴 + IMU 만으로(= `hold`) 가다가 괜찮아지면 다시 고친다.
+  위치를 완전히 잃었을 때 지도 전체에서 다시 찾지는 않는다(그건 연기 모드를 나와 AMCL 이 한다).
+  - 끊김: 초음파 토픽이 1 s 넘게 하나도 안 오면 바로 쉰다. 메아리 없음(+inf)은 온 것이다 — 빈 곳은 이상이 아니다.
+  - 안 맞음: 맞추기에 쓴 메아리가 모은 것의 30 % 밑이거나, 고친 뒤 잔차가 0.10 m 넘거나, 고친 뒤가 더 나쁜 틱이 4 번(2 s) 이어지면 쉰다.
+  - 너무 큼: 5 s 동안 고친 양의 합이 0.20 m · 0.10 rad 를 넘을 고침은 적용하기 전에 막고 쉰다(지도와 다른 물체에 한쪽으로 끌려가지 않게).
+  - 벽이 가까이 없어 메아리가 모자란 틱은 세지 않는다. 쉬는 동안에도 맞추기는 계산만 하고, 좋은 틱이 6 번(3 s) 이어지면 다시 고친다.
+  - 쉬면 WARN 로그·`smoke_mode/status`(패널 주황 글), 나올 때 쉰 횟수·시간을 로그에. `nav_benchmark` 보고서에도 적힌다.
+- **갱신 지도** (`include/limo_fire_navigation/sonar_memory.hpp`): 저장 지도 + 초음파로 찾은 장애물을 `smoke_mode/map`(OccupancyGrid, transient local, 바뀌면 1 s 마다)으로 낸다. 운용 화면 "연기 갱신 지도".
+  - 연기 모드에서 나와도, 다시 들어가도 이어 쓴다. 다른 저장 지도(`/map`)를 받으면 새로 시작한다. 지우기: `ros2 service call /smoke_mode/clear_map std_srvs/srv/Trigger`.
+  - 연기 모드 밖에서는 장애물 지도에 넣지 않는다 — 라이다가 더 정확하고, 연기 속 위치가 틀어진 채 찍힌 칸이 문을 막을 수 있어서.
+  - 저장: 패널 "갱신 지도 저장" 또는 `ros2 service call /smoke_mode/save_map std_srvs/srv/Trigger` → `<smoke_map_dir>/<원본 이름>_smoke_<날짜_시각>.yaml`·`.pgm`
+    (`navigation.launch.xml smoke_map_dir`, 기본 `~/limo_fire_maps`; Nav2 `map_saver` 가 씀). 원본은 덮어쓰지 않고, 같은 이름이 있으면 `_2`·`_3` 을 붙인다.
+    다음 주행에 쓰려면 `map:=<저장한 yaml>`.
+- 초음파는 Nav2 초음파 층(`range_layer`)을 쓰지 않는다 — 원뿔을 호로 찍어 상자 옆 통로를 막았다(2026-11-20). 장애물은 위 갱신 지도로만 들어간다.
 - `map → odom` 은 이 노드 하나만 낸다. 그래서 AMCL 은 `tf_broadcast: false` 다(`nav2_params.yaml`).
 - 들어갈 때·나올 때 장애물 지도를 비운다(연기 전·후의 라이다 흔적을 지움).
 - 나올 때 지금 추정 자세를 쌓인 불확실성과 함께 `/initialpose` 로 AMCL 에 넘긴다. AMCL 은 다시 들어오는 라이다로 그 근처에서 맞춘다.
@@ -73,7 +88,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 
 ### 한계
 
-- 라이다·카메라가 없으니 새 장애물(쓰러진 물건, 사람)은 초음파로만 본다. 초음파가 없으면 장애물 지도에는 저장 지도의 벽만 있어 부딪힌 뒤에야 IMU 로 안다. 초음파를 켜도 시뮬 상자에 3 판 중 1 판은 닿았다.
+- 라이다·카메라가 없으니 새 장애물(쓰러진 물건, 사람)은 초음파로만 본다. 초음파가 없으면 장애물 지도에는 저장 지도의 벽만 있어 부딪힌 뒤에야 IMU 로 안다. 시뮬 상자 시험은 닿음 0 이지만 멀리(1.6 m)서 만난 상자 앞에서 약 15 % 포기했다(benchmarks 결과 11).
 - 위치는 이동할수록 흐려진다. 오차가 얼마나 빨리 커지는지는 바퀴 오도메트리 주행 시험(1 m 직진·360° 회전, hardware.md "확인할 것") 뒤에 `drift.*` 를 맞춘다.
 - 연기를 스스로 알아채지 않는다. 켜고 끄기는 서비스로 한다(시연 버튼, 나중에 BT).
 - 잠정 값(`config/smoke_mode.yaml`): 속도 한도, 불확실성 계수, 부딪힘 문턱. 메카넘 바퀴 주행 진동을 재서 부딪힘 문턱을 다시 정한다.
@@ -88,7 +103,10 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 - 2026-11-06 ~ 11-13 (로봇 Jetson, 거리 −3 % · 초음파 켬): `hold` 는 초음파 3 개·2 개 모두 네 맵 다 끝까지 갔다(추정 오차 최대 0.34 m). 지도에 없는 상자:
   초음파 끔 3/3 닿음 → 켬(장애물 지도) 1/3(3 개), 2 개는 0/3 이나 간격 2 cm 안팎. 물체가 있어도 메아리가 없는 때가 2 개 배치에서 45~50 % → [benchmarks 결과 2·3·5](../../../docs/benchmarks/README.md).
 - 2026-11-15 (데스크톱, Jazzy + Webots R2025a, 거리 −3 %): 새 `wall` 이 네 맵 8 판 모두 끝까지 갔고 추정 오차 평균이 8 판 중 7 판에서 `hold` 보다 작았다 → [benchmarks 결과 7](../../../docs/benchmarks/README.md).
-  첫 판(불확실성 없이 매번 같은 사전)은 warehouse 에서 위치를 잃어(8/13, 2.26 m) 불확실성을 넣고 다시 쟀다. 시뮬 초음파 모델이 잠정이라 실물 확인 전까지 기본은 `hold`.
+  첫 판(불확실성 없이 매번 같은 사전)은 warehouse 에서 위치를 잃어(8/13, 2.26 m) 불확실성을 넣고 다시 쟀다. 시뮬 초음파 모델이 잠정이라 실물 확인 전까지 기본은 `hold` 로 뒀다(2026-11-23 `wall` 기본으로 바꿈 — 끊김·안 맞음에 쉬는 검사를 넣고).
+- 2026-11-23 (이 PC Docker Humble, 노드만): 벽 맞추기 쉼·갱신 지도 단위 시험(`test_wall_health` 13·`test_sonar_memory` 9) 통과, 빌드 경고 0.
+  map_server + map_saver + 고정 TF + 가짜 초음파로 켜기 → 상태 `wall`·쉼 없음·더한 칸 6 → 초음파를 끊자 "초음파 끊김" 으로 쉼 → 나와도 6 칸 유지 →
+  `save_map` 이 `map_smoke_<날짜_시각>.yaml/.pgm` 을 따로 씀(원본 그대로) → `clear_map` 으로 0. **Webots 주행 비교(쉼 있는 `wall` vs 없는 `wall` vs `hold`)는 아직**.
 - **아직 안 함**: 실물 주행, 실물 수준 오도메트리 오차에서의 측정.
 
 ## 깊이 장애물 층

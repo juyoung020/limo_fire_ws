@@ -18,6 +18,7 @@
   <depend>nav_msgs</depend>
   <depend>sensor_msgs</depend>
   <depend>rviz_2d_overlay_msgs</depend>
+  <depend>limo_fire_msgs</depend>
   <depend>qtbase5-dev</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

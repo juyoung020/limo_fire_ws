@@ -24,6 +24,7 @@
   <depend>vision_msgs</depend>
   <depend>limo_fire_explore</depend>
   <depend>ament_index_cpp</depend>
+  <depend>limo_fire_msgs</depend>
   <depend>limo_fire_perception</depend>
 
   <test_depend>ament_cmake_gtest</test_depend>

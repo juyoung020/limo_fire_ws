@@ -8,6 +8,7 @@ sonar_sim:
     input_prefix: /sim/ultrasonic/           # Webots 드라이버 (limo_webots.urdf)
     output_prefix: /ultrasonic/              # 실물 다리와 같은 토픽
     dead: [false, false]                     # 센서 고장 흉내 (늘 메아리 없음)
+    mute: false                              # 실행 중 true 면 아무것도 안 냄 (선 빠짐 흉내: ros2 param set /sonar_sim mute true)
     field_of_view: 0.2618                    # 15°, HC-SR04 데이터시트 — 다리와 같은 값
     min_range: 0.02                          # 데이터시트 2 cm — 다리와 같은 값
     max_range: 4.0                           # 데이터시트 400 cm — 다리와 같은 값

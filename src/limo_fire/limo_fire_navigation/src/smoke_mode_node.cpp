@@ -10,14 +10,22 @@
 //     scan_obstacles (costmap): 평상시 /scan 그대로, 연기에선 저장 지도에서 광선을 쏜 가상 스캔
 //       → 장애물 지도에는 저장 지도의 벽만 남고, 연기가 찍은 가짜 장애물은 지워진다.
 //   연기 모드 속도 한도 (Nav2 speed_limit), 연기 속 추정 자세 + 쌓인 불확실성, IMU 충격(부딪힘) 알림.
+//   연기 속 위치 (smoke_localization, 기본 wall): 바퀴 + IMU(EKF) 위에 초음파 메아리를 저장 지도 벽에 맞춰 map → odom 을 조금씩 고친다.
+//     초음파가 끊기거나 지도와 안 맞으면 고치기를 쉬고(바퀴 + IMU 만) 괜찮아지면 다시 고친다 (wall_health.hpp).
+//   갱신 지도: 초음파로 찾은 지도에 없는 장애물을 저장 지도에 더해(sonar_memory.hpp) smoke_mode/map 으로 낸다.
+//     연기 모드에서 나와도 유지, smoke_mode/clear_map 으로 지움, smoke_mode/save_map 으로 원본과 다른 파일에 저장(Nav2 map_saver).
+//     연기 모드 밖에서는 장애물 지도에 넣지 않는다(라이다가 본다).
 //
-// 켜고 끄기: 서비스 smoke_mode/set (std_srvs/SetBool). 상태는 smoke_mode/active (std_msgs/Bool, 마지막 값 유지).
+// 켜고 끄기: 서비스 smoke_mode/set (std_srvs/SetBool). 상태는 smoke_mode/active (std_msgs/Bool, 마지막 값 유지)·
+// smoke_mode/status (limo_fire_msgs/SmokeStatus: 위치 방식·벽 맞추기 쉼·더한 칸 수).
 // 나올 때 지금 추정 자세를 쌓인 불확실성과 함께 /initialpose 로 AMCL 에 넘겨 다시 맞추게 한다.
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <ctime>
 #include <deque>
+#include <filesystem>
 #include <functional>
 #include <vector>
 #include <limits>
@@ -28,10 +36,14 @@
 #include "geometry_msgs/msg/point_stamped.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
+#include "limo_fire_msgs/msg/smoke_status.hpp"
 #include "limo_fire_navigation/map_raycast.hpp"
+#include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/sonar_wall.hpp"
+#include "limo_fire_navigation/wall_health.hpp"
 #include "nav2_msgs/msg/speed_limit.hpp"
 #include "nav2_msgs/srv/clear_entire_costmap.hpp"
+#include "nav2_msgs/srv/save_map.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "rclcpp/create_timer.hpp"
 #include "rclcpp/rclcpp.hpp"
@@ -41,6 +53,7 @@
 #include "std_msgs/msg/bool.hpp"
 #include "std_msgs/msg/float64_multi_array.hpp"
 #include "std_srvs/srv/set_bool.hpp"
+#include "std_srvs/srv/trigger.hpp"
 #include "tf2/LinearMath/Quaternion.h"
 #include "tf2/LinearMath/Transform.h"
 #include "tf2/utils.h"
@@ -98,11 +111,11 @@ class SmokeModeNode : public rclcpp::Node {
     // wall = 최근 window 초 초음파 메아리를 저장 지도 벽에 맞춰 map → odom 을 조금씩 고친다 (sonar_wall.hpp, AMCL 안 씀)
     wall_topics_ = declare_parameter<std::vector<std::string>>(
         "wall.range_topics", {"/ultrasonic/front_left", "/ultrasonic/front_right"});
-    wall_window_ = declare_parameter<double>("wall.window", 4.0);
+    wall_window_ = declare_parameter<double>("wall.window", 2.5);
     wall_rate_ = declare_parameter<double>("wall.rate", 2.0);
     wall_min_hits_ = declare_parameter<int>("wall.min_hits", 8);
     wall_max_hits_ = declare_parameter<int>("wall.max_hits", 80);
-    wall_blend_ = declare_parameter<double>("wall.blend", 0.5);
+    wall_blend_ = declare_parameter<double>("wall.blend", 0.3);
     wall_echo_ratio_ = declare_parameter<double>("wall.echo_max_ratio", 0.95);
     wall_dist_cap_ = declare_parameter<double>("wall.dist_cap", 1.0);
     wp_.rays = declare_parameter<int>("wall.rays", wp_.rays);
@@ -126,26 +139,48 @@ class SmokeModeNode : public rclcpp::Node {
         wall_q_yaw_ < 0.0 || wp_.max_step_xy <= 0.0 ||
         wp_.max_step_yaw <= 0.0 || wp_.iterations < 1)
       throw std::invalid_argument("smoke_mode: wall.* 파라미터 확인 (blend·echo_max_ratio 는 (0, 1])");
-    // 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그린 지도로 가상 스캔을 만든다
-    // (초음파는 앞면만 봐서, 그대로면 지나가며 옆·뒤 모서리를 스친다 — 2026-11-20 상자 시험). 연기 모드 동안만 기억
+    // 벽 맞추기 건강 검사: 초음파 끊김·지도와 안 맞음·너무 큰 고침이면 고치기를 쉰다 (wall_health.hpp)
+    HealthParams hp;
+    hp.enabled = declare_parameter<bool>("wall.health.enabled", hp.enabled);
+    hp.stale_s = declare_parameter<double>("wall.health.stale_s", hp.stale_s);
+    hp.min_inlier_ratio = declare_parameter<double>("wall.health.min_inlier_ratio", hp.min_inlier_ratio);
+    hp.max_rms = declare_parameter<double>("wall.health.max_rms", hp.max_rms);
+    hp.bad_ticks = declare_parameter<int>("wall.health.bad_ticks", hp.bad_ticks);
+    hp.good_ticks = declare_parameter<int>("wall.health.good_ticks", hp.good_ticks);
+    hp.jump_window = declare_parameter<double>("wall.health.jump_window", hp.jump_window);
+    hp.max_shift_xy = declare_parameter<double>("wall.health.max_shift_xy", hp.max_shift_xy);
+    hp.max_shift_yaw = declare_parameter<double>("wall.health.max_shift_yaw", hp.max_shift_yaw);
+    if (hp.stale_s <= 0.0 || hp.min_inlier_ratio < 0.0 || hp.min_inlier_ratio > 1.0 || hp.max_rms <= 0.0 || hp.bad_ticks < 1 ||
+        hp.good_ticks < 1 || hp.jump_window <= 0.0 || hp.max_shift_xy <= 0.0 || hp.max_shift_yaw <= 0.0)
+      throw std::invalid_argument("smoke_mode: wall.health.* 파라미터 확인 (min_inlier_ratio 는 [0, 1])");
+    health_ = WallHealth(hp);
+    // 지도에 없는 장애물 기억 → 갱신 지도 (sonar_memory.hpp). 초음파는 앞면만 봐서 두께 depth 만큼 덧그린다
     obs_enabled_ = declare_parameter<bool>("sonar_obstacles.enabled", true);
-    obs_min_gap_ = declare_parameter<double>("sonar_obstacles.min_gap", 0.25);
-    obs_max_range_ = declare_parameter<double>("sonar_obstacles.max_range", 1.5);
-    obs_depth_ = declare_parameter<double>("sonar_obstacles.depth", 0.3);
-    obs_min_hits_ = declare_parameter<int>("sonar_obstacles.min_hits", 2);
-    // 빈 곳 지우기: 메아리 거리 r 이면 원뿔 안 r − carve_margin 까지는 비어 있다 → 그 칸의 찍힌 수를 줄이고, min_hits 밑이면 장애물에서 뺀다.
-    // 없으면 원뿔 폭 때문에 옆으로 밀려 찍힌 가짜 장애물이 연기 모드 끝까지 남아 통로를 막았다(2026-11-20, 0.7 m/s 상자 시험 "no valid path")
-    obs_carve_margin_ = declare_parameter<double>("sonar_obstacles.carve_margin", 0.1);
-    // 이보다 가까운 메아리는 지도에 있는 벽이어도 찍는다: 연기 속 위치가 틀어지면(실물 바퀴 + IMU) 지도 벽이 실제와 어긋나
-    // 가상 스캔만 믿고 실제 벽에 닿았다(2026-11-20 실물). 가까이 잰 것은 위치 오차와 상관없이 로봇에 대해 맞다
-    obs_always_within_ = declare_parameter<double>("sonar_obstacles.always_within", 0.5);
+    MemoryParams mp;
+    mp.min_gap = declare_parameter<double>("sonar_obstacles.min_gap", mp.min_gap);
+    mp.max_range = declare_parameter<double>("sonar_obstacles.max_range", mp.max_range);
+    mp.depth = declare_parameter<double>("sonar_obstacles.depth", mp.depth);
+    mp.min_hits = declare_parameter<int>("sonar_obstacles.min_hits", mp.min_hits);
+    mp.carve_margin = declare_parameter<double>("sonar_obstacles.carve_margin", mp.carve_margin);
+    mp.always_within = declare_parameter<double>("sonar_obstacles.always_within", mp.always_within);
+    mp.rays = wp_.rays;
     // 메아리 시각의 TF 가 아직 없을 때 가장 최근 TF 를 쓸 수 있는 시각 차 (실물: 다리가 받은 시각이 EKF TF 보다 앞섬)
     echo_tf_tolerance_ = declare_parameter<double>("echo_tf_tolerance", 0.3);
-    if (obs_carve_margin_ < 0.0 || echo_tf_tolerance_ < 0.0)
-      throw std::invalid_argument("smoke_mode: sonar_obstacles.carve_margin·echo_tf_tolerance 는 0 이상");
-    if (obs_min_gap_ <= 0.0 || obs_max_range_ <= 0.0 || obs_depth_ < 0.0 || obs_min_hits_ < 1 || obs_min_hits_ > 255)
+    if (mp.carve_margin < 0.0 || echo_tf_tolerance_ < 0.0 || mp.always_within < 0.0)
+      throw std::invalid_argument("smoke_mode: sonar_obstacles.carve_margin·always_within·echo_tf_tolerance 는 0 이상");
+    if (mp.min_gap <= 0.0 || mp.max_range <= 0.0 || mp.depth < 0.0 || mp.min_hits < 1 || mp.min_hits > 255)
       throw std::invalid_argument("smoke_mode: sonar_obstacles.* 파라미터 확인");
-    localization_ = declare_parameter<std::string>("smoke_localization", "hold");
+    memory_ = ObstacleMemory(mp);
+    // 갱신 지도 발행·저장: map_yaml = 지금 쓰는 저장 지도(launch 가 넣음, 저장 이름의 앞부분·원본 덮어쓰기 막기), save_dir = 저장 폴더
+    map_yaml_ = declare_parameter<std::string>("updated_map.map_yaml", "");
+    save_dir_ = declare_parameter<std::string>("updated_map.save_dir", "");
+    map_period_ = declare_parameter<double>("updated_map.publish_period", 1.0);
+    save_free_ = declare_parameter<double>("updated_map.free_thresh", 0.25);
+    save_occ_ = declare_parameter<double>("updated_map.occupied_thresh", 0.65);
+    save_timeout_ = declare_parameter<double>("updated_map.save_timeout", 10.0);
+    if (map_period_ <= 0.0 || save_free_ <= 0.0 || save_occ_ <= save_free_ || save_occ_ >= 1.0 || save_timeout_ <= 0.0)
+      throw std::invalid_argument("smoke_mode: updated_map.* 파라미터 확인 (0 < free_thresh < occupied_thresh < 1)");
+    localization_ = declare_parameter<std::string>("smoke_localization", "wall");
     if (!valid_localization(localization_))
       throw std::invalid_argument("smoke_mode: smoke_localization 은 hold 또는 wall");
     param_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& ps) {
@@ -156,7 +191,7 @@ class SmokeModeNode : public rclcpp::Node {
         const std::string v = p.get_type() == rclcpp::ParameterType::PARAMETER_STRING ? p.as_string() : "";
         if (smoke_) { r.successful = false; r.reason = "연기 모드 중에는 바꿀 수 없음"; }
         else if (!valid_localization(v)) { r.successful = false; r.reason = "hold 또는 wall"; }
-        else localization_ = v;
+        else localization_ = v;   // smoke_mode/status 에는 다음 1 Hz 에 반영
       }
       return r;
     });
@@ -194,11 +229,18 @@ class SmokeModeNode : public rclcpp::Node {
             }
           }));
     }
-    for (const auto& t : wall_topics_) {
+    // 토픽마다 마지막으로 받은 시각(노드 시계) — 메아리 없음(+inf)도 받은 것. 벽 맞추기 건강 검사의 끊김 판단
+    last_rx_.assign(wall_topics_.size(), std::nullopt);
+    for (size_t k = 0; k < wall_topics_.size(); ++k) {
       range_subs_.push_back(create_subscription<sensor_msgs::msg::Range>(
-          t, rclcpp::SensorDataQoS(), std::bind(&SmokeModeNode::on_range, this, _1)));
+          wall_topics_[k], rclcpp::SensorDataQoS(), [this, k](sensor_msgs::msg::Range::SharedPtr m) {
+            last_rx_[k] = now();
+            on_range(m);
+          }));
     }
     wall_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/wall_fix", 10);
+    status_pub_ = create_publisher<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched);
+    smoke_map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched);
     imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
         "imu", rclcpp::SensorDataQoS(), std::bind(&SmokeModeNode::on_imu, this, _1));
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
@@ -216,6 +258,14 @@ class SmokeModeNode : public rclcpp::Node {
 
     set_srv_ = create_service<std_srvs::srv::SetBool>(
         "smoke_mode/set", std::bind(&SmokeModeNode::on_set, this, _1, _2));
+    clear_map_srv_ = create_service<std_srvs::srv::Trigger>(
+        "smoke_mode/clear_map", std::bind(&SmokeModeNode::on_clear_map, this, _1, _2));
+    // 저장은 map_saver 의 답을 기다려야 해서 답을 미뤄 보낸다 (콜백 안에서 기다리면 노드가 멈춘다)
+    save_map_srv_ = create_service<std_srvs::srv::Trigger>(
+        "smoke_mode/save_map", [this](std::shared_ptr<rclcpp::Service<std_srvs::srv::Trigger>> srv,
+                                      std::shared_ptr<rmw_request_id_t> id,
+                                      std::shared_ptr<std_srvs::srv::Trigger::Request>) { on_save_map(srv, id); });
+    map_saver_ = create_client<nav2_msgs::srv::SaveMap>("map_saver/save_map");
 
     // 노드 시계(use_sim_time 이면 시뮬 시간)로 돈다 — 시뮬을 실시간보다 빠르게(Webots fast) 돌려도 주기가 시뮬 기준으로 같다
     const auto every = [this](double s, std::function<void()> f) {
@@ -223,10 +273,18 @@ class SmokeModeNode : public rclcpp::Node {
     };
     tf_timer_ = every(1.0 / tf_rate_, [this] { on_tf_tick(); });
     scan_timer_ = every(1.0 / scan_rate_, [this] { on_scan_tick(); });
-    speed_timer_ = every(1.0, [this] { publish_speed_limit(); });
+    speed_timer_ = every(1.0, [this] {
+      publish_speed_limit();
+      publish_status();
+    });
     wall_timer_ = every(1.0 / wall_rate_, [this] { on_wall_tick(); });
+    // 갱신 지도는 바뀌었을 때만, 이 주기로 묶어 낸다 (메아리마다 내면 지도 전체를 초당 수십 번 보냄)
+    map_timer_ = every(map_period_, [this] {
+      if (map_dirty_) publish_smoke_map();
+    });
 
     publish_active();
+    publish_status();
     RCLCPP_INFO(get_logger(), "연기 모드 준비 (map → odom 발행: %s)", publish_map_odom_ ? "예" : "아니오, SLAM 이 냄");
   }
 
@@ -277,17 +335,18 @@ class SmokeModeNode : public rclcpp::Node {
     dist_m_ = 0.0;
     turn_rad_ = 0.0;
     echoes_.clear();
-    if (grid_) {
-      obs_grid_ = *grid_;
-      obs_count_.assign(grid_->data.size(), 0);
-    }
-    obs_cells_ = 0;
+    // 갱신 지도(초음파로 더한 칸)는 지우지 않는다 — 앞서 연기 모드에서 찾은 장애물을 이어 쓴다. 지우기는 smoke_mode/clear_map
     wall_tried_ = wall_applied_ = 0;
+    fallback_count_ = 0;
+    fallback_time_ = 0.0;
+    fallback_since_.reset();
+    health_.reset();
     reset_wall_cov();
     wall_last_ob_ = *ob;
     clear_costmaps();
     publish_active();
     publish_speed_limit();
+    publish_status();
     RCLCPP_WARN(get_logger(), "연기 모드 켬: 라이다·카메라를 쓰지 않고 %s, 속도 한도 %.2f m/s",
                 localization_ == "wall" ? "바퀴 + IMU + 초음파(벽 맞추기)로 위치를 잡음" : "바퀴 + IMU 로만 움직임",
                 speed_limit_);
@@ -300,13 +359,19 @@ class SmokeModeNode : public rclcpp::Node {
     const auto est = estimate(now());
     smoke_ = false;
     if (est) initialpose_pub_->publish(*est);
-    if (localization_ == "wall")
-      RCLCPP_INFO(get_logger(), "연기 속 초음파 벽 맞추기: %d 번 중 %d 번 고침", wall_tried_, wall_applied_);
-    if (obs_enabled_) RCLCPP_INFO(get_logger(), "연기 속 지도에 없는 장애물로 기억한 칸 %d 개 (나오며 지움)", obs_cells_);
-    obs_grid_.reset();
+    if (localization_ == "wall") {
+      if (fallback_since_) fallback_time_ += (now() - *fallback_since_).seconds();
+      fallback_since_.reset();
+      RCLCPP_INFO(get_logger(), "연기 속 초음파 벽 맞추기: %d 번 중 %d 번 고침, 쉼 %d 번 · %.1f s", wall_tried_, wall_applied_,
+                  fallback_count_, fallback_time_);
+    }
+    if (obs_enabled_)
+      RCLCPP_INFO(get_logger(), "초음파로 저장 지도에 더한 칸 %d 개 (smoke_mode/map 에 남김, 지우기는 smoke_mode/clear_map)",
+                  memory_.cells());
     clear_costmaps();
     publish_active();
     publish_speed_limit();
+    publish_status();
     RCLCPP_WARN(get_logger(), "평상시로 돌아옴: 연기 속 이동 %.1f m · 회전 %.1f rad, 추정 자세를 AMCL 에 넘김", dist_m_,
                 turn_rad_);
   }
@@ -355,7 +420,7 @@ class SmokeModeNode : public rclcpp::Node {
 
   // 메아리 하나를 그 시각 odom 에서 본 센서 자세와 함께 모은다. 메아리 없음(최대 거리 근처)은 버린다 — 비스듬한 벽은 메아리를 잃어 정보가 아니다
   void on_range(const sensor_msgs::msg::Range::SharedPtr m) {
-    const bool want_wall = localization_ == "wall", want_obs = obs_enabled_ && obs_grid_ && map_odom_;
+    const bool want_wall = localization_ == "wall", want_obs = obs_enabled_ && memory_.ready() && map_odom_;
     if (!smoke_ || (!want_wall && !want_obs)) return;
     const double r = m->range;
     if (!std::isfinite(r) || r <= m->min_range || r >= wall_echo_ratio_ * m->max_range) return;
@@ -363,8 +428,19 @@ class SmokeModeNode : public rclcpp::Node {
     const auto sensor = odom_sensor(*m, "버림");
     if (!sensor) return;
     const tf2::Transform& os = *sensor;
-    if (want_obs) mark_obstacle(*map_odom_ * os, r, m->field_of_view);
+    if (want_obs) {
+      const tf2::Transform ms = *map_odom_ * os;
+      if (memory_.add_echo(ms.getOrigin().x(), ms.getOrigin().y(), tf2::getYaw(ms.getRotation()), r, m->field_of_view))
+        map_dirty_ = true;
+    }
     if (want_wall) echoes_.push_back({t, os, r, m->field_of_view});
+  }
+
+  // 벽 맞추기 토픽 중 하나라도 stale_s 안에 왔나
+  bool sonar_fresh(const rclcpp::Time& t) const {
+    return std::any_of(last_rx_.begin(), last_rx_.end(), [&](const std::optional<rclcpp::Time>& r) {
+      return r && (t - *r).seconds() <= health_.params().stale_s;
+    });
   }
 
   // 메아리 시각의 odom → 센서 자세. 실물: ESP32 다리가 받은 시각으로 찍어 TF(EKF)보다 조금 앞설 수 있다 → 그 시각 TF 가 아직 없으면
@@ -395,16 +471,6 @@ class SmokeModeNode : public rclcpp::Node {
     return os;
   }
 
-  // 저장 지도로 보여야 할 거리: 원뿔(fov)에 편 광선 중 가장 가까운 벽, max_r 안에 없으면 +inf
-  double expected_range(double sx, double sy, double syaw, double fov, double max_r) const {
-    double r_exp = std::numeric_limits<double>::infinity();
-    for (int k = 0; k < wp_.rays; ++k) {
-      const double th = syaw + (wp_.rays == 1 ? 0.0 : -0.5 * fov + fov * k / (wp_.rays - 1));
-      r_exp = std::min(r_exp, cast(*grid_, sx, sy, th, 0.0, max_r, std::numeric_limits<double>::infinity()));
-    }
-    return r_exp;
-  }
-
   // 감속할 메아리인가 (slow.only_unmapped): 지도에 있는 벽이면 아니다. 연기 모드 밖·지도/자세를 모르면 그렇다고 본다(안전 쪽)
   bool unexpected_echo(const sensor_msgs::msg::Range& m) {
     if (!slow_only_unmapped_ || !smoke_ || !grid_ || !map_odom_) return true;
@@ -413,41 +479,25 @@ class SmokeModeNode : public rclcpp::Node {
     const auto os = odom_sensor(m, "감속(안전 쪽)");
     if (!os) return true;
     const tf2::Transform ms = *map_odom_ * *os;
-    const double r_exp = expected_range(ms.getOrigin().x(), ms.getOrigin().y(), tf2::getYaw(ms.getRotation()), m.field_of_view,
-                                        r + slow_map_gap_ + 0.1);
+    const double r_exp = expected_range(*grid_, ms.getOrigin().x(), ms.getOrigin().y(), tf2::getYaw(ms.getRotation()),
+                                        m.field_of_view, wp_.rays, r + slow_map_gap_ + 0.1);
     return r_exp - r > slow_map_gap_;
-  }
-
-  // 메아리 하나가 저장 지도로 보여야 할 거리(원뿔 광선 중 가장 가까운 벽)보다 min_gap 넘게 가까우면 지도에 없는 장애물:
-  // 가운데 광선의 잰 거리부터 depth 만큼 뒤까지 칸을 세고, min_hits 번 넘게 찍힌 칸을 가상 스캔용 지도에 벽으로 넣는다
-  void mark_obstacle(const tf2::Transform& ms, double r, double fov) {
-    const double sx = ms.getOrigin().x(), sy = ms.getOrigin().y(), syaw = tf2::getYaw(ms.getRotation());
-    carve_free(sx, sy, syaw, r, fov);
-    if (r > obs_max_range_) return;
-    const double r_exp = expected_range(sx, sy, syaw, fov, r + obs_min_gap_ + 0.1);
-    if (r_exp - r <= obs_min_gap_ && r > obs_always_within_) return;
-    const double ux = std::cos(syaw), uy = std::sin(syaw), step = 0.5 * grid_->resolution;
-    long last = -1;
-    for (double d = 0.0; d <= obs_depth_ + 1e-9; d += step) {
-      const long i = cell_index(*obs_grid_, sx + (r + d) * ux, sy + (r + d) * uy);
-      if (i < 0 || i == last) continue;
-      last = i;
-      auto& c = obs_count_[static_cast<size_t>(i)];
-      if (c < 255) ++c;
-      if (c == obs_min_hits_) {
-        obs_grid_->data[static_cast<size_t>(i)] = 100;
-        ++obs_cells_;
-      }
-    }
   }
 
   void on_wall_tick() {
     if (!smoke_ || localization_ != "wall" || !dist_ || !map_odom_) return;
     const rclcpp::Time t = now();
     while (!echoes_.empty() && (t - echoes_.front().stamp).seconds() > wall_window_) echoes_.pop_front();
-    if (static_cast<int>(echoes_.size()) < wall_min_hits_) return;
+    HealthTick tick;
+    tick.t = t.seconds();
+    tick.sonar_fresh = sonar_fresh(t);
+    tick.min_hits = wall_min_hits_;
+    tick.collected = static_cast<int>(echoes_.size());
     const auto ob = odom_base();
-    if (!ob) return;
+    if (tick.collected < wall_min_hits_ || !ob) {   // 벽이 가까이 없음(중립) — 끊김만 본다
+      judge(tick);
+      return;
+    }
     // 메아리가 max_hits 보다 많으면 창 전체에서 고르게 솎는다 (시간은 메아리 수에 비례)
     const size_t n = echoes_.size(), keep = std::min(n, static_cast<size_t>(wall_max_hits_));
     std::vector<SonarHit> hits;
@@ -488,15 +538,23 @@ class SmokeModeNode : public rclcpp::Node {
     if (ms > 500.0 / wall_rate_)   // 주기의 절반을 넘으면 TF·가상 스캔이 밀린다
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "초음파 벽 맞추기가 느림: 메아리 %zu 개 %.0f ms", hits.size(), ms);
     ++wall_tried_;
-    // 기록용: [쓴 메아리, 모은 메아리, 고치기 전 rms, 후 rms, dx, dy, dyaw, 고쳤나(1/0), 정보 작은 고윳값, 사전 σxy, 사전 σyaw]
+    const double k = wall_blend_;
+    tick.collected = static_cast<int>(hits.size());
+    tick.used = m.used;
+    tick.rms0 = m.rms0;
+    tick.rms = m.rms;
+    tick.dx = k * m.dx;
+    tick.dy = k * m.dy;
+    tick.dyaw = k * m.dyaw;
+    const bool apply = judge(tick);
+    // 기록용: [쓴 메아리, 모은 메아리, 고치기 전 rms, 후 rms, dx, dy, dyaw, 고쳤나(1/0), 정보 작은 고윳값, 사전 σxy, 사전 σyaw,
+    //          쉬는 중(1/0)]. dx·dy·dyaw 는 blend 곱하기 전
     std_msgs::msg::Float64MultiArray rec;
-    const bool apply = m.used >= wall_min_hits_ && m.rms <= m.rms0;
     rec.data = {static_cast<double>(m.used), static_cast<double>(hits.size()), m.rms0, m.rms, m.dx, m.dy, m.dyaw,
-                apply ? 1.0 : 0.0, m.info_min, prior_xy, prior_yaw};
+                apply ? 1.0 : 0.0, m.info_min, prior_xy, prior_yaw, health_.fallback() ? 1.0 : 0.0};
     wall_pub_->publish(rec);
     if (!apply) return;
     wall_cov_ = m.cov;
-    const double k = wall_blend_;
     // map 에서 (cx, cy) 둘레로 k·dyaw 돌리고 k·(dx, dy) 옮김 → map → odom 앞에 곱한다
     tf2::Quaternion q;
     q.setRPY(0, 0, k * m.dyaw);
@@ -507,32 +565,27 @@ class SmokeModeNode : public rclcpp::Node {
     ++wall_applied_;
   }
 
-  void reset_wall_cov() {
-    wall_cov_ = {wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_yaw_ * wall_init_yaw_};
+  // 건강 검사에 한 틱을 넣고 적용할지 답한다. 쉼 ↔ 고침이 바뀌면 알리고 쉰 횟수·시간을 센다
+  bool judge(const HealthTick& tick) {
+    const HealthVerdict v = health_.update(tick);
+    if (v.changed) {
+      const rclcpp::Time t = now();
+      if (health_.fallback()) {
+        ++fallback_count_;
+        fallback_since_ = t;
+        RCLCPP_WARN(get_logger(), "초음파 벽 맞추기 쉼 (%s): 바퀴 + IMU 만으로 움직임", health_text(health_.reason()));
+      } else {
+        if (fallback_since_) fallback_time_ += (t - *fallback_since_).seconds();
+        fallback_since_.reset();
+        RCLCPP_INFO(get_logger(), "초음파 벽 맞추기 다시 함");
+      }
+      publish_status();
+    }
+    return v.apply;
   }
 
-  // 원뿔 안 광선마다 센서에서 r − carve_margin 까지의 칸: 찍힌 수 −1, min_hits 밑으로 떨어지면 원래 지도 값으로
-  void carve_free(double sx, double sy, double syaw, double r, double fov) {
-    const double reach = r - obs_carve_margin_;
-    if (reach <= 0.0) return;
-    const int n = std::max(3, static_cast<int>(std::ceil(fov / 0.035)) + 1);   // 약 2° 간격
-    const double step = 0.5 * grid_->resolution;
-    std::vector<long> seen;
-    for (int k = 0; k < n; ++k) {
-      const double th = syaw - 0.5 * fov + fov * k / (n - 1), ux = std::cos(th), uy = std::sin(th);
-      for (double d = step; d <= reach; d += step) {
-        const long i = cell_index(*obs_grid_, sx + d * ux, sy + d * uy);
-        if (i < 0 || std::find(seen.begin(), seen.end(), i) != seen.end()) continue;
-        seen.push_back(i);
-        auto& c = obs_count_[static_cast<size_t>(i)];
-        if (c == 0) continue;
-        if (c == obs_min_hits_) {
-          obs_grid_->data[static_cast<size_t>(i)] = grid_->data[static_cast<size_t>(i)];
-          --obs_cells_;
-        }
-        --c;
-      }
-    }
+  void reset_wall_cov() {
+    wall_cov_ = {wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_yaw_ * wall_init_yaw_};
   }
 
   std::optional<tf2::Transform> odom_base() {
@@ -602,9 +655,119 @@ class SmokeModeNode : public rclcpp::Node {
     g.origin_yaw = tf2::getYaw(msg->info.origin.orientation);
     g.data = msg->data;
     g.occupied_threshold = occupied_threshold_;
+    // 같은 저장 지도를 다시 받으면(map_server 다시 냄) 갱신 지도를 이어 쓰고, 다른 지도면 새로 시작한다
+    const bool same = memory_.ready() && same_map(memory_.base(), g);
+    if (!same) {
+      if (memory_.cells() > 0)
+        RCLCPP_WARN(get_logger(), "다른 저장 지도를 받아 초음파로 더한 칸 %d 개를 버림 (저장하려면 바꾸기 전에 smoke_mode/save_map)",
+                    memory_.cells());
+      memory_.reset(g);
+      map_info_ = msg->info;
+      map_dirty_ = true;
+    }
     grid_ = std::move(g);
     dist_ = make_dist_field(*grid_, wall_dist_cap_);
-    RCLCPP_INFO(get_logger(), "저장 지도 받음 %d × %d, %.2f m/칸", grid_->width, grid_->height, grid_->resolution);
+    RCLCPP_INFO(get_logger(), "저장 지도 받음 %d × %d, %.2f m/칸%s", grid_->width, grid_->height, grid_->resolution,
+                same ? " (같은 지도, 갱신 지도 이어 씀)" : "");
+    publish_smoke_map();
+  }
+
+  // ---- 갱신 지도 (저장 지도 + 초음파로 찾은 장애물) -------------------------------------------------------
+  void publish_smoke_map() {
+    if (!memory_.ready()) return;
+    nav_msgs::msg::OccupancyGrid m;
+    m.header.stamp = now();
+    m.header.frame_id = global_frame_;
+    m.info = map_info_;
+    m.data = memory_.grid().data;
+    smoke_map_pub_->publish(m);
+    map_dirty_ = false;
+    publish_status();
+  }
+
+  void on_clear_map(const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+                    std::shared_ptr<std_srvs::srv::Trigger::Response> res) {
+    if (!memory_.ready()) {
+      res->success = false;
+      res->message = "저장 지도를 아직 못 받음";
+      return;
+    }
+    const int n = memory_.cells();
+    memory_.clear();
+    publish_smoke_map();
+    if (smoke_) clear_costmaps();   // 연기 중이면 장애물 지도에 남은 칸도 비운다 (가상 스캔이 다시 채움)
+    res->success = true;
+    res->message = "초음파로 더한 칸 " + std::to_string(n) + " 개를 지움";
+    RCLCPP_INFO(get_logger(), "%s", res->message.c_str());
+  }
+
+  // 갱신 지도를 <save_dir>/<원본 이름>_smoke_<날짜_시각>.yaml·.pgm 으로 (Nav2 map_saver 가 smoke_mode/map 을 받아 씀). 원본은 덮어쓰지 않는다
+  void on_save_map(std::shared_ptr<rclcpp::Service<std_srvs::srv::Trigger>> srv, std::shared_ptr<rmw_request_id_t> id) {
+    namespace fs = std::filesystem;
+    const auto reply = [srv, id](bool ok, const std::string& msg) {
+      std_srvs::srv::Trigger::Response r;
+      r.success = ok;
+      r.message = msg;
+      srv->send_response(*id, r);
+    };
+    if (!memory_.ready()) return reply(false, "저장 지도를 아직 못 받음");
+    if (save_dir_.empty()) return reply(false, "updated_map.save_dir 가 비어 있음");
+    if (saving_) return reply(false, "앞의 저장이 아직 안 끝남");
+    if (!map_saver_->service_is_ready()) return reply(false, "map_saver/save_map 서비스가 없음 (navigation.launch.xml 의 map_saver)");
+    std::error_code ec;
+    fs::create_directories(save_dir_, ec);
+    if (ec) return reply(false, "저장 폴더를 못 만듦: " + save_dir_ + " (" + ec.message() + ")");
+    const std::string stem = map_yaml_.empty() ? std::string("map") : fs::path(map_yaml_).stem().string();
+    char stamp[32];
+    const std::time_t wall = std::time(nullptr);
+    std::tm tm{};
+    localtime_r(&wall, &tm);
+    std::strftime(stamp, sizeof(stamp), "%Y%m%d_%H%M%S", &tm);
+    std::string base = (fs::path(save_dir_) / (stem + "_smoke_" + stamp)).string();
+    for (int n = 2; fs::exists(base + ".yaml") || fs::exists(base + ".pgm"); ++n)
+      base = (fs::path(save_dir_) / (stem + "_smoke_" + stamp + "_" + std::to_string(n))).string();
+    if (!map_yaml_.empty() && fs::weakly_canonical(base + ".yaml", ec) == fs::weakly_canonical(map_yaml_, ec))
+      return reply(false, "원본 지도와 같은 경로라 저장 안 함: " + base + ".yaml");
+    publish_smoke_map();   // map_saver 가 가장 새 갱신 지도를 받게
+    auto req = std::make_shared<nav2_msgs::srv::SaveMap::Request>();
+    req->map_topic = smoke_map_pub_->get_topic_name();
+    req->map_url = base;
+    req->image_format = "pgm";
+    req->map_mode = "trinary";
+    req->free_thresh = static_cast<float>(save_free_);
+    req->occupied_thresh = static_cast<float>(save_occ_);
+    saving_ = true;
+    const int cells = memory_.cells();
+    // 답이 안 오면 save_timeout 뒤 실패로 답한다 (map_saver 가 죽었을 때 부른 쪽이 끝없이 기다리지 않게)
+    auto done = std::make_shared<bool>(false);
+    save_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(save_timeout_), [this, reply, done] {
+      save_timer_->cancel();
+      if (*done) return;
+      *done = true;
+      saving_ = false;
+      reply(false, "map_saver 가 답하지 않음");
+    });
+    map_saver_->async_send_request(
+        req, [this, reply, done, base, cells](rclcpp::Client<nav2_msgs::srv::SaveMap>::SharedFuture f) {
+          if (*done) return;
+          *done = true;
+          save_timer_->cancel();
+          saving_ = false;
+          if (!f.get()->result) return reply(false, "map_saver 가 저장 실패 (로그 확인): " + base);
+          RCLCPP_INFO(get_logger(), "갱신 지도 저장 (더한 칸 %d 개): %s.yaml", cells, base.c_str());
+          reply(true, base + ".yaml");
+        });
+  }
+
+  void publish_status() {
+    limo_fire_msgs::msg::SmokeStatus s;
+    s.header.stamp = now();
+    s.active = smoke_;
+    s.localization = localization_;
+    s.fallback = smoke_ && localization_ == "wall" && health_.fallback();
+    s.reason = s.fallback ? health_text(health_.reason()) : "";
+    s.added_cells = static_cast<uint32_t>(std::max(0, memory_.cells()));
+    status_pub_->publish(s);
   }
 
   // 연기 모드: 저장 지도에서 광선을 쏜 가상 스캔을 장애물 지도로. 실제 라이다가 와도 안 와도 같은 주기로 낸다
@@ -636,7 +799,7 @@ class SmokeModeNode : public rclcpp::Node {
     // 안 닿은 빔은 range_max 바로 안쪽: costmap 이 그 거리까지 비우고(raytrace), 장애물로는 안 찍는다(obstacle_max_range 밖)
     const double no_hit = scan_range_max_ - 1e-3;
     s.ranges.resize(n);
-    const Grid& g = obs_grid_ ? *obs_grid_ : *grid_;   // 지도에 없는 장애물을 덧그린 지도
+    const Grid& g = memory_.ready() ? memory_.grid() : *grid_;   // 갱신 지도 (초음파로 찾은 장애물을 더함)
     for (int i = 0; i < n; ++i) {
       s.ranges[i] = static_cast<float>(
           cast(g, lx, ly, lyaw + s.angle_min + i * s.angle_increment, scan_range_min_, no_hit, no_hit));
@@ -700,15 +863,15 @@ class SmokeModeNode : public rclcpp::Node {
   bool smoke_ = false;
   std::optional<tf2::Transform> map_odom_;
   std::optional<Grid> grid_;
-  std::optional<Grid> obs_grid_;          // 연기 모드 동안 grid_ + 지도에 없는 장애물 (가상 스캔용)
-  std::vector<uint8_t> obs_count_;         // 칸마다 지도에 없는 장애물로 찍힌 수
-  int obs_cells_ = 0;
+  // 갱신 지도: 저장 지도 + 초음파로 찾은 장애물. /map 이 바뀔 때만 새로 시작하고 연기 모드를 나와도 남는다
+  ObstacleMemory memory_;
+  nav_msgs::msg::MapMetaData map_info_;
   bool obs_enabled_ = true;
-  double obs_min_gap_ = 0.25, obs_max_range_ = 1.5, obs_depth_ = 0.3;
-  int obs_min_hits_ = 2;
-  double obs_carve_margin_ = 0.1;
+  bool map_dirty_ = false;   // 지난 발행 뒤 바뀜
+  bool saving_ = false;
+  std::string map_yaml_, save_dir_;
+  double map_period_ = 1.0, save_free_ = 0.25, save_occ_ = 0.65, save_timeout_ = 10.0;
   double echo_tf_tolerance_ = 0.3;
-  double obs_always_within_ = 0.5;
   tf2::Transform last_odom_base_;
   double dist_m_ = 0.0, turn_rad_ = 0.0;
   std::optional<rclcpp::Time> last_bump_;
@@ -735,7 +898,11 @@ class SmokeModeNode : public rclcpp::Node {
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr amcl_sub_, initialpose_sub_;
   rclcpp::Client<nav2_msgs::srv::ClearEntireCostmap>::SharedPtr clear_local_, clear_global_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr set_srv_;
-  rclcpp::TimerBase::SharedPtr tf_timer_, scan_timer_, speed_timer_, wall_timer_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr clear_map_srv_, save_map_srv_;
+  rclcpp::Client<nav2_msgs::srv::SaveMap>::SharedPtr map_saver_;
+  rclcpp::Publisher<limo_fire_msgs::msg::SmokeStatus>::SharedPtr status_pub_;
+  rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr smoke_map_pub_;
+  rclcpp::TimerBase::SharedPtr tf_timer_, scan_timer_, speed_timer_, wall_timer_, map_timer_, save_timer_;
   // wall
   struct Echo {
     rclcpp::Time stamp;
@@ -749,6 +916,11 @@ class SmokeModeNode : public rclcpp::Node {
   tf2::Transform wall_last_ob_;
   int wall_min_hits_, wall_max_hits_, wall_tried_ = 0, wall_applied_ = 0;
   WallParams wp_;
+  WallHealth health_;
+  std::vector<std::optional<rclcpp::Time>> last_rx_;   // wall_topics_ 마다 마지막으로 받은 시각
+  int fallback_count_ = 0;                             // 이번 연기 모드에서 쉰 횟수·시간
+  double fallback_time_ = 0.0;
+  std::optional<rclcpp::Time> fallback_since_;
   std::optional<DistField> dist_;
   std::deque<Echo> echoes_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> range_subs_;

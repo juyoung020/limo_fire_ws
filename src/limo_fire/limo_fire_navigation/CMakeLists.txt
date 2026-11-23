@@ -17,6 +17,7 @@ find_package(std_srvs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
+find_package(limo_fire_msgs REQUIRED)
 
 # 연기 모드: map → odom 발행 + 라이다 길목 + 속도 한도 (README "연기 모드")
 add_executable(smoke_mode src/smoke_mode_node.cpp)
@@ -24,13 +25,14 @@ target_include_directories(smoke_mode PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 ament_target_dependencies(smoke_mode rclcpp geometry_msgs nav_msgs nav2_msgs sensor_msgs std_msgs std_srvs
-  tf2 tf2_ros tf2_geometry_msgs)
+  tf2 tf2_ros tf2_geometry_msgs limo_fire_msgs)
 
 # 주행 벤치마크 (시뮬 전용): 순찰점을 Nav2 로 돌며 Webots 정답과 비교한 표 (docs/smoke_mode_plan.md 1·3 단계)
 find_package(rclcpp_action REQUIRED)
 find_package(yaml_cpp_vendor REQUIRED)
 add_executable(nav_benchmark src/nav_benchmark_node.cpp)
-ament_target_dependencies(nav_benchmark rclcpp rclcpp_action geometry_msgs nav2_msgs std_srvs tf2 tf2_ros tf2_geometry_msgs yaml_cpp_vendor)
+ament_target_dependencies(nav_benchmark rclcpp rclcpp_action geometry_msgs nav2_msgs std_srvs tf2 tf2_ros tf2_geometry_msgs yaml_cpp_vendor
+  limo_fire_msgs)
 target_link_libraries(nav_benchmark yaml-cpp)
 
 # "○○ 로 가" (저장 지도): 물체 지도에서 물체를 찾아 옆 설 자리로 Nav2 주행. 글 → 클래스는 explorer 와 같은 코드 (limo_fire_explore/class_ask.h — 판단 모델에 물음)
@@ -53,6 +55,10 @@ if(BUILD_TESTING)
   target_include_directories(test_map_raycast PRIVATE include)
   ament_add_gtest(test_sonar_wall test/test_sonar_wall.cpp)
   target_include_directories(test_sonar_wall PRIVATE include)
+  ament_add_gtest(test_wall_health test/test_wall_health.cpp)
+  target_include_directories(test_wall_health PRIVATE include)
+  ament_add_gtest(test_sonar_memory test/test_sonar_memory.cpp)
+  target_include_directories(test_sonar_memory PRIVATE include)
 endif()
 
 ament_package()

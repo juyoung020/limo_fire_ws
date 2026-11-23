@@ -38,11 +38,13 @@
 | 부분 | 하는 일 |
 |---|---|
 | 버튼 **연기 모드 OFF (누르면 켬)** / **ON (누르면 평상시로, 회색)** | `/smoke_mode/set` (std_srvs/SetBool) 에 true / false — [limo_fire_navigation 연기 모드](../limo_fire_navigation/README.md#연기-모드) |
-| 상태 | 평상시(라이다로 AMCL) · 연기 모드(바퀴 + IMU 로만) · `노드 없음`(서비스가 안 보임 — 버튼 꺼짐) |
-| 센서 줄 (켰을 때) | 라이다는 위치 추정에 안 쓰고 장애물 지도엔 저장 지도 벽(가상 스캔)만, 카메라는 주행에 안 씀 |
+| 상태 | 평상시(라이다로 AMCL) · 연기 모드 — 바퀴 + IMU + 초음파 벽 맞추기(`wall`) · 바퀴 + IMU 만(벽 맞추기 쉼: 까닭, **주황**) · 바퀴 + IMU 만(`hold`) · `노드 없음` |
+| 센서 줄 (켰을 때) | 라이다는 위치 추정에 안 쓰고 장애물 지도엔 저장 지도 벽 + 초음파로 찾은 장애물(가상 스캔)만, 카메라는 주행에 안 씀 |
+| 갱신 지도 줄 · 버튼 **갱신 지도 저장** | 초음파로 더한 칸 수(나와도 남음). 버튼 → `/smoke_mode/save_map` (std_srvs/Trigger) — 원본 지도는 두고 `~/limo_fire_maps/<원본>_smoke_<날짜_시각>.yaml` 로, 저장한 경로가 회색 줄에 |
 | 아래 회색 줄 | 연기 속 추정 불확실성 1σ(위치 m · 방향 °, `/smoke_mode/pose`), 노드가 거절하면 그 까닭 |
 
-- 상태는 `/smoke_mode/active`(transient local)에서 온다. 화면에 "Smoke Pose" 로 연기 속 추정 자세와 불확실성 타원도 보인다.
+- 상태는 `/smoke_mode/status`(limo_fire_msgs/SmokeStatus, transient local)에서 온다. 화면에 "Smoke Pose" 로 연기 속 추정 자세와 불확실성 타원,
+  "연기 갱신 지도" 로 저장 지도 + 초음파로 찾은 장애물이 보인다(꺼 둔 "연기 가상 스캔" 을 켜면 장애물 지도로 가는 스캔).
 - 저장 지도(`real.launch.xml` · `sim.launch.xml` 기본)에서만 켜진다. 지도 만들기(`slam:=true`) 중이거나 아직 2D Pose Estimate 로 위치를 안 잡았으면 노드가 거절하고 까닭이 회색 줄에 뜬다.
 - 라이다·카메라 드라이버를 끄는 것이 아니라 주행(위치 추정·장애물 지도)이 그 값을 안 받게 끊는다 — 나올 때 AMCL 이 라이다로 다시 맞추고, `LaserScan` 표시(빨강)로 실제 벽과 추정이 얼마나 벌어졌는지 볼 수 있다.
 
@@ -62,3 +64,5 @@ colcon build --packages-select limo_fire_rviz   # Qt5 · rviz_common (ROS 2 Humb
 덕트호스 미로 시뮬에서 상태가 idle → running → idle → running → done 으로 바뀜. 젯슨에서는 아직 빌드 안 해 봄.
 
 연기 모드 패널 확인 (2026-11-18, 젯슨 Humble): 빌드 경고 없음, 플러그인 등록·기호 확인. 화면에 띄운 확인은 아직 — 로봇 화면에서 할 차례.
+
+연기 모드 패널 상태·저장 버튼 (2026-11-23, 이 PC Docker Humble): 빌드 경고 없음. `/smoke_mode/status`·저장 서비스는 노드 쪽에서 확인했고, 패널을 화면에 띄운 확인은 아직.

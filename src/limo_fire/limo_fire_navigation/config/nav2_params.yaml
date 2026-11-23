@@ -365,6 +365,14 @@ velocity_smoother:
     deadband_velocity: [0.0, 0.0, 0.0]
     velocity_timeout: 1.0
 
+# 지도 저장 (navigation.launch.xml map_saver). 연기 모드 갱신 지도 저장(/smoke_mode/save_map)이 부른다 — 문턱은 map_server 기본과 같게
+map_saver:
+  ros__parameters:
+    save_map_timeout: 5.0
+    free_thresh_default: 0.25
+    occupied_thresh_default: 0.65
+    map_subscribe_transient_local: true
+
 waypoint_follower:
   ros__parameters:
     use_sim_time: false

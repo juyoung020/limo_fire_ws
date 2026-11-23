@@ -204,7 +204,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 | `/cartographer_occupancy_grid_node` | base | `/submap_list` | `/map` OccupancyGrid **R/TL** 1 Hz (`-resolution 0.05 -publish_period_sec 1.0`) | — | 실행 인자 |
 | `/map_server` (모드 ②) | Nav2 | 파일 `maps/*.yaml` | `/map` R/TL (한 번) | `/map_server/load_map`, 수명 주기 | `navigation.launch.xml` `map:=` |
 | `/amcl` (모드 ②) | Nav2 | `scan_localization`(smoke_mode 가 넘김), `/map`, `/initialpose`, TF | `/amcl_pose`, `/particle_cloud` — **TF 는 안 냄** (`tf_broadcast: false`) | 수명 주기 | `nav2_params.yaml` amcl |
-| `/smoke_mode` | 팀원 | `/scan` BE, `/imu`, `/map`, `/ultrasonic/*`, `/amcl_pose`, `/initialpose` | **TF `map→odom`**(모드 ②, `publish_map_odom`), `scan_localization`·`scan_obstacles` BE, `/speed_limit`, `/smoke_mode/active`(TL)·`pose`·`bump`·`wall_fix`, `/initialpose`(연기 모드에서 나올 때) | 서버 `/smoke_mode/set` SetBool, 클라이언트 `*/clear_entirely_*_costmap` | `limo_fire_navigation/config/smoke_mode.yaml` (타이머 4 개: TF·스캔·속도 1 s·벽 맞추기, 모두 벽시계) |
+| `/smoke_mode` | 팀원 | `/scan` BE, `/imu`, `/map`, `/ultrasonic/*`, `/amcl_pose`, `/initialpose` | **TF `map→odom`**(모드 ②, `publish_map_odom`), `scan_localization`·`scan_obstacles` BE, `/speed_limit`, `/smoke_mode/active`(TL)·`status`(TL)·`map`(TL, 갱신 지도)·`pose`·`bump`·`wall_fix`, `/initialpose`(연기 모드에서 나올 때) | 서버 `/smoke_mode/set` SetBool·`clear_map`·`save_map` Trigger, 클라이언트 `*/clear_entirely_*_costmap`·`/map_saver/save_map` | `limo_fire_navigation/config/smoke_mode.yaml` (타이머 5 개: TF·스캔·속도·상태 1 s·벽 맞추기·갱신 지도, 노드 시계) |
 
 🧪 sim A(옛 구성)에서 `/scan` 구독자 = `cartographer_node`·`smoke_mode`·`limo_fire_rviz` (모두 BE), `/scan_obstacles`(smoke_mode BE) → local·global costmap, `/map`(occupancy_grid_node R/TL) → global_costmap·smoke_mode·object_goto·RViz(TL), **`frontier_explorer` 만 R/V**(Q3).
 🧪 sim C(저장 지도): `/map` 은 `map_server`(R/TL, 한 번) → global_costmap·amcl·smoke_mode·object_goto, `/scan_localization` 은 `smoke_mode`(BE) → `amcl`, `/amcl_pose` 는 `amcl`(R/TL) → `smoke_mode` — 그래서 `map → odom` 을 smoke_mode 가 계산해 낸다. 벽시계로 `/scan` 6.5 Hz 와 `/scan_localization`·`/scan_obstacles` 6.5 Hz 가 같다 = 중계가 장마다 하나씩 넘김([`raw/sim_C_patrol/hz.txt`](raw/sim_C_patrol/hz.txt)).
@@ -576,7 +576,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - 주의: launch 에서 `load_composable_node` 는 `if` 를 무시 → `<group if=…>` 로 감쌈. Nav2 컨테이너는 `/tf`→`tf` remap 을 컴포넌트마다 줌.
 
 **Q26. 실물·시뮬·ROS 판(Humble/Jazzy)마다 파라미터가 다르다. 파일을 어떻게 나누나?**
-- 층: `nav2_params.yaml`(실물 기준, WeGo 값) → `nav2_$(env ROS_DISTRO).yaml`(판 차이: Jazzy 는 플러그인 이름 `::`, TwistStamped `/cmd_vel`, 초음파 층 뺌) → `params_override`(시뮬 `nav2_sim.yaml`: `use_sim_time`·`odom_topic`·AMCL 초기 자세만). 뒤 파일이 앞을 덮는다.
+- 층: `nav2_params.yaml`(실물 기준, WeGo 값) → `nav2_$(env ROS_DISTRO).yaml`(판 차이: Jazzy 는 플러그인 이름 `::`, TwistStamped `/cmd_vel`) → `params_override`(시뮬 `nav2_sim.yaml`: `use_sim_time`·`odom_topic`·AMCL 초기 자세만). 뒤 파일이 앞을 덮는다.
 - 임무 BT 도 같은 방식: `limo_fire_bt.yaml` 위에 `limo_fire_bt_sim.yaml`(토픽 바꿔 읽기 `/odometry/filtered:=/odom`, `/perception/detections:=/gt/detections`, 주기 문턱 8 Hz, 리모컨 검사 끔).
 - 규칙: 주기·포트·임계값은 `config/*.yaml`, 코드에 박지 않음(CLAUDE.md). 📁 커밋 fc84923.
 

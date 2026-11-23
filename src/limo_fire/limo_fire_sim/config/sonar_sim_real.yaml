@@ -7,6 +7,7 @@ sonar_sim:
     input_prefix: /sim/ultrasonic/
     output_prefix: /ultrasonic/
     dead: [false, false]                     # 오른쪽 고장(2026-11-20 실물 오른쪽이 늘 0, 8104da1)을 보려면 [false, true]
+    mute: false                              # 실행 중 true 면 아무것도 안 냄 (선 빠짐 흉내: ros2 param set /sonar_sim mute true)
     field_of_view: 0.2618
     min_range: 0.02
     max_range: 4.0

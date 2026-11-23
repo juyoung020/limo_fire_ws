@@ -10,6 +10,7 @@
 // 잰 것: 목표마다 결과(성공·중단·시간 초과)·걸린 시간(시뮬)·도착 오차 |정답 − 목표|·추정 오차 |추정 − 정답|·정답으로 잰 이동 거리.
 // 장애물 회피 시험(월드 데이터 파일에 contact_boxes · movers 가 있으면): 목표마다 몸통 사각형과 형상·걷는 사람 사이 가장 좁은 간격, 닿음 횟수,
 //   갇힘(목표가 살아 있는 동안 stuck_s 넘게 stuck_m 안에 머문 가장 긴 시간) — docs/simulation.md "장애물 회피 시험".
+// 연기 모드(smoke:=true)면 /smoke_mode/status 로 벽 맞추기를 쉰 횟수·시간을 센다 (초음파 끊김·지도와 안 맞음 — wall_health.hpp).
 // 정답은 평가에만 쓴다 — 주행·위치 추정에 들어가지 않는다.
 #include <yaml-cpp/yaml.h>
 
@@ -30,6 +31,7 @@
 #include <vector>
 
 #include "geometry_msgs/msg/pose_stamped.hpp"
+#include "limo_fire_msgs/msg/smoke_status.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -103,7 +105,7 @@ class Bench : public rclcpp::Node {
     max_leg_ = declare_parameter<double>("max_leg", 0.6);
     truth_topic_ = declare_parameter<std::string>("truth_topic", real_ ? "/real/measured_pose" : "/sim/ground_truth");
     max_goals_ = declare_parameter<int>("max_goals", 0);
-    smoke_loc_ = declare_parameter<std::string>("smoke_localization", "hold");   // smoke:=true 일 때 연기 속 위치 (hold · wall)
+    smoke_loc_ = declare_parameter<std::string>("smoke_localization", "wall");   // smoke:=true 일 때 연기 속 위치 (wall · hold, smoke_mode 기본과 같게)
     // 지도에 없는 장애물(4 단계): Webots 세계 좌표 [x, y, 가로, 세로] (m, 축 정렬). 비면 안 잰다.
     // 몸통 사각형(footprint, 자세 방향)과 상자 사이 가장 좁은 간격을 재고, collide_gap 보다 작으면 부딪힘으로 센다.
     // (2026-11-06 판은 몸통 가운데 거리 0.12 m 로 셌다 — 앞 범퍼가 가운데에서 0.16 m 라 닿아도 안 닿았다고 나왔다)
@@ -121,6 +123,21 @@ class Bench : public rclcpp::Node {
     // 주행 액션: Nav2 (navigate_to_pose) 또는 우리 탐사 스택 서버 (/explore/navigate_to_pose — limo_fire_explore README "주행 목표 서버")
     nav_ = rclcpp_action::create_client<Nav>(this, declare_parameter<std::string>("action_name", "navigate_to_pose"));
     smoke_cli_ = create_client<std_srvs::srv::SetBool>("smoke_mode/set");
+    // 벽 맞추기 쉼: 바뀔 때마다 시각을 적어 횟수·시간을 쌓는다 (시뮬 시각)
+    status_sub_ = create_subscription<limo_fire_msgs::msg::SmokeStatus>(
+        "smoke_mode/status", rclcpp::QoS(1).transient_local().reliable(), [this](limo_fire_msgs::msg::SmokeStatus::ConstSharedPtr m) {
+          std::lock_guard<std::mutex> l(mu_);
+          const double t = now().seconds();
+          const bool fb = m->active && m->fallback;
+          if (fb && !fb_since_) {
+            fb_since_ = t;
+            ++fb_count_;
+            if (fb_reasons_.find(m->reason) == std::string::npos) fb_reasons_ += (fb_reasons_.empty() ? "" : " · ") + m->reason;
+          } else if (!fb && fb_since_) {
+            fb_time_ += t - *fb_since_;
+            fb_since_.reset();
+          }
+        });
     truth_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
         truth_topic_, 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr m) {
           std::lock_guard<std::mutex> l(mu_);
@@ -143,6 +160,7 @@ class Bench : public rclcpp::Node {
     if (!wait_ready()) return 1;
     if (real_ && max_leg_ > 0.0 && !legs_ok()) return 4;
     if (smoke_ && (!set_localization() || !set_smoke(true))) return 2;
+    run_t0_ = now().seconds();
     double total0 = traveled();
     for (size_t i = 0; i < goals_.size() && rclcpp::ok(); ++i) {
       if (max_goals_ > 0 && (int)i >= max_goals_) break;
@@ -507,6 +525,15 @@ class Bench : public rclcpp::Node {
         RCLCPP_INFO(get_logger(), "%s", line);
       }
     }
+    if (smoke_ && smoke_loc_ == "wall") {
+      std::lock_guard<std::mutex> l(mu_);
+      const double t = now().seconds(), run = t - run_t0_;
+      const double fb = fb_time_ + (fb_since_ ? t - *fb_since_ : 0.0);
+      std::snprintf(line, sizeof line, "\n**벽 맞추기 쉼**: %d 번 · %.1f s (연기 모드 %.0f s 의 %.1f %%)%s%s\n", fb_count_, fb, run,
+                    run > 0.0 ? 100.0 * fb / run : 0.0, fb_reasons_.empty() ? "" : " — ", fb_reasons_.c_str());
+      md << line;
+      RCLCPP_INFO(get_logger(), "%s", line);
+    }
     if (obstacle_.size() == 4) {
       double mc = std::numeric_limits<double>::infinity();
       for (const auto& r : rows_) mc = std::min(mc, r.clear);
@@ -550,6 +577,11 @@ class Bench : public rclcpp::Node {
   rclcpp_action::Client<Nav>::SharedPtr nav_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr smoke_cli_;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr truth_sub_;
+  rclcpp::Subscription<limo_fire_msgs::msg::SmokeStatus>::SharedPtr status_sub_;
+  double run_t0_ = 0.0, fb_time_ = 0.0;   // 벽 맞추기 쉼 (mu_)
+  int fb_count_ = 0;
+  std::optional<double> fb_since_;
+  std::string fb_reasons_;
 };
 
 }  // namespace

@@ -6,16 +6,16 @@ Isaac Sim·Webots 결과를 실물 LIMO 에 반영하기 전에 준비할 것. �
 
 - 교차 검증이 말해 주는 것은 "초음파 반사 기준에 따라 결과가 크게 바뀐다" 까지다. `soft` 모양(25~55°)과 오도메트리 ×1.03 은 **잠정값**이다. 코드에 박지 말고 **파라미터**로 두고, 실측 뒤 yaml 에서 바꾼다.
 - 절대 수치는 시뮬과 다르다. 맵·조건 사이의 **순서**만 비교한다.
-- 연기 속 위치 방식은 `hold`(바퀴 + IMU) · `wall`(초음파를 저장 지도 벽에 맞춰 보정, `config/smoke_mode.yaml` 의 `wall.*`) 둘이고 기본은 `hold` 다. 옛 `sonar` 는 지워졌다. 실물에서도 `ros2 param set /smoke_mode smoke_localization wall` 로 바꾼다(연기 모드가 꺼져 있을 때만).
+- 연기 속 위치 방식은 `wall`(초음파를 저장 지도 벽에 맞춰 보정, `config/smoke_mode.yaml` 의 `wall.*`) · `hold`(바퀴 + IMU 만) 둘이고 기본은 `wall` 이다(2026-11-23). `wall` 은 초음파가 끊기거나 지도와 안 맞으면 스스로 고치기를 쉰다(`wall.health.*`, 패널에 주황 글). 기준선 `hold` 는 `ros2 param set /smoke_mode smoke_localization hold` 로 바꾼다(연기 모드가 꺼져 있을 때만).
 - `wall.*` 의 값(`sigma`·`gate`·`q_xy` 등)은 전부 시뮬 HC-SR04 모델 기준 **잠정**이다. 실물 측정은 아래 §3 도구(`tools/real_calib`)로 후보를 뽑아 yaml 주석에 근거(날짜·녹화)와 함께 옮긴다.
 
-## 0. 지금 상태 (2026-11-17 확인)
+## 0. 지금 상태 (2026-11-23 확인)
 
 | 항목 | 상태 |
 |---|---|
-| 초음파 HC-SR04 × 2 | 키트 보유, **로봇 미장착** |
-| 펌웨어 `firmware/limo_fire_esp32` | `pio run` 빌드 통과(S3·C3 둘 다, 2026-11-17, C3 핀은 잠정), **실물 ESP32·HC-SR04 에서 안 돌려 봄** |
-| ESP32 브리지 `limo_fire_esp32_bridge` | 줄 해석·가짜 ESP32 장면 시험 통과(2026-11-17, 단위 13 개) + 가짜 ESP32(pty)로 끝까지 통과(`scripts/fake_bridge_check.sh`: 값·`+inf`·깨진 줄·재연결). **실물 ESP32 연결은 아직** |
+| 초음파 HC-SR04 × 2 | 로봇에 달림. 2026-11-23 운용 화면(센서 점검)에서 좌우 `/ultrasonic/front_left`·`front_right` 가 나옴(앞 벽 0.38 ~ 0.41 m). **줄자 비교·보정은 아직** |
+| 펌웨어 `firmware/limo_fire_esp32` | `pio run` 빌드 통과(S3·C3 둘 다, 2026-11-17, C3 핀은 잠정). 실물 ESP32 에서 초음파 값이 나옴(2026-11-23) |
+| ESP32 브리지 `limo_fire_esp32_bridge` | 줄 해석·가짜 ESP32 장면 시험 통과(2026-11-17, 단위 13 개) + 가짜 ESP32(pty)로 끝까지 통과(`scripts/fake_bridge_check.sh`: 값·`+inf`·깨진 줄·재연결). 실물 ESP32 연결해 토픽 나옴(2026-11-23) |
 | 핀 배치(`include/config.h`) | 잠정 — front_left Trig 6/Echo 7, front_right Trig 15/Echo 16 (ESP32-S3 기준) |
 | Echo 5 V → 3.3 V | 전압 분배(예 1 kΩ/2 kΩ) 필요 |
 | 마운트 자리·각도 | 잠정(앞 좌우 ±10°, 위 5° — 3D 출력 초음파 막대 CAD 값) |
@@ -128,7 +128,7 @@ real_calib range cal_front_left.csv --validate calv_front_left.csv   # → ultra
 
 1. `hold`(바퀴 + IMU)만 실물에서 먼저 — 기준선. 목표마다 3 회 이상
 2. 초음파 단독 읽기(로봇 정지, 움직이는 사람·벽 앞) 확인
-3. `wall`(초음파 켠 위치 보정)을 `hold` 와 같은 목표로 비교. 3 회 이상
+3. `wall`(초음파 켠 위치 보정, 기본)을 `hold` 와 같은 목표로 비교. 3 회 이상. 주행 중 초음파 선을 빼 "초음파 끊김" 으로 쉬었다가 다시 꽂으면 돌아오는지도
 4. 반사 각도 실측으로 바꾼 파라미터로 다시 시뮬(Isaac) 돌려 실물 결과와 순서가 맞는지 확인
 5. 순서가 다르면 시뮬 모델(반사·잡음·슬립)을 고치고 반복
 

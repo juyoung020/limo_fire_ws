@@ -15,6 +15,8 @@
   <arg name="rviz" default="true"/>
   <arg name="nav_depth" default="false"
        description="true: 장애물 지도에 깊이 카메라 층(낮은 상자·책상 상판·전선) + depth_obstacles 노드. false(기본): 라이다만"/>
+  <arg name="smoke_map_dir" default="$(env HOME)/limo_fire_maps"
+       description="연기 모드 갱신 지도(저장 지도 + 초음파로 찾은 장애물)를 /smoke_mode/save_map 으로 저장할 폴더. 원본 지도는 덮어쓰지 않는다"/>
   <arg name="depth_params_override" default="$(find-pkg-share limo_fire_navigation)/config/depth_obstacles.yaml"
        description="depth_obstacles.yaml 위에 덮어쓸 값 (시뮬: depth_obstacles_sim.yaml)"/>
   <!-- nav_depth:=true 면 층 목록에 깊이 층을 넣은 파일을 더 읽는다 (false 면 같은 파일을 한 번 더 — 바뀌는 것 없음) -->
@@ -40,6 +42,8 @@
   <node pkg="limo_fire_navigation" exec="smoke_mode" name="smoke_mode" output="screen">
     <param from="$(find-pkg-share limo_fire_navigation)/config/smoke_mode.yaml"/>
     <param name="publish_map_odom" value="$(var localization)"/>
+    <param name="updated_map.map_yaml" value="$(var map)"/>
+    <param name="updated_map.save_dir" value="$(var smoke_map_dir)"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
 
@@ -70,6 +74,17 @@
         <param name="autostart" value="true"/>
         <param name="use_sim_time" value="$(var use_sim_time)"/>
         <param name="node_names" value="map_server,amcl" value-sep=","/>
+      </composable_node>
+      <!-- 지도 저장 (연기 모드 갱신 지도 /smoke_mode/save_map 이 부름). 따로 관리해서 저장이 잘못돼도 위치 추정은 그대로 -->
+      <composable_node pkg="nav2_map_server" plugin="nav2_map_server::MapSaver" name="map_saver">
+        <param from="$(var params_file)"/>
+        <param from="$(var params_override)"/>
+        <param name="use_sim_time" value="$(var use_sim_time)"/>
+      </composable_node>
+      <composable_node pkg="nav2_lifecycle_manager" plugin="nav2_lifecycle_manager::LifecycleManager" name="lifecycle_manager_map_saver">
+        <param name="autostart" value="true"/>
+        <param name="use_sim_time" value="$(var use_sim_time)"/>
+        <param name="node_names" value="map_saver" value-sep=","/>
       </composable_node>
     </load_composable_node>
   </group>

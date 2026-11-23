@@ -2,9 +2,12 @@
 # navigation.launch.xml 이 저장 지도 위치 추정(localization:=true)일 때 늘 띄운다. 켜기: ros2 service call /smoke_mode/set std_srvs/srv/SetBool "{data: true}"
 smoke_mode:
   ros__parameters:
-    # 연기 속 위치: hold = 바퀴 + IMU 만(들어갈 때 위치를 붙잡음)
-    #   · wall = 거기에 최근 초음파 메아리를 저장 지도의 벽에 맞춰 벽에 수직인 방향만 조금씩 고침(아래 wall). 연기 모드가 꺼져 있을 때만 바꿀 수 있다
-    smoke_localization: hold
+    # 연기 속 위치: wall(기본) = 바퀴 + IMU 에 최근 초음파 메아리를 저장 지도의 벽에 맞춰 벽에 수직인 방향만 조금씩 고침(아래 wall).
+    #   초음파가 끊기거나 지도와 안 맞으면 고치기를 쉬고(바퀴 + IMU 만) 괜찮아지면 다시 고친다(아래 wall.health).
+    #   · hold = 바퀴 + IMU 만(들어갈 때 위치를 붙잡음). 연기 모드가 꺼져 있을 때만 바꿀 수 있다
+    # hold → wall 기본 (2026-11-23, 사용자 결정): 시뮬 순찰 4 맵(benchmarks 결과 11 FIN) 둘 다 목표를 다 감, 평균 도착 오차 wall 0.11 ~ 0.16 m · hold 0.15 ~ 0.20 m,
+    #   가장 큰 추정 오차는 비슷(wall 0.16 ~ 0.28 · hold 0.15 ~ 0.30 m). 실물 wall 은 아직 안 돌려 봄
+    smoke_localization: wall
     # wall: 최근 window 초 메아리(각각 그 시각 odom 자세와 함께)를 지금 추정 근처에서 벽 면에 맞춘다
     #   (include/limo_fire_navigation/sonar_wall.hpp). 값은 모두 잠정 — 시뮬 HC-SR04 모델 기준, 실물 메아리 잡음은 아직 안 쟀다
     wall:
@@ -32,8 +35,22 @@ smoke_mode:
       max_step_xy: 0.10    # m, 한 번에 고치는 최대
       max_step_yaw: 0.05   # rad
       iterations: 3        # 가우스-뉴턴 횟수
+      # 건강 검사 (include/limo_fire_navigation/wall_health.hpp): 이상하면 고치기를 쉬고(바퀴 + IMU 만) 괜찮아지면 다시.
+      # 값은 모두 잠정 — 결과 10·11 은 wall_fix 를 녹화하지 않아 고침 분포로 정하지 못했다. 시뮬 비교 시험(benchmarks 결과 12) 전에 정한 값
+      health:
+        enabled: true          # false 면 검사 없이 예전 wall (비교 시험용)
+        stale_s: 1.0           # s, 초음파 토픽이 이만큼 하나도 안 오면 바로 쉼 (메아리 없음 +inf 도 온 것). 센서 10 Hz 의 10 번
+        min_inlier_ratio: 0.3  # 맞추기에 쓴 메아리 / 모은 메아리 가 이보다 작으면 나쁜 틱 (지도에 없는 물체·위치 크게 틀어짐)
+        max_rms: 0.10          # m, 고친 뒤 잔차가 이보다 크면 나쁜 틱 (sigma 0.05 의 두 배, huber 0.08 보다 큼)
+        bad_ticks: 4           # 나쁜 틱이 이만큼 이어지면 쉼 (2 Hz 에서 2 s)
+        good_ticks: 6          # 쉬는 동안 좋은 틱이 이만큼 이어지면 다시 (3 s, 쉼 ↔ 고침이 흔들리지 않게 bad_ticks 보다 길게)
+        jump_window: 5.0       # s
+        max_shift_xy: 0.20     # m, jump_window 동안 고친 양의 합이 넘으면 그 고침을 막고 쉼. 한 틱 최대 0.03 m(max_step_xy × blend) × 10 틱 = 0.30 m 의 2/3,
+                               # 바퀴 오차 3 %(시뮬 잠정) × 0.70 m/s × 5 s ≈ 0.10 m 의 두 배
+        max_shift_yaw: 0.10    # rad (약 6°)
     # 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그려 가상 스캔(장애물 지도)이 보게 한다.
-    # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm). 연기 모드 동안만 기억.
+    # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm).
+    # 기억은 저장 지도 + 더한 칸 = 갱신 지도(/smoke_mode/map). 연기 모드에서 나와도 남고(장애물 지도엔 연기 모드 동안만), 지우기는 /smoke_mode/clear_map.
     # 0.7 m/s·초음파 ±10° 상자 시험 16 판 닿음 0, 간격 9~28 cm (benchmarks 결과 9)
     # 메아리 시각의 TF 가 아직 없으면(실물: 다리 시각이 EKF 보다 앞섬) 가장 최근 TF 를 이 시각 차(s) 안일 때만 쓴다
     echo_tf_tolerance: 0.3
@@ -45,6 +62,15 @@ smoke_mode:
       depth: 0.3           # m, 잰 자리부터 뒤로 덧그리는 두께 (가정: 상자·쓰러진 물체, 잠정)
       min_hits: 2          # 칸이 이만큼 찍혀야 넣음 (메아리 하나 잡음은 무시). 원뿔 안 어디서 반사됐는지 몰라 가운데 광선에 찍는다
       carve_margin: 0.1    # m, 메아리 거리보다 이만큼 가까운 원뿔 안은 비었다고 보고 기억을 지움 (가짜 장애물 정리)
+    # 갱신 지도 (저장 지도 + 초음파로 찾은 장애물) 발행·저장. 저장: ros2 service call /smoke_mode/save_map std_srvs/srv/Trigger
+    #   → <save_dir>/<원본 이름>_smoke_<날짜_시각>.yaml·.pgm (Nav2 map_saver 가 씀, 원본은 덮어쓰지 않음). 다시 쓰려면 map:=<그 yaml>
+    updated_map:
+      map_yaml: ""           # 지금 저장 지도 (navigation.launch.xml 이 map 인자로 채움)
+      save_dir: ""           # navigation.launch.xml smoke_map_dir (기본 ~/limo_fire_maps)
+      publish_period: 1.0    # s, 바뀌었을 때 이 주기로 묶어 냄
+      free_thresh: 0.25      # 저장 지도 yaml 의 값 (map_server 기본과 같게)
+      occupied_thresh: 0.65
+      save_timeout: 10.0     # s, map_saver 가 이만큼 답이 없으면 실패
     # 앞쪽 초음파(topics) 중 하나라도 0.6 m 보다 가까우면 연기 모드 속도 한도를 slow.speed 로 (장애물을 늦게 봐 상자를 못 피함, 잠정)
     slow:
       topics: ["/ultrasonic/front_left", "/ultrasonic/front_right"]

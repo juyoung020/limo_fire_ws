@@ -16,6 +16,7 @@ find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(sensor_msgs REQUIRED)
 find_package(rviz_2d_overlay_msgs REQUIRED)
+find_package(limo_fire_msgs REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
 set(CMAKE_AUTOMOC ON)
 
@@ -28,7 +29,7 @@ target_include_directories(${PROJECT_NAME} PUBLIC
   $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(${PROJECT_NAME} Qt5::Widgets)
-ament_target_dependencies(${PROJECT_NAME} rclcpp rviz_common pluginlib std_msgs std_srvs geometry_msgs nav_msgs)
+ament_target_dependencies(${PROJECT_NAME} rclcpp rviz_common pluginlib std_msgs std_srvs geometry_msgs nav_msgs limo_fire_msgs)
 pluginlib_export_plugin_description_file(rviz_common plugins.xml)
 
 install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)

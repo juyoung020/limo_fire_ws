@@ -5,6 +5,8 @@
 //   latency_s     — 측정한 값을 이만큼 늦게 내고, 시각은 낸 때로 찍음 (실물 다리는 줄을 받은 시각 now() 로 찍는다: 값은 그만큼 옛것)
 //   stamp_ahead_s — 찍은 시각을 이만큼 더 앞으로 (실물에서 메아리 시각이 EKF odom TF 보다 앞서던 것을 시뮬에서 다시 보려고)
 //   stamp_jitter_s — 위 둘에 [0, 이 값) 무작위를 더함
+// mute (실행 중 바꿀 수 있음): true 면 아무것도 안 냄 — 선이 빠진 것 같은 끊김 흉내 (dead 는 +inf 를 계속 냄).
+//   ros2 param set /sonar_sim mute true  → 연기 모드 wall 이 "초음파 끊김" 으로 쉬는지 보는 시험용
 #include <deque>
 #include <limits>
 #include <random>
@@ -38,6 +40,17 @@ public:
     ahead_ = declare_parameter<double>("stamp_ahead_s", 0.0);
     jitter_ = declare_parameter<double>("stamp_jitter_s", 0.0);
     const auto seed = declare_parameter<int>("seed", 0);
+    mute_ = declare_parameter<bool>("mute", false);
+    param_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter> & ps) {
+        rcl_interfaces::msg::SetParametersResult r;
+        r.successful = true;
+        for (const auto & p : ps) {
+          if (p.get_name() != "mute") {continue;}
+          mute_ = p.as_bool();
+          RCLCPP_WARN(get_logger(), "초음파 %s", mute_ ? "끊김 흉내 시작 (아무것도 안 냄)" : "끊김 흉내 끝");
+        }
+        return r;
+      });
     if (names.empty() || dead.size() != names.size() || base_.no_echo_ratio <= 0.0 || base_.no_echo_ratio > 1.0 ||
       base_.min_range < 0.0 || base_.max_range <= base_.min_range || base_.drop_prob < 0.0 || base_.drop_prob > 1.0 ||
       base_.noise_sigma_m < 0.0 || latency_ < 0.0 || jitter_ < 0.0 || fov_ <= 0.0)
@@ -95,6 +108,7 @@ private:
 
   void publish(size_t i, float r, const std::string & frame)
   {
+    if (mute_) {return;}
     sensor_msgs::msg::Range o;
     double shift = ahead_;
     if (jitter_ > 0.0) {shift += std::uniform_real_distribution<double>(0.0, jitter_)(rng_);}
@@ -111,6 +125,8 @@ private:
   Effects base_;
   std::vector<Effects> fx_;
   double fov_ = 0.2618, latency_ = 0.0, ahead_ = 0.0, jitter_ = 0.0;
+  bool mute_ = false;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
   std::mt19937 rng_;
   std::deque<Pending> q_;
   std::vector<rclcpp::Publisher<sensor_msgs::msg::Range>::SharedPtr> pubs_;
