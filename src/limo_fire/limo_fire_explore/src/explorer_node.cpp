@@ -1533,9 +1533,11 @@ class ExplorerNode : public rclcpp::Node {
     started_ = true;
     rerun_idle_ = 0;
     if (rerun_ && map_) {   // 다시 켬: 지금까지 만든 지도(/map)로 로봇 지도의 모르는 칸을 채움 — 남은 프론티어가 없으면 제자리 회전을 길게 안 하고 끝냄
+      // 빈 칸 문턱 64: 막힘(≥ 65)이 아닌 아는 칸은 모두 빈 칸 — 로봇 지도도 "건드렸는데 막힘 아님" 을 빈 칸으로 본다 (mdp/frontier.h). 저장 지도용 25 를 쓰면
+      // Cartographer(miss 0.49 — 0.25 까지 빔 약 27 번)가 막 그린 빈 칸이 거의 다 빠져 이미 본 곳에 프론티어가 남음 (Webots 2026-11-23: 25 → 0 칸 · 64 → 5663 칸, reports explore_speed2)
       const auto& mi = map_->info;
       const int n = env_->prime_map(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x,
-                                    (float)mi.origin.position.y, 65, 25, (int16_t)(mdp::kOccL + env_->cfg().l_hit), (int16_t)(2 * env_->cfg().l_miss));
+                                    (float)mi.origin.position.y, 65, 64, (int16_t)(mdp::kOccL + env_->cfg().l_hit), (int16_t)(2 * env_->cfg().l_miss));
       RCLCPP_INFO(get_logger(), "다시 켬: /map 으로 모르는 칸 %d 개를 채움", n);
     }
     RCLCPP_INFO(get_logger(), "시작 자세 (%.2f, %.2f, %.1f°) — 지도 창 %.1f m", s.x, s.y, s.th * 57.2958, md.gw * env_->cfg().res);

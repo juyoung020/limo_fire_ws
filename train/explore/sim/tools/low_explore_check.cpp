@@ -216,6 +216,11 @@ int main(int argc, char** argv) {
   std::string dec_input = "both", dec_url;
   long tl_n = 0, tl_fast = 0, tl_zero = 0, tl_zero_k[sim::kLowKinds] = {}, tl_stuck_run = 0, tl_stuck_max = 0, tl_stuck_long = 0, tl_plan_n = 0, tl_back = 0, tl_spin = 0;   // --time-log 몸통 속도 몫 (걸음 · v ≥ 0.9 · v < 0.05 · 그 분류별) · 충돌 검사로 선 토막 · 뒤로(v < −0.02) · 제자리 회전(|v| < 0.05, |ω| > 0.3)
   double tl_plan_ms = 0.0, tl_plan_max = 0.0;   // --time-log 계획 단계를 돈 준비(low_prepare) 시간
+  // --time-log 왕복 계측: 목표 바뀜 중 두 번 전 목표(1 m 안)로 되돌아감 · 몸통이 이미 지난 0.5 m 칸을 10 s 넘게 지나 다시 지난 거리 · 이동 거리
+  long tl_flip = 0, tl_sw_score = 0, tl_sw_gone = 0, tl_sw_renum = 0;
+  double tl_revisit = 0.0, tl_path = 0.0, tl_px = 0.0, tl_py = 0.0;
+  int tl_g1 = -1, tl_g2 = -1;   // 직전 목표 · 그 앞 목표 (칸)
+  std::vector<int32_t> tl_last;  // 0.5 m 칸마다 마지막으로 지난 걸음 (−1 안 지남)
   std::string vid_log;    // --vid-log 접두: 그림용 기록 (0.5 s 마다 참 자세 · 지도 자세 · 목표 · 경로 · 명령 · 사람 → 접두.frames.tsv, 로봇 지도 0 모름 · 1 빈 · 2 막힘 → 접두.maps.bin)
   std::string time_log;   // --time-log: 판 끝마다 아래층 걸음 분류(low_task.h kLow* 17 칸 걸음 수) · 이동 거리 · 도착 전 버린 구간 걸음·거리 · 남았던 거리 · 목적지 수 (실물 쪽 RobotEnv LowEp — 시간 손실 분해)
   std::string ep_log, lat_log, contact_log;   // --lat-log: 판 끝마다 (판 · 끝 코드 · 끝 시각 · 규칙 대신 · 답 기다리는 중 닿음 · 보냄 · 답 적용 · 실패 기록 후보 고름 · 1 순위 고름 · 정답 바닥 칸 수 · 덮음 지표 9 개(가는 칸, 굵은 0.5 m × 문턱 0.1/0.2/0.3/0.5, 굵은 1.0 m × 같은 문턱 — scripts/coverage.h)를 1 s 마다: 지표 사이 ; 값 사이 ,)
@@ -243,7 +248,7 @@ int main(int argc, char** argv) {
   std::string cand_dump;
   int cand_every = 20;
   cand::Opt co;
-  int cand_commit = 0;   // --cand-* 로 바꿈 (기본 = cand_view.h)
+  int cand_commit = -1;   // --cand-commit (음수 = lxc::Params 기본 — 실물 노드와 같음)
   std::string logp;   // --log: 시뮬 쪽 결정마다 한 줄 (판 · 시각 · 목표 · 바뀜 · 뜀 · 목표 없음 까닭 · 닫힘) — 실물 녹화 low_explore_replay --log 와 견줌
   fu::Opt fo;
   fo.time = fo.global = fo.vp = true;   // 고른 조합 (scripts/README "combine_run — 위층 fuel": 시간 + 전역 + 시점)
@@ -395,7 +400,7 @@ int main(int argc, char** argv) {
     if (node_obs) robot.set_obs(!lp.use_cand);
     robot.set_frontier_cache(fc_on, fc_check);   // 실물 노드(explorer_node.cpp)와 같은 규칙 (obs_all false)
     lp.cand = co;
-    lp.cand_commit = cand_commit;
+    if (cand_commit >= 0) lp.cand_commit = cand_commit;
     lxc::Ctl cs(lp), cr(lp);
     const double dt = (double)hc.cfg.substeps * hc.cfg.dt;
     lxd::Params dp;
@@ -889,8 +894,19 @@ int main(int argc, char** argv) {
         }
         int why = 0;
         dgs = fu::Diag();
+        const int tl_id0 = cs.cur_id();
+        const bool tl_live0 = cs.cmd().follow != 0 && cs.cmd().target >= 0;
+        const int tl_tgt0 = cs.cmd().target;
         const sim::LowCmd c1 = cs.decide(vs, ws, &why);
         why_n[why] += 1;
+        if (!time_log.empty() && tl_live0 && c1.target >= 0 && cs.cur_id() != tl_id0) {   // 목표 바뀜 까닭: 지난 번호가 새 목록에 있었나 (점수에 밀림) · 없었나 (덩어리 사라짐 · 번호 끊김)
+          if (cs.cand_index(tl_id0) >= 0) ++tl_sw_score;
+          else {   // 없어짐: 새 목록에 옛 목표 칸 1 m 안 시점이 있으면 번호만 끊긴 것
+            bool near = false;
+            for (const cand::Cand& q : cs.cands().c) near |= std::hypot(q.vp % rw.gw - tl_tgt0 % rw.gw, q.vp / rw.gw - tl_tgt0 / rw.gw) * hc.cfg.res <= 1.0;
+            ++(near ? tl_sw_renum : tl_sw_gone);
+          }
+        }
         if (lf) {
           const double dt = (double)hc.cfg.substeps * hc.cfg.dt;
           const auto wx = [&](int cell) { return w.ox + (cell % w.gw + 0.5) * hc.cfg.res; };
@@ -904,7 +920,14 @@ int main(int argc, char** argv) {
         }
         cpu.set_low_cmd(std::vector<sim::LowCmd>{c1});
         ++n_dec;
-        if (c1.target != prev_tgt) { ++n_sw; prev_tgt = c1.target; }
+        if (c1.target != prev_tgt) {
+          ++n_sw;
+          if (!time_log.empty() && c1.target >= 0) {   // 왕복: 새 목표가 두 번 전 목표에서 1 m 안 (A → B → A)
+            if (tl_g2 >= 0 && tl_g1 != c1.target && std::hypot(c1.target % rw.gw - tl_g2 % rw.gw, c1.target / rw.gw - tl_g2 / rw.gw) * hc.cfg.res <= 1.0) ++tl_flip;
+            if (tl_g1 != c1.target) { tl_g2 = tl_g1; tl_g1 = c1.target; }
+          }
+          prev_tgt = c1.target;
+        }
       }
       // 위층 (실물 쪽: RobotEnv 자기 값)
       if (!use_dec && cr.due(robot.state())) {
@@ -1132,8 +1155,9 @@ int main(int argc, char** argv) {
             std::fprintf(tf, "\t%.2f\t%d\t%.2f\t%.2f\t%d\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t", le.dist_all, abn, abd, le.left_sum, le.n_goal, cr.n_dec(), cr.n_reach(), n_sw, tl_n, tl_fast, tl_zero);
             for (int k = 0; k < sim::kLowKinds; ++k) std::fprintf(tf, "%s%ld", k ? "," : "", tl_zero_k[k]);
             if (tl_stuck_run >= 100) tl_stuck_long += tl_stuck_run;
-            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n, tl_plan_n ? tl_plan_ms / tl_plan_n : 0.0, tl_plan_max,
-                         tl_back, tl_spin);
+            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\t%ld\t%.2f\t%.2f\t%ld\t%ld\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n,
+                         tl_plan_n ? tl_plan_ms / tl_plan_n : 0.0, tl_plan_max, tl_back, tl_spin, tl_flip, tl_revisit, tl_path, tl_sw_score, tl_sw_gone, tl_sw_renum);
+            tl_flip = tl_sw_score = tl_sw_gone = tl_sw_renum = 0; tl_revisit = tl_path = 0.0; tl_g1 = tl_g2 = -1; tl_last.clear();
             tl_n = tl_fast = tl_zero = tl_stuck_run = tl_stuck_max = tl_stuck_long = tl_plan_n = tl_back = tl_spin = 0;
             tl_plan_ms = tl_plan_max = 0.0;
             for (long& q : tl_zero_k) q = 0;
@@ -1186,6 +1210,19 @@ int main(int argc, char** argv) {
         // 갇힘: 충돌 검사로 서 있는(v < 0.05) 걸음이 이어진 길이 — 가장 긴 것 · 10 s 넘는 토막의 걸음 합
         if (av < 0.05f && L[0].kind == sim::kLowImm) { ++tl_stuck_run; tl_stuck_max = std::max(tl_stuck_max, tl_stuck_run); }
         else { if (tl_stuck_run >= 100) tl_stuck_long += tl_stuck_run; tl_stuck_run = 0; }
+        {   // 다시 지난 거리: 0.5 m 칸 (지도 창 기준) — 그 칸을 마지막으로 지난 지 10 s(100 걸음) 넘었으면 이 걸음 이동을 '다시 감' 으로
+          const int B = 10, bw = (rw.gw + B - 1) / B, bh = (rw.gh + B - 1) / B;
+          if ((int)tl_last.size() != bw * bh) tl_last.assign((size_t)bw * bh, -1);
+          const double d = st[0].step > 0 ? std::hypot(st[0].x - tl_px, st[0].y - tl_py) : 0.0;
+          tl_px = st[0].x; tl_py = st[0].y;
+          tl_path += d;
+          const int cx = (int)std::floor((st[0].x - rw.ox) / (hc.cfg.res * B)), cy = (int)std::floor((st[0].y - rw.oy) / (hc.cfg.res * B));
+          if (cx >= 0 && cy >= 0 && cx < bw && cy < bh) {
+            int32_t& ls = tl_last[(size_t)cy * bw + cx];
+            if (ls >= 0 && st[0].step - ls > 100) tl_revisit += d;
+            ls = st[0].step;
+          }
+        }
       }
       if (st[0].step > 0) ep_path += std::hypot(st[0].x - ep_px, st[0].y - ep_py);
       ep_px = st[0].x; ep_py = st[0].y;
