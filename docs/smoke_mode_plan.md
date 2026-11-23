@@ -196,6 +196,9 @@
 - 방향: EKF(`limo_fire_bringup/config/ekf.yaml`)가 바퀴 오도메트리의 방향·회전 속도를 같이 썼다. 4 륜 차동은 세게 가속하거나 달리며 돌 때 바퀴 회전이 자이로와
   최대 17 % 어긋난다(`train/explore/sim/analysis/real_limo.md`) → 방향·회전 속도는 IMU 만. **실물로 확인 전** — 평상시 주행에도 들어간다.
 
+- 장애물 앞 멈칫: Nav2 RPP 앞 거리 0.5 → 0.3 m, `wall.blend` 1.0 → 0.3 — 상자 시험 첫 목표 21~35 s → 11~12 s, 순찰 멈칫 0(benchmarks 결과 11).
+  남은 것: 멀리서 만난 장애물 앞 포기 약 15 %.
+
 다음 실물 시험(0.2 m/s 로 시작, `record.launch.xml` 로 녹화):
 1. 제자리 360° 몇 번 + 1 m 직진: `/odometry/filtered` 방향 ↔ 라이다(AMCL) 방향 비교 — EKF 변경이 맞는지.
 2. 연기 모드 `hold` 와 `wall`(초음파로 벽에 맞춰 위치·방향 고침)을 같은 목표로 비교 — 실물에서 `wall` 은 아직 한 번도 안 켰다.

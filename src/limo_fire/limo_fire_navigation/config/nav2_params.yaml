@@ -114,7 +114,7 @@ controller_server:
     FollowPath:
       plugin: "nav2_regulated_pure_pursuit_controller::RegulatedPurePursuitController"
       desired_linear_vel: 0.70
-      lookahead_dist: 0.5
+      lookahead_dist: 0.3                       # 0.5 → 0.3 (2026-11-23): 0.5 는 장애물을 비켜 꺾는 경로의 안쪽을 질러 "collision ahead" 로 매번 섰다 — 연기 모드 상자 시험 첫 목표 21~35 s → 11~12 s (benchmarks 결과 11)
       min_lookahead_dist: 0.3
       max_lookahead_dist: 0.9
       lookahead_time: 1.5

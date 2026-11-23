@@ -1,0 +1,2 @@
+goal,goal_x,goal_y,result,time_s,truth_x,truth_y,est_x,est_y,arrive_err_m,est_err_m,dist_m,dist_total_m,obstacle_clear_m,static_gap_m,static_near,contacts,mover_gap_m,mover_contacts,stuck_max_s
+1,3.8,0.25,succeeded,11.17,3.80881,0.132591,3.62715,0.129191,0.117739,0.181686,3.97008,3.97008,0.14861,nan,,0,nan,0,1.1
