@@ -10,7 +10,7 @@
 //            follow 1 이면 통과(reach_step) · 경로 끝 밖(hold) · 경로 없음 → fuel 기억 비움 · (경로 끝 밖·경로 없음은 그 칸 피함) · 다시 결정
 // 판 끝(닫힘 + 진척 없음 10 s 성공 · 진척 없음 · 시간 · 닿음)은 환경(finish_step — low_explore 합친 탐사 규칙)이 정하고 부르는 쪽이 읽는다.
 // 행동 칸이 −1 인 걸음은 두 쪽 다 시뮬 규칙 추종기의 제자리 회전 (env.h apply_action 계층형 가지).
-// (2026-11-16 아래층 RL 을 그만두며 RL 목표 넘기기 가지 — follow 2 · stick — 를 뺐다. archive/rl/README.md)
+// (2026-11-16 아래층 RL 을 그만두며 RL 목표 넘기기 가지 — follow 2 · stick — 를 뺐다. archive/rl/README.md(지움·커밋 bd741233))
 #pragma once
 #include <cmath>
 #include <cstdint>

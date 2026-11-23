@@ -6,7 +6,7 @@
 //                [--obs-every 5] [--cpu] [--eval-seed]
 //   GPU 광선은 정확한 길(SIM_EXACT=1, sim/include/optix_rt.h)로 돈다 — 같은 인자의 --cpu 판과 판 기록이 비트까지 같다(ts 만 다름). 학습 기본인
 //   RT 코어 빠른 길은 모서리에 걸친 광선에서 다른 삼각형을 골라 빔 수만 개에 하나꼴로 갈린다. 빠른 길로 재려면 SIM_EXACT=0 (run.json ray_path 에 적힘)
-//   계층형 규칙 정책(slot0 · graph_* · cand_*) 판은 2026-11-17 에 archive/rl 로 — 위층 견줌은 scripts/combine_run
+//   계층형 규칙 정책(slot0 · graph_* · cand_*) 판은 2026-11-17 에 archive/rl(지움·커밋 bd741233) 로 — 위층 견줌은 scripts/combine_run
 //   --eval-seed: 장면 i 의 시뮬 씨앗을 학습 러너 평가와 같은 규칙(train.cpp evaluate: seed · 7919 + 17 + i)으로 — --scenes 를 train --test 와
 //                같은 차례로 주면 RL 평가·scripts/hybrid_eval 과 같은 시작점(환경 번호 같으면 같은 시작 칸·방향·바닥). 기본은 옛 규칙(seed · 1000003 + i · 7919)
 //   → <root>/<name>_<판>/ (run.json kind "baseline", progress.jsonl, episodes.jsonl, evals/frontier.json, replays/*.xrp)

@@ -73,7 +73,7 @@
 노드·스레드마다 무엇을 받고 내는지(토픽·QoS·주기·상태 값)는 [실행 구조](docs/runtime_io.md), 센서 토픽은 [센서 토픽](docs/sensor_topics.md).
 
 강화학습(위층 후보 고르기 + 아래층 속도 직접, PPO)으로 탐사하려던 계획은 실물에서 시뮬과의 격차가 크고 A* 아래층이 훨씬 빠르고 잘 돼서
-2026-11-16 에 그만뒀다. 그때의 코드·결과·영상은 [archive/rl](archive/rl/README.md).
+2026-11-16 에 그만뒀다. 그때의 코드·결과·영상은 [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md).
 
 ### 프론티어 탐사 — 규칙 위층 + A*
 
@@ -168,7 +168,6 @@ limo_fire_ws/            ROS 2 워크스페이스 (여기서 colcon build)
 ├── firmware/            ESP32 코드
 ├── docs/                아이디어·스펙·부품 문서
 ├── refs/                참고 자료 (papers/ code/ datasheets/)       [COLCON_IGNORE]
-├── archive/             안 쓰는 것                                  [COLCON_IGNORE]
 └── env.sh               워크스페이스 환경 (conda 빼고 ROS 2 + install)
 ```
 

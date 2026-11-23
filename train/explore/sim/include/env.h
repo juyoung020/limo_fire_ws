@@ -2,7 +2,7 @@
 // 커널 한 번 = 행동 하나(substeps × dt, 0.1 s). GPU 커널(src/env_kernel.cu)과 CPU 참조판(src/env_ref.cpp)이 이 단계 함수들을 같이 불러
 // 비트까지 같은 값을 낸다(tools/env_verify). 블록 안 합치기는 정수만(순서와 무관) — 결정적. 실물 노드(limo_fire_explore RobotEnv)도 센서 몫만 실물 값으로 바꿔 같은 함수를 부른다.
 // 지금 탐사 구성이 쓰는 길: 계층형(kActPath) + 아래층 걸음 길(EnvCfg::low_rl — 걸음 하나 0.1 s, 목표는 호스트 위층이 LowCmd 로, low_rl.h) + 합친 탐사(low_explore).
-// 판 끝 코드·끝 조건은 mdp/episode.h. 그만둔 강화학습의 보상·커리큘럼은 2026-11-17 에 걷어냄 (archive/rl/train/explore/mdp).
+// 판 끝 코드·끝 조건은 mdp/episode.h. 그만둔 강화학습의 보상·커리큘럼은 2026-11-17 에 걷어냄 (archive/rl/train/explore/mdp(지움·커밋 bd741233)).
 //
 // 한 행동 (env_step):
 //   0. 끝난 판이면 리셋: 맵·시작 칸·방향·라이다 오차 무작위화·지도 비움

@@ -1,7 +1,7 @@
 // 정답 지도를 다 아는 순회 (combine_run --gt-bound — 시뮬 전용 진단, 정답 격자를 쓴다). 측정 전용, 호스트(CPU)에서만 돈다.
 //   build_gt : 정답 격자에서 설 수 있는 칸 · 닫히려면 알아야 하는 칸 · 타일 닻과 닻마다 거리 표를 맵마다 한 번 만든다
 //   gt_tour  : 그 닻으로 탐욕 덮기 + 최근접 이웃·2-opt 순회 — "지도를 미리 다 알면 얼마나 짧게 도나" 의 참고값 (아래)
-// 후보 고르기 규칙(cand_gain · cand_tsp · cand_gt …)은 지웠다 — frontier_run --modes cand_* 는 2026-11-17 archive/rl, combine_run --upper cand_tsp 는 2026-11-18.
+// 후보 고르기 규칙(cand_gain · cand_tsp · cand_gt …)은 지웠다 — frontier_run --modes cand_* 는 2026-11-17 archive/rl(지움·커밋 bd741233), combine_run --upper cand_tsp 는 2026-11-18.
 #pragma once
 #include <algorithm>
 #include <cmath>

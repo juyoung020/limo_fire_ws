@@ -302,5 +302,5 @@ Orin 메모리 어림 (기본: yolo_coco + 매퍼, 로봇에서 RViz 안 켬):
 ## 인식 벤치마크 (보관)
 
 Webots 정답과 장마다 비교하던 `perception_benchmark` 노드(2026-10-29 결과는 [docs/benchmarks](../../../docs/benchmarks/README.md))는 2026-11-18 에
-[archive/perception_benchmark](../../../archive/perception_benchmark/) 로 옮겼다 (빌드·`sim.launch.xml benchmark:=` 에서 빠짐).
+[archive/perception_benchmark](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/perception_benchmark/) 로 옮겼다 (빌드·`sim.launch.xml benchmark:=` 에서 빠짐).
 짝짓기·AP 는 학습기와 같이 쓰는 `include/limo_fire_perception/det_metrics.hpp` 에 그대로 있다.

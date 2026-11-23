@@ -1,7 +1,7 @@
 # 두 층 합친 탐사 측정(combine_run): 시뮬(limo_sim) + 프론티어 기준선(baselines/frontier) + 위층 slot0 · fuel(fuel_upper.h).
 #   cmake -S train/explore/scripts -B <빌드> -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.0/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=86
 #   cmake --build <빌드> -j8 --target combine_run
-# 탐사 강화학습(학습기 train · 평가 low_policy_run · hybrid_eval)은 2026-11-16 에 그만둠 — archive/rl/README.md
+# 탐사 강화학습(학습기 train · 평가 low_policy_run · hybrid_eval)은 2026-11-16 에 그만둠 — archive/rl/README.md(지움·커밋 bd741233)
 cmake_minimum_required(VERSION 3.22)
 # GPU 아키텍처 기본값은 project() 앞에서 정한다 — project() 가 CUDA 를 켜며 nvcc 기본값(75)을 넣어 버려, 뒤에서 "없으면" 을 보면 늘 있다.
 # -DCMAKE_CUDA_ARCHITECTURES=… 나 환경 변수 CUDAARCHS 를 주면 그 값을 쓴다.

@@ -8,7 +8,7 @@
 | `cand_rules.h` | 정답 지도를 다 아는 순회(`combine_run --gt-bound` — 시뮬 전용 진단) |
 
 탐사 강화학습 실행기(학습기 `train.cpp` · 아래층 정책 측정 `low_policy_run`/`low_run.cpp` · `hybrid_eval.cpp` · 판정 `tools/judge_low.py`)는 2026-11-16 에 그만두고
-[archive/rl](../../../archive/rl/README.md) 로 옮겼다. 그때의 이 README(학습기 옵션·아래층 판정 포함)는 `archive/rl/train/explore/scripts/README.md`.
+[archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md) 로 옮겼다. 그때의 이 README(학습기 옵션·아래층 판정 포함)는 `archive/rl/train/explore/scripts/README.md`.
 아래 결과 표에 나오는 "아래층 low_w3 36000"·"아래층 RL" 은 그때 기록이다(위층 고르기 비교의 근거라 남김). 위층 RL 견줌·정답 상한(`oracle_run`)·그래프 모드 기록은 archive 쪽 README.
 
 ## combine_run — 위층 fuel (`--upper fuel`, `fuel_upper.h`, 2026-11-15)

@@ -281,7 +281,7 @@ class Json {
 };
 
 // =============================================================================================
-// progress 키 이름 — trainfmt/src/keys.rs 와 같은 표(SB3 이름 꼴 + 탐사 지표). PPO 키는 2026-11-18 에 뺐다(archive/rl).
+// progress 키 이름 — trainfmt/src/keys.rs 와 같은 표(SB3 이름 꼴 + 탐사 지표). PPO 키는 2026-11-18 에 뺐다(archive/rl(지움·커밋 bd741233)).
 
 namespace key {
 // time/

@@ -1,6 +1,6 @@
 // 탐사 시뮬 관측 만들기: 깊이 관측(깊이 카메라 장애물 층·충돌 감시가 읽음)과 계층형 후보 칸. 호스트·장치 공용.
 // sim/include/env.h 끝에서 include 된다(EnvState·EnvBatch·Shared 를 씀). GPU 커널(env_kernel.cu)과 CPU 참조판(env_ref.cpp · obs_ref.h)이 같은 함수를 부른다.
-// 2026-11-18: 그만둔 강화학습 정책 관측(가까운·먼 지도 그림, 라이다 4 장·세기 1D, 숫자 64 칸과 그 지연, 후보 특징 칸)을 지움 (archive/rl).
+// 2026-11-18: 그만둔 강화학습 정책 관측(가까운·먼 지도 그림, 라이다 4 장·세기 1D, 숫자 64 칸과 그 지연, 후보 특징 칸)을 지움 (archive/rl(지움·커밋 bd741233)).
 //
 // 프론티어 덩어리 요약 = mdp/frontier.h reach_summary (기준선 frontier_search: 로봇 반경 kRobotRadius 로 막힘 팽창, 크기 문턱 kFrontMinSize) — 닫힘(EnvState::map_closed)·후보.
 //   CPU 참조판은 obs_ref.h reach_obs 가, GPU 는 env_kernel.cu reach_block 이 같은 값을 블록 병렬로 낸다.

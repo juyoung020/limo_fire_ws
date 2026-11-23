@@ -219,6 +219,7 @@
 
 ### Removed
 
+- 안 쓰는 옛 코드 모음(archive — 강화학습·옛 탐사 환경·옛 섀시 드라이버 등). 링크는 지우기 직전 커밋으로 남김
 - 탐사 위층 판단 모델(LLM)을 지움 — 위층·물체로 가기는 규칙만, launch 인자 decider 없음
 - 거의 같던 Webots 장애물 시험 월드 둘을 `limo_fire_obstacles_ext` 하나로 합침
 - YOLO 옛 작업 스레드 판(launch 인자 gpu_thread)을 지움 — 로봇에서 지금 판 확인됨

@@ -6,7 +6,7 @@
 //   · 4 옛 이른 끝 선언(2026-11-18 지움, 지금은 안 나옴) · 5 옛 사람 닿음 코드(지금은 안 나옴)
 //   · 6 진행 없음(지도에서 판 처음 막힘이 된 칸이 한 행동에 kIdleOccMin 개 이상인 걸음이 kIdleTime 동안 없음)
 //   terminal() = 끊김이 아닌 끝 (옛 학습기가 가치를 메울지 가르던 것 — 도구 몇이 아직 씀)
-// (보상·커리큘럼은 그만둔 강화학습 것이라 2026-11-17 에 archive/rl/train/explore/mdp 로 옮김)
+// (보상·커리큘럼은 그만둔 강화학습 것이라 2026-11-17 에 archive/rl/train/explore/mdp(지움·커밋 bd741233) 로 옮김)
 #pragma once
 #include <cstdint>
 

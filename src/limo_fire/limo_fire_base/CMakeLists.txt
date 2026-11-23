@@ -16,8 +16,8 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(limo_msgs REQUIRED)
 
-# WeGo/AgileX limo_base(archive/limo_base) 를 그대로 가져와 받고 버리던 프레임(리모컨·모터·바퀴 거리)만 더 낸다.
-# 원본과 다른 줄은 "limo_fire" 표시 — diff -r archive/limo_base src/limo_fire/limo_fire_base 로 본다
+# WeGo/AgileX limo_base(지운 archive/limo_base — 커밋 bd741233) 를 그대로 가져와 받고 버리던 프레임(리모컨·모터·바퀴 거리)만 더 낸다.
+# 원본과 다른 줄은 "limo_fire" 표시 — diff -r (커밋 bd741233 의 archive/limo_base) src/limo_fire/limo_fire_base 로 본다
 add_executable(limo_fire_base src/limo_base_node.cpp src/limo_driver.cpp src/serial_port.cpp)
 target_compile_features(limo_fire_base PUBLIC cxx_std_14)
 target_include_directories(limo_fire_base PRIVATE include)

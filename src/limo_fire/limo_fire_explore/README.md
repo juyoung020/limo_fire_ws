@@ -9,7 +9,7 @@
 |---|---|---|
 | `explorer` | 위층 규칙(프론티어 후보 0 번) + 아래층 A* 경로 추종 (아래 "합친 탐사") — 시뮬과 같은 코드 | 멈춘 채 뜸 → 버튼 (리모컨 오토일 때만) |
 
-탐사 강화학습(RL 정책 노드 `explore_rl`, 아래층 RL 정책 `lower:=rl`)은 2026-11-16 에 그만두고 [archive/rl](../../../archive/rl/README.md) 로 옮겼다
+탐사 강화학습(RL 정책 노드 `explore_rl`, 아래층 RL 정책 `lower:=rl`)은 2026-11-16 에 그만두고 [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md) 로 옮겼다
 (실물에서 시뮬과의 격차가 컸고, A* 경로 추종 아래층이 훨씬 빠르고 잘 됐다). 그때의 이 README 는 `archive/rl/src/limo_fire/limo_fire_explore/README.md`.
 패키지·노드 이름(`limo_fire_explore`, `explorer`)은 launch·녹화·RViz 설정이 쓰고 있어 그대로 둔다.
 

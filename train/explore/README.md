@@ -49,7 +49,7 @@ explore/
 - 많은 판 측정은 `scripts/combine_run`(GPU).
 
 탐사 강화학습(신경망 `network/`, PPO `ppo/`, 학습기 `scripts/train.cpp`, 두 층 계획 `ROADMAP.md`)은 2026-11-16 에 그만두고
-[archive/rl](../../archive/rl/README.md) 로 옮겼다 — 실물 LIMO 에서 시뮬과의 격차가 컸고 A* 아래층이 훨씬 빠르고 잘 됐다.
+[archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md) 로 옮겼다 — 실물 LIMO 에서 시뮬과의 격차가 컸고 A* 아래층이 훨씬 빠르고 잘 됐다.
 시뮬에 남아 있던 아래층 정책 길(정책 명령·관측·자동 목표·사람 추적)과 `mdp/` 의 보상·커리큘럼·그래프 모드도 2026-11-17 에 걷어냈다
 (판 끝 코드·끝 조건은 `mdp/episode.h`, 옮긴 목록은 archive/rl README).
 

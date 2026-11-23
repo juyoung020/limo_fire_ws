@@ -1,6 +1,6 @@
 # viewer — 탐사 실행 폴더 뷰어 (trainview)
 
-> 탐사 강화학습은 2026-11-16 에 그만뒀다([archive/rl](../../../archive/rl/README.md)). 뷰어는 프론티어 기준선(`scripts/frontier_run.cpp`)이 쓰는 실행 폴더를 보는 데 쓴다.
+> 탐사 강화학습은 2026-11-16 에 그만뒀다([archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md)). 뷰어는 프론티어 기준선(`scripts/frontier_run.cpp`)이 쓰는 실행 폴더를 보는 데 쓴다.
 
 실행 폴더를 브라우저로 본다. 탭 셋:
 

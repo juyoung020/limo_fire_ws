@@ -99,7 +99,7 @@ DEV void low_begin(const EnvBatch& b, const EnvState& e, int env, const PathWhy&
 }
 
 // 걸음 끝 (finish_step 의 e.step += 1 뒤, 판 끝 판정 앞): 걸음 거리 · 닿음 까닭 · 합친 탐사의 통과·경로 끝 표시와 정체(막힘 신호 재료).
-// 판은 안 끝낸다 (옛 단독 과제의 목표 수·시간 끝은 2026-11-17 에 걷어냄, archive/rl)
+// 판은 안 끝낸다 (옛 단독 과제의 목표 수·시간 끝은 2026-11-17 에 걷어냄, archive/rl(지움·커밋 bd741233))
 DEV void low_finish(const EnvBatch& b, const EnvState& e, int env) {
   if (!b.low) return;
   const EnvCfg& c = b.cfg;

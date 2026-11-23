@@ -9,7 +9,6 @@ Log/
 sim/wego_LimoIsaacSIM/USD/WegoLimo/
 
 # 아카이브: 교수님 Webots 시뮬 클론과 빌드 결과물
-archive/limo_ws_webots_prof/
 
 # 큰 파일
 *.usd
@@ -31,7 +30,6 @@ train/maps/target/
 tools/repo_check/target/
 tools/io_table/target/
 train/maps/out/
-archive/explore_env/build/
 
 # YOLO 학습 데이터
 train/detect/data/*

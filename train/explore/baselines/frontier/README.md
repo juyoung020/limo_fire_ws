@@ -2,7 +2,7 @@
 
 **시뮬 견줌 기준선 — 로봇에서 안 씀.** 로봇 탐사는 `limo_fire_explore` 의 합친 탐사(`/explore/explorer`) 하나다.
 지금 쓰는 곳: `scripts/combine_run`(합친 탐사 측정 — 판 길이 상한을 이 설정 `fast` 판에서 읽음, 이 라이브러리를 링크) · `scripts/frontier_run`(이 기준선을 돌려 뷰어 `trainview` 실행 폴더로) · `tools/frontier_check`(mdp/frontier.h CPU == GPU).
-탐사 비교 기준선 (원래 탐사 RL 정책이 이겨야 할 대상 — 강화학습은 2026-11-16 에 그만둠, [archive/rl](../../../../archive/rl/README.md)).
+탐사 비교 기준선 (원래 탐사 RL 정책이 이겨야 할 대상 — 강화학습은 2026-11-16 에 그만둠, [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md)).
 GPU 시뮬(`sim/`)을 **`env_api.h` 로만** 쓰고(시뮬 코드는 안 고침), 정책처럼 **지도(`get_map`)와 지도 자세(참값 + 오차)만** 본다.
 
 ```

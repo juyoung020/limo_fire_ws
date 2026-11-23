@@ -303,7 +303,7 @@ Env::Env(const EnvHostCfg& hc, const std::vector<World>& worlds, const LidarMode
       if (hc.cfg.cam_lw > 0) b_.cldep = alloc<uint8_t>((size_t)cam_npix(hc.cfg) * n_env);   // 층 전용 깊이 (갱신 때마다 새로 그림 — 상태 아님)
     }
     if (hc.cfg.low_stat || hc.cfg.low_task) b_.low = alloc<LowEp>(n_env);   // 아래층 계측·단독 과제 (include/low_task.h)
-    if (hc.cfg.low_task && !hc.cfg.low_explore) throw std::runtime_error("low_task 는 low_explore(합친 탐사)와 같이 켠다 — 단독 과제 모드는 걷어냄 (archive/rl)");
+    if (hc.cfg.low_task && !hc.cfg.low_explore) throw std::runtime_error("low_task 는 low_explore(합친 탐사)와 같이 켠다 — 단독 과제 모드는 걷어냄 (archive/rl(지움·커밋 bd741233))");
     if (hc.cfg.low_task) b_.lowcmd = alloc<LowCmd>(n_env);
     if (hc.cfg.low_rl) {   // 아래층 걸음 길 (include/low_task.h · low_rl.h)
       if (!hc.cfg.low_task) throw std::runtime_error("low_rl 은 low_task 와 같이 켠다");

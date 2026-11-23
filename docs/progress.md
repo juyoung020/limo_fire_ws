@@ -11,7 +11,7 @@
 | 워크스페이스·규칙 | 됨 | 루트, [CLAUDE.md](../CLAUDE.md) |
 | 시뮬레이터 역할 나누기 | 됨 | [README](../README.md#시뮬레이션) |
 | 맵 52,032 개 + 소방 시설 배치 | 됨 | `train/maps` |
-| 탐사 (GPU 시뮬·프론티어 기준선·위층 규칙 + 아래층 A*) | 됨 — 실물 확정 구성(2026-11-16, 위층은 2026-11-23 규칙으로). 강화학습은 그만둠 | `train/explore`, `limo_fire_explore`, [archive/rl](../archive/rl/README.md) |
+| 탐사 (GPU 시뮬·프론티어 기준선·위층 규칙 + 아래층 A*) | 됨 — 실물 확정 구성(2026-11-16, 위층은 2026-11-23 규칙으로). 강화학습은 그만둠 | `train/explore`, `limo_fire_explore`, [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md) |
 | LIMO Pro 기본 URDF·TF | 됨 — 센서 모듈은 배치 정해지면 | `src/limo_fire/limo_fire_description` |
 | YOLO 데이터 모으기 | 공개 데이터·크롤링 됨, 직접 찍기 남음 | `train/detect/data` |
 | 자동 라벨러 (SAM 3, C++/CUDA) | 됨 — 6.8 만 장 라벨, YOLO 데이터셋(8:1:1) 만듦 | `train/detect/teacher`, `tools/yolods` |
@@ -25,7 +25,7 @@
 ## 1. 워크스페이스
 
 - `~/limo_fire_ws` 가 colcon 루트. 남의 코드는 `src/external`, 우리 패키지는 `src/limo_fire/limo_fire_<역할>`.
-- `sim/ train/ refs/ archive/` 는 `COLCON_IGNORE` — 빌드에서 빠진다.
+- `sim/ train/ refs/` 는 `COLCON_IGNORE` — 빌드에서 빠진다.
 - 저장소 하나에 다 넣는다(서브모듈 안 씀). 외부 코드는 받은 커밋을 README 표에 적어 둔다.
 - 규칙: 새 코드는 Rust·C++ 만, launch 는 XML/YAML, 작업 전 `git pull`, 작업 단위마다 커밋·푸시.
 - `env.sh`: conda 의 Python 3.14 가 `rclpy` 를 깨뜨려서(Webots 감독 노드가 죽고 `/clock` 이 안 나옴) PATH 에서 conda 를 빼고 ROS 2 Humble 을 연다.
@@ -66,7 +66,7 @@ AWS 병원·창고·서점·집 월드(`sim/maps`)는 메시라 아직 격자로
 - 실물 LIMO 녹화로 맞춘 구동·라이다·IMU·깊이, Cartographer 식 확률 지도, 움직이는 사람, 보상, 로봇 중심 관측(가까운·먼 지도, 깊이, 라이다, 숫자 — 크기는 `train/explore/mdp/obs_layout.h`)을 CUDA 커널 한 번에 돌린다. CPU 참조판과 비트까지 같다.
 - 행동은 속도 직접(0.1 s 마다) 또는 목적지 고르기(1 s 마다 프론티어 후보 8 곳 중 하나). 상세는 `train/explore/mdp/README.md`.
 - 실행·검증 방법은 [train/README.md](../train/README.md), 실측 근거는 `train/explore/sim/analysis`.
-- 프론티어 기준선·합친 탐사 측정(`combine_run`)·학습 뷰어가 있다(`train/explore`). 강화학습(PPO 학습기·정책·계획)은 2026-11-16 에 그만두고 [archive/rl](../archive/rl/README.md) 로 옮겼다.
+- 프론티어 기준선·합친 탐사 측정(`combine_run`)·학습 뷰어가 있다(`train/explore`). 강화학습(PPO 학습기·정책·계획)은 2026-11-16 에 그만두고 [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md) 로 옮겼다.
 - 첫 초안 환경(목표점 행동·칸 DDA 라이다, 2026-10-23)은 `archive/explore_env` 로 옮겼다.
 
 ## 5. URDF·TF (`limo_fire_description`)

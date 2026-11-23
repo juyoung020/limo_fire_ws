@@ -10,7 +10,7 @@
 //  (3) 합친 탐사 (EnvCfg::low_explore — 도구 scripts/combine_run.cpp · 실물 노드 limo_fire_explore explorer): 위층이 고른 칸을 아래층 규칙 추종기가 몰아 탐사를 끝까지 한다.
 //      판 끝은 탐사 규칙(닫힘 성공·진행 없음·닿음·안전 시간)만. 통과·경로 끝이 목표 밖은 LowEp 에 적기만(reached·off·hold),
 //      정체는 막힘 신호(LowRl::stall)만 세우고 기준점을 새로 잡는다 (low_step.h low_finish).
-//  (옛 단독 과제 — 목표 수·시간·정체로 판을 끝내던 아래층 RL 학습 판 — 은 2026-11-17 에 걷어냄, archive/rl)
+//  (옛 단독 과제 — 목표 수·시간·정체로 판을 끝내던 아래층 RL 학습 판 — 은 2026-11-17 에 걷어냄, archive/rl(지움·커밋 bd741233))
 #pragma once
 
 namespace sim {

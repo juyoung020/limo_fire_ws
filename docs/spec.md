@@ -50,7 +50,7 @@ ROS 통신은 연속 센서 데이터는 Topic, 크기 판단 같은 단발 질�
 [limo_fire_explore README](../src/limo_fire/limo_fire_explore/README.md) "합친 탐사", 시뮬에서 같은 코드로 재는 법은 [train/explore/scripts](../train/explore/scripts/README.md).
 
 처음에는 강화학습 두 층(위층 후보 고르기 + 아래층 속도 직접, PPO)으로 하려 했지만, 실물 LIMO 에서 시뮬과의 격차가 크고 A* 아래층이 훨씬 빠르고 잘 돼서
-2026-11-16 에 그만뒀다. 그때의 계획·결과·코드는 [archive/rl](../archive/rl/README.md).
+2026-11-16 에 그만뒀다. 그때의 계획·결과·코드는 [archive/rl](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/README.md).
 
 **덮음의 정의** (2026-11-04 정함, 자세히는 [train/explore/mdp/README.md](../train/explore/mdp/README.md) "덮음·닫힘·끝"): 라이다 평면 2D, 5 cm 칸. 분모 = 출발점에서 로봇이 갈 수 있는 바닥에 맞닿은 벽 면 칸(정적 장면만), 분자 = 라이다 빔 끝점이 한 번이라도 떨어진 벽 면 칸. 성공 = 로봇 자기 지도의 닫힘(2026-11-08 부터 — 끝 선언·덮음 95 % 규칙을 대신함)(막힘을 로봇 반경만큼 팽창하고 갈 수 있는 칸 flood fill 이 모름에 안 닿음).
 

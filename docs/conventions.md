@@ -38,8 +38,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 ├── tools/io_table/            실행 중인 노드 입출력(ros2 node info) ↔ docs/runtime_io.md 생성 칸 견주기·새로 쓰기(Rust) [COLCON_IGNORE]
 ├── tools/sensor_view/         ESP32 시험 코드(firmware/sensor_check) 화면: 열화상·레이더 (C++/Qt5) [COLCON_IGNORE]
 ├── docs/                      문서
-├── refs/                      참고 자료                    [COLCON_IGNORE]
-└── archive/                   안 쓰는 것                   [COLCON_IGNORE]
+└── refs/                      참고 자료                    [COLCON_IGNORE]
 ```
 
 - 패키지는 역할마다 하나, 이름은 `limo_fire_<역할>`. 새 패키지는 위 목록에 맞춰 만들고, 목록에 없는 역할이면 이 목록부터 고친다.

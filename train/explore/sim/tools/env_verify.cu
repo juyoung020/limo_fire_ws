@@ -5,7 +5,7 @@
 //   --negative: GPU 쪽 행동 하나를 바꿔 일부러 어긋나게 한다 (검사가 틀림을 잡는지)
 //   --people K: 환경마다 사람 상한 K (판마다 0~K 명, people.h). --negative-person: 가운데 걸음에 GPU 쪽 사람 하나를 1 cm 옮긴다
 //   --slot0: (--hier 와) 늘 후보 0 번 — 복구·목표 허용 길까지 비교
-//   --eval: 옛 평가 도구(frontier_run --modes slot0, archive/rl)와 같은 조건 — --hier --slot0 · 커리큘럼 끔 · 환경 32 · 결정 120(평가 판 평균 길이쯤) · CPU 참조판 스레드 8
+//   --eval: 옛 평가 도구(frontier_run --modes slot0, archive/rl(지움·커밋 bd741233))와 같은 조건 — --hier --slot0 · 커리큘럼 끔 · 환경 32 · 결정 120(평가 판 평균 길이쯤) · CPU 참조판 스레드 8
 //           (--envs·--steps·--threads 를 뒤에 주면 그 값).
 //           --people K 를 같이 주면 사람 있는 평가. --seed S: Env 씨앗 (기본 7)
 //   비교하는 GPU 광선 길을 끝줄에 적는다. 정확한 길(SIM_EXACT=1, 여기 기본)·소프트 순회만 비트 비교 대상이다 — RT 코어 빠른 길(SIM_EXACT=0, 학습 기본)은

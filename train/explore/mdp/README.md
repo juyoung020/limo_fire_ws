@@ -4,7 +4,7 @@
 값은 코드 안에 둔다 (바꾸면 다시 컴파일).
 
 > 탐사 강화학습은 2026-11-16 에 그만뒀다. 보상·커리큘럼·정책 관측·그래프 모드와 그때 이 README 전체(학습 기록·측정 표)는
-> [archive/rl/train/explore/mdp](../../../archive/rl/train/explore/mdp/README.md) 로 옮겼다.
+> [archive/rl/train/explore/mdp](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/rl/train/explore/mdp/README.md) 로 옮겼다.
 > 코드 주석의 `mdp/README "…"` 가운데 여기 없는 절(계층형 · 커리큘럼 · 아래층 RL · 그래프 모드 등의 측정 근거)은 그 옛 README 에 있다.
 
 | 파일 | 내용 |

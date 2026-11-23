@@ -1,7 +1,7 @@
 //! progress.jsonl 키 이름 — `<묶음>/<이름>` 꼴(Stable-Baselines3 logger 이름 꼴)에 탐사 지표를 더한 것.
 //! 쓰는 쪽(runfolder.h `rf::key`)과 같은 표다. `runcheck` 가 이 표에 없는 키를 알린다(틀린 철자 잡기).
 //!
-//! 2026-11-18: 강화학습을 그만두며(archive/rl) PPO·보상·커리큘럼·자원 키(train/·reward/·eval_reward/·curriculum/·gpu/·log/,
+//! 2026-11-18: 강화학습을 그만두며(archive/rl(지움·커밋 bd741233)) PPO·보상·커리큘럼·자원 키(train/·reward/·eval_reward/·curriculum/·gpu/·log/,
 //! time/fps·*_ms, rollout/ep_rew_mean 등)를 뺐다. 남은 것은 프론티어 기준선(frontier_run)이 쓰거나 뷰어가 읽는 키뿐이다.
 //! 옛 RL 실행 폴더를 runcheck 하면 그 키들은 경고(모르는 키)로 나온다 — 오류는 아니다.
 

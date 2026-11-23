@@ -1,5 +1,5 @@
 // combine_run — 두 층을 한 판에서 합쳐 탐사를 끝까지 돌린다: 위층 = 가장 가까운 후보 규칙(slot0, 1 Hz) 또는 fuel, 아래층 = 규칙 추종기(A* + 경로 추종).
-// (아래층 RL 정책 --policy 는 2026-11-16 에 그만둠 — archive/rl/README.md.) 시뮬은 아래층 걸음(EnvCfg::low_rl, step 한 번 = 0.1 s) + 합친 탐사 스위치(EnvCfg::low_explore — 탐사 판 끝 규칙 그대로, 정체는 막힘 신호만)로 돈다.
+// (아래층 RL 정책 --policy 는 2026-11-16 에 그만둠 — archive/rl/README.md.(지움·커밋 bd741233)) 시뮬은 아래층 걸음(EnvCfg::low_rl, step 한 번 = 0.1 s) + 합친 탐사 스위치(EnvCfg::low_explore — 탐사 판 끝 규칙 그대로, 정체는 막힘 신호만)로 돈다.
 //
 //   combine_run --scenes a.scene [b.scene …] [--episodes 256] [--seed 1] [--people 0] [--eval-seed] [--out <접두사>]
 //               [--no-avoid] [--no-redecide] [--no-stick] [--stall-s <초>] [--close-lidar] [--env …] [--model …] [--frontier …]
