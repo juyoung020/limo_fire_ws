@@ -270,6 +270,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 |---|---|---|
 | `/ekf_filter_node_odom` (`config/ekf.yaml`, 30 Hz) | `odom`(=`/odom`), `imu`(=`/imu`) | `/odometry/filtered` (`odom`→`base_link`), TF `odom→base_link` |
 | `cartographer_node` (`limo_fire_navigation/config/cartographer_2d.lua`) | `/scan`, `/imu`, `odom` → remap `/odometry/filtered` | TF `map→odom` (`pose_publish_period_sec 0.02` = 50 Hz), `/submap_list`, `/trajectory_node_list` 등 |
+| ↳ `sim`·`real.launch.xml slam:=true` (`cartographer_2d_pose_only.lua`, `mapping.launch.xml map_odom_tf:=false`) | 같음 | TF 안 냄 → `/tracked_pose` (`geometry_msgs/PoseStamped`, `map` 에서 본 `imu_link`, 50 Hz). `map→odom` 은 `smoke_mode` 가 낸다 ([지도 만들기 중 연기 모드](../src/limo_fire/limo_fire_navigation/README.md#지도-만들기-중-연기-모드)) |
+| `/smoke_slam_handover` (`limo_fire_navigation`, `navigation.launch.xml localization:=false` 일 때만) | `/tracked_pose`, `/map`, `/smoke_mode/map`, `/explore/state` `/explore/goal_marker`, `/mission/patrol_active`, TF | `~/slam_pose` (20 Hz → `smoke_mode` 의 `amcl_pose` 자리), `~/map` (TL, 연기 켤 때 얼린 지도 → `smoke_mode` 의 `map` 자리), `~/state` (TL: `slam` `entering` `smoke` `leaving`) · `~/status` (TL, 한글 한 줄). 서비스 `/smoke_mode/set` (이때 `smoke_mode` 의 것은 `/smoke_mode/set_direct`), 부름: Cartographer `finish_trajectory` · `start_trajectory` · `trajectory_query` · `write_state` · `get_trajectory_states`, `/map_saver/save_map`, `/explore/enable`, 액션 `/navigate_to_pose` |
 | `cartographer_occupancy_grid_node` (`-resolution 0.05 -publish_period_sec 1.0`) | `/submap_list` | `/map` (`nav_msgs/OccupancyGrid`, 1 Hz) — 합친 탐사에서는 RViz 만 읽음 |
 
 ### 인식 — `/perception/object_detector` (`limo_fire_perception/src/object_detector_node.cpp`, 설정 `config/yolo_coco.yaml` · `yolo_fire.yaml`)

@@ -20,8 +20,9 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 
 운용 화면(`limo_fire.rviz`)의 **Smoke 패널** 버튼이 같은 서비스를 부른다 — [limo_fire_rviz](../limo_fire_rviz/README.md#연기-모드-패널-limo_fire_rvizsmokepanel-smoke).
 
-저장 지도 위치 추정(`navigation.launch.xml`, 기본 `localization:=true`)일 때만 켜진다. 지도 만들기(SLAM) 중이거나,
-아직 AMCL 자세·지도·`odom → base_link` TF 가 없으면 켜기를 거절하고 까닭을 돌려준다.
+저장 지도 위치 추정(`navigation.launch.xml`, 기본 `localization:=true`)과 지도 만들기(SLAM, `sim`·`real.launch.xml slam:=true`) 둘 다 같은 서비스로 켠다.
+지도 만들기 중이면 그때까지 만든 지도를 얼려 그 위에서 돌고, 끄면 지도 만들기를 이어 간다 — 아래 [지도 만들기 중 연기 모드](#지도-만들기-중-연기-모드).
+저장 지도에서 아직 AMCL 자세·지도·`odom → base_link` TF 가 없으면 켜기를 거절하고 까닭을 돌려준다.
 
 ### 어떤 센서를 쓰나
 
@@ -108,6 +109,68 @@ ros2 topic echo /smoke_mode/active                                        # 지�
   map_server + map_saver + 고정 TF + 가짜 초음파로 켜기 → 상태 `wall`·쉼 없음·더한 칸 6 → 초음파를 끊자 "초음파 끊김" 으로 쉼 → 나와도 6 칸 유지 →
   `save_map` 이 `map_smoke_<날짜_시각>.yaml/.pgm` 을 따로 씀(원본 그대로) → `clear_map` 으로 0. **Webots 주행 비교(쉼 있는 `wall` vs 없는 `wall` vs `hold`)는 아직**.
 - **아직 안 함**: 실물 주행, 실물 수준 오도메트리 오차에서의 측정.
+
+## 지도 만들기 중 연기 모드
+
+지도 만들기(`sim`·`real.launch.xml slam:=true`) 중에도 같은 버튼(`/smoke_mode/set`, Smoke 패널)으로 바로 연기 모드에 들어간다.
+그때까지 만든 지도를 얼려 연기 모드의 저장 지도로 쓰고, 끄면 그 자리에서 지도 만들기를 이어 간다. 연기 모드 노드(`smoke_mode`)는 고치지 않고,
+바깥의 `smoke_slam_handover` 노드와 launch 가 엮는다(2026-11-23).
+
+```text
+        평상시(지도 만들기)                    연기 켜기 (1 ~ 2 s)                           연기 모드                     연기 끄기 (≈ 0.3 s)
+Cartographer ─/tracked_pose→ handover    ① 탐사 돌면 멈춤·목표 기억              smoke_mode: map→odom 붙잡음      ① 그 Nav2 목표 취소
+  (TF 안 냄)        │ base 자세 20 Hz     ② finish_trajectory (스캔 끊김 = 지도 얼음)   + 바퀴·IMU·초음파              ② smoke_mode/set_direct false
+                    ▼                     ③ 끝낸 뒤 /map 한 장 → handover/map          Nav2: 얼린 /map + 가상 스캔     ③ start_trajectory(첫 자세 =
+smoke_mode ── map→odom (늘 하나) ──→      + 파일 slam_<시각>.pbstream·.yaml/.pgm       탐사 목표로 Nav2 주행              지금 map→imu_link, 첫 궤적 기준)
+                                          ④ smoke_mode 가 받음 확인(smoke_mode/map)                                   ④ 새 궤적 자세 → 다시 넘김
+                                          ⑤ smoke_mode/set_direct true ⑥ 탐사 목표 → Nav2                             ⑤ 탐사 다시 켬(순찰 중이면 안 켬)
+```
+
+| 누가 | 무엇을 | 평상시(지도 만들기) | 연기 모드 | 끈 뒤 |
+|---|---|---|---|---|
+| Cartographer | `/scan` 받기 · `/map` | 궤적 n 이 받고 지도 키움 | 궤적 끝남 — 안 받음, `/map` 은 얼린 그대로 다시 냄 | 새 궤적 n+1 이 같은 `map` 틀에서 이어 그림 |
+| `map → odom` TF | 발행자 | `smoke_mode` (Cartographer 자세로 계산) | `smoke_mode` (붙잡고 초음파로 고침) | `smoke_mode` (새 궤적 자세로) — 발행자가 바뀌지 않음 |
+| `smoke_mode` | 저장 지도(`map` 자리) | — (아직 없음) | `smoke_slam_handover/map` = 켤 때 얼린 `/map` | 그대로(다음에 켤 때 새로 얼림) |
+| Nav2 | 지도 · 장애물 | `/map` · `/scan_obstacles`(=라이다) | `/map`(얼린 것과 같음) · 가상 스캔 · 속도 한도 | `/map` · 라이다 |
+| 탐사 `explorer` | 주행 | 켜져 있으면 라이다 + 자기 지도로 `/cmd_vel` | 멈춤(`/explore/enable false`), 가던 목표는 Nav2 가 이어 감 | 다시 켬 — 자기 지도·피하는 칸 그대로 |
+| 순찰(임무 BT · click_patrol) | 주행 | Nav2 `/navigate_to_pose` | 같은 Nav2 목표가 끊기지 않고 이어 감 (map 틀이 같아서) | 같음 |
+| RViz | `map` 틀 | 같음 | 같음 | 같음 |
+
+- **왜 끌 때 SLAM 을 이어 가나 (얼린 지도 위 AMCL 대신)**: 탐사는 지도가 커져야 끝난다. 얼린 지도 위 AMCL 이면 연기가 걷힌 뒤에도 새 곳을 못 그리고,
+  지도 밖(아직 안 그린 곳)으로 가면 AMCL 이 맞출 벽이 없다. AMCL 을 쓰려면 map_server·AMCL 을 지도 만들기 중에도 띄워 두고 지도를 바꿔 넣어야 해 노드가 늘고
+  TF 발행자가 둘(Cartographer · AMCL)이 된다. Cartographer 는 끝낸 궤적을 지도에 남긴 채 같은 프로세스에서 **새 궤적을 첫 자세와 함께 시작**할 수 있고
+  ([ROS API "start_trajectory"](https://google-cartographer-ros.readthedocs.io/en/latest/ros_api.html)), 새 궤적은 이전 서브맵과 겹치면 루프 닫힘으로 묶인다.
+  `.pbstream` 을 저장해 Cartographer 를 다시 띄우는 길(`-load_state_filename`)은 프로세스를 내렸다 올려야 해서 그동안 지도·TF 가 끊긴다 — 저장만 해 둔다(나중에 이어 그리기·`assets_writer` 용).
+- **첫 자세**: Cartographer 는 새 궤적의 첫 자세를 "다른 궤적의 시각 t 자세 × relative_pose" 로 받고, cartographer_ros 는 t = 0 을 넣는다 →
+  첫 궤적의 **첫 노드** 자세 기준이다(cartographer `pose_graph_2d.cc` `GetInterpolatedGlobalTrajectoryPose`). 그래서 `trajectory_query` 로 첫 노드를 받아 `relative = 첫노드⁻¹ · 지금 map→imu_link` 로 넘긴다.
+- **TF 발행자 하나**: `mapping.launch.xml map_odom_tf:=false` 면 Cartographer 가 TF 대신 `/tracked_pose` 만 낸다(`cartographer_2d_pose_only.lua` — `publish_to_tf` · `publish_tracked_pose`).
+  `navigation.launch.xml localization:=false` 와 짝이다(`sim`·`real.launch.xml` 이 맞춰 줌). `mapping.launch.xml` 만 따로 띄우면 기본 `true` 로 예전처럼 Cartographer 가 TF 를 낸다.
+- **팀원 코드는 그대로**: `smoke_mode` 의 `amcl_pose` · `map` 을 launch remap 으로 handover 토픽에 잇고, `smoke_mode/set` 을 `smoke_mode/set_direct` 로 옮겨 handover 가 입구가 된다.
+  저장 지도(`localization:=true`)는 remap 이 제자리라 바뀐 것이 없다. `map_saver` 는 이제 두 모드 다 뜬다.
+- 설정: `config/smoke_slam_handover.yaml` (넘기는 주기·시각 차 상한·단계 시간 끝·탐사 멈춤/이어 감). 상태: `/smoke_slam_handover/state`(`slam` `entering` `smoke` `leaving`) · `~/status`.
+- 얼린 지도 파일: `<smoke_map_dir>/slam_<날짜_시각>.pbstream`·`.yaml`·`.pgm` (기본 `~/limo_fire_maps`). 저장 지도로 다시 띄우려면 `map:=<그 yaml>`.
+
+### 한계 (지도 만들기 중 연기 모드)
+
+- 연기 속에서 위치가 틀어진 만큼 새 궤적이 어긋난 채 시작한다. 이전 서브맵과의 루프 닫힘이 잡히기 전까지 `/map` 에 벽이 겹쳐 보일 수 있다(시험 결과는 아래).
+- 켤 때마다 지도가 새로 얼려져(지도가 그 사이 자람) `smoke_mode` 가 "다른 저장 지도" 로 보고 앞 연기 때 초음파로 더한 칸을 버린다(경고 한 줄). 남기려면 끄기 전에 `/smoke_mode/save_map`.
+- 연기 중 탐사는 새 곳을 못 그리므로 멈추고, 가던 목표 하나만 Nav2 로 간다. 탐사 스택으로 도는 순찰(`nav_action:=/explore/navigate_to_pose`)은 연기 모드를 거치지 않는다(이전과 같음).
+
+### 확인한 것 (지도 만들기 중 연기 모드)
+
+2026-11-23 데스크톱 Webots(Humble, `sim.launch.xml slam:=true`, 판단 모델 끔). 녹화(/tf · `/sim/ground_truth`)로 쟀다. 자세한 표는 limo_upper_keep/reports/smoke_handover.md.
+
+| 시험 | 결과 |
+|---|---|
+| 탐사 중 켜기 → 끄기 (office · obstacles · maze, 6 번) | 켜기 0.9 ~ 1.4 s(노드 안, 궤적 끝내기 → 얼린 지도 → 켬), 끄기 0.2 ~ 0.3 s. 탐사가 가던 목표로 Nav2 가 가서 도착 3/3, 끄면 탐사가 다시 켜져 이어 감(20 ~ 43 s 뒤 다 돎) |
+| TF 발행자 하나 | 모든 녹화에서 `map → odom` 시각이 거꾸로 간 적 0 (발행자 둘이면 섞임). 켜는 순간 ±3 s `map → odom` 변화 ≤ 7 mm(궤적 끝내기 전 SLAM 고침 제외) |
+| 끄고 이어 그리기 | 새 궤적 첫 자세 = 넘긴 자세(차 0 ~ 0.03 m · 3.6°). 연기 속 오차가 1.4 m 까지 커진 판(지도에 없는 뜬 판에 막혀 바퀴가 헛돎)도 끈 뒤 약 7 s 에 이전 지도와 루프 닫힘으로 0.02 m |
+| 순찰 대신 Nav2 목표 (obstacles) | 켜기·끄기를 걸친 목표가 전환에 끊기지 않음, 성공 3/4 — 남은 구석 목표 1 개는 연기 속 0.4 m 앞에서 멈춤(연기 모드 자체 한계 — 라이다가 못 보는 뜬 판) |
+| 평상시 SLAM TF 품질 | 20 Hz 걸음마다 `map → odom` 변화 99 % 52 mm — 예전 Cartographer 가 직접 낼 때 391 mm(자세는 지금 시각, odom 은 스캔 시각으로 섞어 계산) 보다 작음. 위치 오차 중앙 0.042 m (예전 0.047 m) |
+| 저장 지도 (`slam:=false`) | handover 안 뜸, 켜기·끄기 답·Nav2 목표 2/2·갱신 지도 저장(`/smoke_mode/save_map`) 예전 그대로 |
+| 얼린 지도 파일 | 켤 때마다 `slam_<시각>.pbstream · .yaml · .pgm` 생김 |
+
+- 못 한 것: 임무 BT(이 PC 에 behaviortree_cpp 가 없어 빌드 안 됨) — 순찰은 같은 Nav2 액션으로 대신 시험. 실물 로봇. 미로(maze) 한 판은 연기 속에서 벽에 부딪혀 로봇이 뒤집힘(초음파 없는 월드라 `hold`) — 넘겨받기가 아니라 연기 모드 주행 자체의 일.
 
 ## 깊이 장애물 층
 

@@ -71,7 +71,7 @@ void SmokePanel::onInitialize() {
 void SmokePanel::onToggle() {
   if (!client_ || !client_->service_is_ready()) {
     std::lock_guard<std::mutex> lk(mu_);
-    error_ = std::string(kSet) + " 서비스 없음 — 저장 지도로 띄웠나? (SLAM 중에는 연기 모드 노드가 위치를 못 붙잡음)";
+    error_ = std::string(kSet) + " 서비스 없음 — navigation.launch.xml(sim·real.launch.xml 의 Nav2)이 떠 있나? (저장 지도·지도 만들기 둘 다 됨)";
   } else {
     auto req = std::make_shared<std_srvs::srv::SetBool::Request>();
     std::lock_guard<std::mutex> lk(mu_);

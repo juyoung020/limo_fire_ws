@@ -3,6 +3,7 @@
      순찰 (저장 지도):  ros2 launch limo_fire_bringup real.launch.xml
                         → RViz 2D Pose Estimate → Publish Point 로 점 찍기 → ros2 service call /click_patrol/start std_srvs/srv/Trigger
      연기 모드 (저장 지도): 2D Pose Estimate 로 위치를 잡은 뒤 RViz Smoke 패널 버튼 → 라이다·카메라 없이 바퀴 + IMU(+ 초음파 벽 맞추기) 로 주행 → Nav2 Goal
+     연기 모드 (지도 만들기 slam:=true): 같은 버튼 — 지금까지 만든 지도를 얼려 그 위에서 연기 모드, 끄면 지도 만들기·탐사를 이어 감
      임무 BT 까지:      ros2 launch limo_fire_bringup real.launch.xml bt:=true
      탐사 (새 곳):      ros2 launch limo_fire_bringup real.launch.xml slam:=true
                         → 리모컨 SWB 위 → RViz 탐사 패널 "Auto explore" 버튼 → 다 돌면 save_map.launch.xml name:=<이름>
@@ -44,6 +45,8 @@
   <group if="$(var slam)">
     <include file="$(find-pkg-share limo_fire_bringup)/launch/mapping.launch.xml">
       <arg name="rviz" value="false"/>
+      <!-- map → odom 은 아래 navigation.launch.xml 의 smoke_mode 가 Cartographer 자세로 냄 (지도 만들기 중 연기 모드) -->
+      <arg name="map_odom_tf" value="false"/>
     </include>
   </group>
 

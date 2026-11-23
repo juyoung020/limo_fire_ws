@@ -46,6 +46,8 @@
       <arg name="odom_topic" value="/odom"/>
       <arg name="use_sim_time" value="true"/>
       <arg name="rviz" value="false"/>
+      <!-- Nav2 를 같이 띄우면 map → odom 은 smoke_mode 가 Cartographer 자세로 냄 (지도 만들기 중 연기 모드) -->
+      <arg name="map_odom_tf" value="$(not $(var nav))"/>
     </include>
   </group>
 

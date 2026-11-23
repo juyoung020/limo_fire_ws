@@ -1,0 +1,37 @@
+# 지도 만들기(SLAM) 중 연기 모드 넘겨받기 (limo_fire_navigation smoke_slam_handover). 설계·근거는 README "지도 만들기 중 연기 모드".
+# navigation.launch.xml localization:=false(지도 만들기) 일 때만 뜬다. 켜기·끄기는 저장 지도 때와 같은 서비스: /smoke_mode/set
+smoke_slam_handover:
+  ros__parameters:
+    map_frame: map
+    odom_frame: odom
+    base_frame: base_link
+    tracking_frame: imu_link     # cartographer_2d.lua tracking_frame 과 같게 (/tracked_pose 가 이 틀의 자세)
+    # Cartographer 자세를 smoke_mode 에 넘기는 주기 (Hz). smoke_mode tf_rate(20 Hz)와 같게 — /tracked_pose 는 50 Hz(pose_publish_period 20 ms)
+    pose_rate: 20.0
+    # /tracked_pose 시각과 가장 최근 odom TF 시각 차 상한 (s). 그 사이 움직인 만큼 map → odom 이 어긋남(0.7 m/s × 0.15 s ≈ 0.1 m 가 최악).
+    # Cartographer 자세 시각 = 그때 시계(앞질러 extrapolate), odom TF 는 EKF 50 Hz · Webots 플러그인 — 잠정
+    odom_tf_tolerance: 0.15
+    # 이보다 오래 Cartographer 자세를 못 넘겼으면 연기 모드 켜기를 거절 (s)
+    pose_stale_s: 1.0
+    cartographer:
+      configuration_directory: ""   # launch 가 채움 (mapping.launch.xml 과 같은 곳)
+      configuration_basename: cartographer_2d_pose_only.lua   # 연기 모드를 끄고 새 궤적을 시작할 때 쓰는 설정 — map → odom TF 를 안 내는 판
+    # 얼린 지도 파일: <dir>/<stem>_<날짜_시각>.pbstream (Cartographer 상태) · .yaml/.pgm (Nav2 map_saver)
+    save:
+      dir: ""                    # launch 가 채움 (navigation.launch.xml smoke_map_dir, 기본 ~/limo_fire_maps)
+      stem: slam
+      free_thresh: 0.25          # map_server 기본과 같게 (smoke_mode.yaml updated_map 과 같은 값)
+      occupied_thresh: 0.65      # Cartographer 지도의 막힌 칸은 100 이 아니라 65 ~ 87 (nav2_params.yaml global_costmap lethal 주석) — 0.65 면 막힘
+    # 궤적을 끝낸 뒤 이 시간 뒤에 온 /map 을 얼린다 (s): 끝내기 전 서브맵으로 그린 장을 피함. submap_publish_period 0.3 s 보다 길게
+    map_settle_s: 0.4
+    # 켜기·끄기 각 단계 답을 기다리는 상한 (s). /map 은 1 Hz 라 2 장 넘게 기다릴 수 있게
+    step_timeout_s: 5.0
+    # 새 궤적 첫 자세 기다림 (s) — 라이다 첫 장 + 첫 스캔 맞추기
+    resume_timeout_s: 5.0
+    explorer:
+      ns: /explore
+      pause: true                # 연기 모드 동안 탐사를 멈춤 — 탐사는 라이다로 피하고 /cmd_vel 을 바로 내 연기 모드 속도 한도·가상 스캔을 안 거친다
+      goal_to_nav2: true         # 멈춘 탐사가 가던 목표(/explore/goal_marker)로 Nav2 주행을 이어 감 (연기 모드의 속도 한도·가상 스캔을 거침)
+      resume: true               # 연기 모드를 끄면 탐사를 다시 켬 (임무 BT 순찰 중이면 안 켬)
+    nav_action: /navigate_to_pose
+    mission_patrol_topic: /mission/patrol_active

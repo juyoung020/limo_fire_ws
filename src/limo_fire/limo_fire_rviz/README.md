@@ -45,7 +45,8 @@
 
 - 상태는 `/smoke_mode/status`(limo_fire_msgs/SmokeStatus, transient local)에서 온다. 화면에 "Smoke Pose" 로 연기 속 추정 자세와 불확실성 타원,
   "연기 갱신 지도" 로 저장 지도 + 초음파로 찾은 장애물이 보인다(꺼 둔 "연기 가상 스캔" 을 켜면 장애물 지도로 가는 스캔).
-- 저장 지도(`real.launch.xml` · `sim.launch.xml` 기본)에서만 켜진다. 지도 만들기(`slam:=true`) 중이거나 아직 2D Pose Estimate 로 위치를 안 잡았으면 노드가 거절하고 까닭이 회색 줄에 뜬다.
+- 저장 지도(`real.launch.xml` · `sim.launch.xml` 기본)와 지도 만들기(`slam:=true`) 둘 다 같은 버튼이다. 지도 만들기 중이면 그때까지 만든 지도를 얼려 그 위에서 연기 모드로 가고,
+  끄면 지도 만들기·탐사를 이어 간다 ([지도 만들기 중 연기 모드](../limo_fire_navigation/README.md#지도-만들기-중-연기-모드), 켜기 1 ~ 2 s). 저장 지도에서 아직 2D Pose Estimate 로 위치를 안 잡았으면 노드가 거절하고 까닭이 회색 줄에 뜬다.
 - 라이다·카메라 드라이버를 끄는 것이 아니라 주행(위치 추정·장애물 지도)이 그 값을 안 받게 끊는다 — 나올 때 AMCL 이 라이다로 다시 맞추고, `LaserScan` 표시(빨강)로 실제 벽과 추정이 얼마나 벌어졌는지 볼 수 있다.
 
 실물에서 써 보기 (저장 지도):
