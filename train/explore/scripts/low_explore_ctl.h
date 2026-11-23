@@ -35,7 +35,9 @@ struct Params {
   // 복도를 오가던 것 (hssd_103997718 씨앗 4 — sim/analysis/real_limo.md "층 전용 격자"). Nav2 progress_checker(움직임만 봄)에 목표 쪽 진척을 더한 것. 0 = 끔.
   int approach_steps = 200;   // 20 s (잠정)
   float approach_m = 0.5f;    // m (Nav2 progress_checker required_movement_radius 와 같은 값)
-  int cand_commit = 0;      // 후보 0 번 규칙의 붙들기: 0 = 고른 차례 점수(겹침 뺀 값)로 keep 배 · 1 = 겹침 안 뺀 점수(넓이/시간)로 keep 배 (FUEL 처럼 새 것이 margin 넘게 좋을 때만 바꿈)
+  int cand_commit = 1;      // 후보 0 번 규칙의 붙들기: 0 = 고른 차례 점수(겹침 뺀 값)로 keep 배 · 1 = 겹침 안 뺀 점수(넓이/시간)로 keep 배 (FUEL 처럼 새 것이 margin 넘게 좋을 때만 바꿈)
+                            // 2026-11-24 기본 1 (사용자 결정): 확인 묶음 64 판 되돌아감(A→B→A) 4.25 → 2.82 /분 (−34 %), AUC180 짝 차이 −0.008 ± 0.018 (차이 없음),
+                            //   성공 63 → 62 · 진척 없음 0 → 2 (미리 정한 기준은 못 넘음 — 왕복이 눈에 덜 띄게 하려고 켬). reports/explore_speed2.md, lp_runs/speed2
   int blk_abort_steps = 0;  // 지금 목표로 가며 충돌 검사 막힘(kLowImm) 걸음이 이만큼이면 그 목표 실패 · 피함 · 다시 결정 (EnvCfg::rec_abort — env.yaml recovery.goal_abort, 0 = 끔)
   bool use_cand = false;    // 위층 후보 = scripts/cand_view.h (서는 자리 ≤ 8 개, 안정 번호). decide 는 후보 만들기(build_cands) → 고르기(cand_pick) → go_cand
   cand::Opt cand;
