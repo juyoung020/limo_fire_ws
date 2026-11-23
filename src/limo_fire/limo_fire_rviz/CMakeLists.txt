@@ -14,6 +14,8 @@ find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(geometry_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
+find_package(sensor_msgs REQUIRED)
+find_package(rviz_2d_overlay_msgs REQUIRED)
 find_package(Qt5 REQUIRED COMPONENTS Widgets)
 set(CMAKE_AUTOMOC ON)
 
@@ -31,6 +33,19 @@ pluginlib_export_plugin_description_file(rviz_common plugins.xml)
 
 install(TARGETS ${PROJECT_NAME} LIBRARY DESTINATION lib ARCHIVE DESTINATION lib RUNTIME DESTINATION bin)
 install(DIRECTORY include/ DESTINATION include)
+
+# 초음파 거리 글: /ultrasonic/* → 화면 오른쪽 위 OverlayText (viewer.launch.xml 이 띄움, config/sonar_overlay.yaml)
+add_executable(sonar_overlay src/sonar_overlay_node.cpp)
+target_include_directories(sonar_overlay PRIVATE include)
+ament_target_dependencies(sonar_overlay rclcpp sensor_msgs rviz_2d_overlay_msgs)
+install(TARGETS sonar_overlay DESTINATION lib/${PROJECT_NAME})
+install(DIRECTORY config DESTINATION share/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  ament_add_gtest(test_sonar_text test/test_sonar_text.cpp)
+  target_include_directories(test_sonar_text PRIVATE include)
+endif()
 
 ament_export_libraries(${PROJECT_NAME})
 ament_package()

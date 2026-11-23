@@ -4,12 +4,17 @@
      (mapping · navigation · perception · sim · real · 탐사 app · robot viz · display launch 가 include).
      도구 Publish Point(/clicked_point → click_patrol 순찰점). 탐사 표시(후보·우리 장애물 지도)도 여기에 — 따로 화면을 만들지 않는다.
      지도 없이 볼 때(센서 점검·로봇 모델)는 fixed_frame:=base_link, 뎁스 점구름·TF 는 Displays 의 "센서 점검" 묶음을 켠다.
+     초음파 거리 글(오른쪽 위)은 화면에 딸린 것이라 여기서 같이 띄운다 (limo_fire_rviz sonar_overlay, 실물·시뮬 /ultrasonic/* 공통).
      ros2 launch limo_fire_description viewer.launch.xml [use_sim_time:=true] [fixed_frame:=base_link] -->
 <launch>
   <arg name="use_sim_time" default="false"/>
   <arg name="fixed_frame" default="map"/>
   <node pkg="rviz2" exec="rviz2" name="limo_fire_rviz" output="screen"
         args="-d $(find-pkg-share limo_fire_description)/rviz/limo_fire.rviz -f $(var fixed_frame)">
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+  <node pkg="limo_fire_rviz" exec="sonar_overlay" name="sonar_overlay" output="screen">
+    <param from="$(find-pkg-share limo_fire_rviz)/config/sonar_overlay.yaml"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
 </launch>

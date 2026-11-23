@@ -1,6 +1,23 @@
-# limo_fire_rviz — 운용 화면 패널
+# limo_fire_rviz — 운용 화면 패널·화면 글
 
-운용 화면(`limo_fire_description/rviz/limo_fire.rviz`)에 기본으로 붙는 RViz2 패널 플러그인 — 탐사 패널과 연기 모드 패널.
+운용 화면(`limo_fire_description/rviz/limo_fire.rviz`)에 기본으로 붙는 RViz2 패널 플러그인(탐사·연기 모드·순찰)과
+화면 글 노드(초음파 거리).
+
+## 초음파 거리 글 (`sonar_overlay` 노드, 화면 오른쪽 위)
+
+| 부분 | 하는 일 |
+|---|---|
+| 입력 | `/ultrasonic/front_left`·`front_right` (sensor_msgs/Range) — 실물 `esp32_bridge`, 시뮬 `sonar_sim_node` 같은 토픽 |
+| 출력 | `/viewer/sonar_overlay` (rviz_2d_overlay_msgs/OverlayText, transient local) → 화면 TextOverlay "초음파 거리" |
+| 글 | `초음파 좌 0.38 m · 우 메아리 없음`. 이름 색은 원뿔 색(좌 주황·우 보라)과 같음 |
+| 상태 | 거리(`near_m` 보다 가까우면 주황) · 메아리 없음(+inf) · 끊김(`stale_s` 넘게 안 옴) · `—`(아직 안 옴) |
+
+- `viewer.launch.xml` 이 RViz 와 같이 띄운다 — 센서 점검(`robot.launch.xml viz:=true`)·실물·시뮬·주행 어디서나 같은 화면.
+- 원뿔(Range 표시)은 화면 배율에 따라 작고 메아리 없음이면 아예 안 그려져서, 센서가 살아 있는지를 숫자로 따로 본다.
+- 값은 `config/sonar_overlay.yaml` (토픽·이름·색·갱신 0.2 s·끊김 1.0 s·가까움 0.6 m·크기).
+
+확인 (2026-11-23, 이 PC Docker Humble): 빌드 경고 없음, `test_sonar_text` 통과, 가짜 Range 로 `—` → `0.38 m`/메아리 없음 → 끊김 순서로 바뀜.
+화면에 그려지는 모양은 아직 못 봄(로봇 화면에서 볼 차례).
 
 ## 탐사 패널 (`limo_fire_rviz/ExplorePanel`, 화면 왼쪽 아래 "Explore")
 

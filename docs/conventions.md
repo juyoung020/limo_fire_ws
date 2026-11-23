@@ -23,7 +23,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_sim/           Webots 우리 판: 드라이버 설정, 인식 벤치마크 정답 카메라 플러그인(C++)
 │       ├── limo_fire_bt/            BT 플러그인 + 트리 XML
 │       ├── limo_fire_explore/       탐사 노드: 합친 탐사(판단 모델 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
-│       ├── limo_fire_rviz/          운용 화면 RViz 패널 플러그인 (탐사 켜기·끄기)
+│       ├── limo_fire_rviz/          운용 화면: RViz 패널 플러그인(탐사·연기·순찰 버튼)·화면 글 노드(초음파 거리)
 │       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]

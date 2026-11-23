@@ -3,7 +3,7 @@
 <package format="3">
   <name>limo_fire_rviz</name>
   <version>0.1.0</version>
-  <description>운용 화면(RViz2) 패널 플러그인: 탐사 자동 모드·연기 모드 켜기·끄기 버튼과 상태</description>
+  <description>운용 화면(RViz2) 패널 플러그인(탐사·연기 모드·순찰 버튼과 상태)과 화면 글 노드(초음파 거리)</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">김주영</maintainer>
   <license>MIT</license>
 
@@ -16,7 +16,11 @@
   <depend>std_srvs</depend>
   <depend>geometry_msgs</depend>
   <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>rviz_2d_overlay_msgs</depend>
   <depend>qtbase5-dev</depend>
+
+  <test_depend>ament_cmake_gtest</test_depend>
 
   <export>
     <build_type>ament_cmake</build_type>
