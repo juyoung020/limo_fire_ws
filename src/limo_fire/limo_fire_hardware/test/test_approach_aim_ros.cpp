@@ -28,7 +28,9 @@
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "geometry_msgs/msg/twist.hpp"
 #include "limo_fire_msgs/action/launch.hpp"
+#include "limo_fire_msgs/msg/aim_metrics.hpp"
 #include "limo_fire_msgs/msg/fire_observation.hpp"
+#include "visualization_msgs/msg/marker_array.hpp"
 #include "limo_msgs/msg/limo_status.hpp"
 #include "nav2_msgs/action/compute_path_to_pose.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
@@ -101,6 +103,7 @@ class FakeRobot : public rclcpp::Node {
  public:
   bool delay_navigation = false;
   double nav_yaw_bias_deg = 0.0;
+  int control_mode = 1;           // /limo_status control_mode (1 = 리모컨 오토)
   double status_period_s = 0.0;   // /limo_status 간격 (0 이면 센서와 같이 20 Hz, 실물 LIMO 는 0.5 s)
   double nav_short_m = 0.0;   // 첫 Nav2 목표에서 목표 방향 뒤로 이만큼 덜 가서 섬 (도착 허용 가장자리 흉내)
   bool fake_launcher = false;
@@ -267,6 +270,7 @@ class FakeRobot : public rclcpp::Node {
       limo_msgs::msg::LimoStatus b;
       b.header.stamp = t;
       b.motion_mode = 0;
+      b.control_mode = static_cast<uint8_t>(control_mode);
       base_pub_->publish(b);
     }
   }
@@ -296,6 +300,7 @@ class AimRos : public ::testing::Test {
   std::vector<std::string> aim_params;
   bool fake_launcher = false, delay_navigation = false;
   double nav_yaw_bias_deg = 0.0, nav_short_m = 0.0, status_period_s = 0.0;
+  int control_mode = 1;
 
   void SetUp() override {
     char tmpl[] = "/tmp/approach_aim_test_XXXXXX";
@@ -309,6 +314,7 @@ class AimRos : public ::testing::Test {
     robot_->nav_yaw_bias_deg = nav_yaw_bias_deg;
     robot_->nav_short_m = nav_short_m;
     robot_->status_period_s = status_period_s;
+    robot_->control_mode = control_mode;
     if (fake_launcher) robot_->start_fake_launcher();
     probe_ = std::make_shared<rclcpp::Node>("aim_probe");
     state_sub_ = probe_->create_subscription<std_msgs::msg::String>(
@@ -325,6 +331,7 @@ class AimRos : public ::testing::Test {
     std::vector<std::string> argv = {APPROACH_AIM_EXE, "--ros-args", "--params-file", CONFIG_YAML, "-r", "__ns:=/launcher",
                                      "-r", "__node:=approach_aim", "-p", "mount_calibrated:=true", "-p", "stop_dwell_s:=0.1",
                                      "-p", "yaw_rate_drive_mode_verified:=true",   // 가짜 로봇은 차동(motion_mode 0)
+                                     "-p", "max_travel_m:=5.0",   // 시험 표적은 원점에서 2 m — 접근 0.8 m
                                      "-p", "plan_timeout_s:=2.0", "-p", "navigation_timeout_s:=6.0", "-p",
                                      "reacquire_timeout_s:=3.0"};
     for (const auto& p : aim_params) argv.insert(argv.end(), {"-p", p});
@@ -475,6 +482,54 @@ TEST_F(AimRos, AimYawBiasTurnsAxisOppositeToCurve) {
   ASSERT_TRUE(r.success) << r.message;
   EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
   EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
+}
+
+// 이동 한도: 후보까지 0.8 m 인데 한도 0.6 m 면 Nav2 목표를 보내지 않고 까닭을 알린다
+TEST_F(AimRos, TravelLimitRefusesFarSpot) {
+  aim_params = {"motion_enabled:=true", "max_travel_m:=0.6"};
+  start_fixture();
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("failed", 10s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_EQ(robot_->nav_goals.load(), 0);
+  EXPECT_NE(slurp(dir_ + "/aim.log").find("이동 한도"), std::string::npos) << slurp(dir_ + "/aim.log");
+}
+
+// 리모컨이 수동(control_mode 0)이면 움직임 시작을 거절 — 실물에서 회전 명령이 무시돼 시간 초과하던 것
+TEST_F(AimRos, ManualRemoteIsRefused) {
+  aim_params = {"motion_enabled:=true"};
+  control_mode = 0;
+  start_fixture();
+  const auto r = call(start_);
+  EXPECT_FALSE(r.success);
+  EXPECT_NE(r.message.find("SWB"), std::string::npos) << r.message;
+  EXPECT_EQ(robot_->nav_goals.load(), 0);
+}
+
+// 운용 화면용: ~/metrics 에 점검·수치가 나오고 ~/candidates 에 고리·후보 표시가 나온다
+TEST_F(AimRos, MetricsAndCandidatesArePublished) {
+  aim_params = {"motion_enabled:=false"};
+  start_fixture();
+  std::mutex mu;
+  limo_fire_msgs::msg::AimMetrics last;
+  size_t markers = 0;
+  bool got = false;
+  auto ms = probe_->create_subscription<limo_fire_msgs::msg::AimMetrics>("/launcher/approach_aim/metrics", 10,
+      [&](limo_fire_msgs::msg::AimMetrics::SharedPtr m) { std::lock_guard<std::mutex> l(mu); last = *m; got = true; });
+  auto cs = probe_->create_subscription<visualization_msgs::msg::MarkerArray>("/launcher/approach_aim/candidates",
+      rclcpp::QoS(1).transient_local().reliable(),
+      [&](visualization_msgs::msg::MarkerArray::SharedPtr m) { std::lock_guard<std::mutex> l(mu); markers = m->markers.size(); });
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("preview_ready", 5s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  std::this_thread::sleep_for(800ms);
+  std::lock_guard<std::mutex> l(mu);
+  ASSERT_TRUE(got);
+  EXPECT_TRUE(last.target_ok);
+  EXPECT_TRUE(last.pose_ok);
+  EXPECT_TRUE(last.remote_auto_ok);
+  EXPECT_EQ(last.control_mode, 1);
+  EXPECT_TRUE(last.geometry_valid);
+  EXPECT_NEAR(last.desired_distance_m, 1.2, 1e-9);
+  EXPECT_GE(markers, 1u + 4u + 2u * 7u);   // DELETEALL + 고리 3·이동 한도 1 + 후보 7 개(점·글)
 }
 
 // 거리 맞춤을 끄면 예전처럼 거리 허용 밖에서 실패하고 직진하지 않는다

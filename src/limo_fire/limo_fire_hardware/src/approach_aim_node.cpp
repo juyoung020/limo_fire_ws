@@ -24,6 +24,7 @@
 #include "geometry_msgs/msg/twist.hpp"
 #include "limo_fire_hardware/aim_geometry.hpp"
 #include "limo_fire_msgs/action/launch.hpp"
+#include "limo_fire_msgs/msg/aim_metrics.hpp"
 #include "limo_fire_msgs/msg/fire_observation.hpp"
 #include "limo_msgs/msg/limo_status.hpp"
 #include "nav2_msgs/action/compute_path_to_pose.hpp"
@@ -37,6 +38,7 @@
 #include "tf2/exceptions.h"
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
+#include "visualization_msgs/msg/marker_array.hpp"
 
 namespace limo_fire_hardware {
 
@@ -85,6 +87,9 @@ class ApproachAim : public rclcpp::Node {
     yaw_tol_ = rad(p<double>("yaw_tolerance_deg", 1.5));
     yaw_stop_ = rad(p<double>("yaw_rate_stop_deg", 0.3));
     aim_bias_ = rad(p<double>("aim_yaw_bias_deg", 0.0));
+    max_travel_ = p<double>("max_travel_m", 10.0);
+    require_auto_ = p<bool>("require_remote_auto", true);
+    auto_mode_ = static_cast<int>(p<int64_t>("remote_auto_control_mode", 1));
     yaw_mode_ = p<std::string>("yaw_alignment_mode", "yaw_rate");
     yaw_drive_verified_ = p<bool>("yaw_rate_drive_mode_verified", false);
     yaw_gain_ = p<double>("yaw_rate_gain", 1.2);
@@ -118,6 +123,8 @@ class ApproachAim : public rclcpp::Node {
     state_pub_ = create_publisher<std_msgs::msg::String>("~/state", latched);
     status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
     cmd_pub_ = create_publisher<geometry_msgs::msg::Twist>(yaw_topic, 10);
+    metrics_pub_ = create_publisher<limo_fire_msgs::msg::AimMetrics>("~/metrics", 10);
+    cand_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("~/candidates", rclcpp::QoS(1).transient_local().reliable());
     fire_sub_ = create_subscription<Fire>(p<std::string>("fire_topic", "/fire/observations"), 10,
                                           [this](Fire::SharedPtr m) { on_fire(m); });
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
@@ -194,6 +201,7 @@ class ApproachAim : public rclcpp::Node {
     need(yaw_min_ <= yaw_max_ && yaw_max_err_ > yaw_tol_, "yaw rate 범위");
     need(std::isfinite(yaw_stop_) && yaw_stop_ > 0 && yaw_stop_ <= yaw_tol_, "0 < yaw_rate_stop_deg ≤ yaw_tolerance_deg");
     need(std::isfinite(aim_bias_) && std::fabs(aim_bias_) <= rad(10.0), "|aim_yaw_bias_deg| ≤ 10");
+    need(std::isfinite(max_travel_) && max_travel_ > 0, "max_travel_m 은 양수");
     need(std::isfinite(launcher_pitch_deg_), "launcher_pitch_deg");
     if (trim_enabled_) {
       for (double v : {trim_max_, trim_deadband_, trim_gain_, trim_min_v_, trim_max_v_, trim_timeout_})
@@ -344,6 +352,9 @@ class ApproachAim : public rclcpp::Node {
         if (yaw_mode_ == "yaw_rate" && !yaw_drive_verified_) throw AimError("제자리 회전 전에 차동·메카넘 모드를 확인할 것");
         if (yaw_mode_ == "yaw_rate" && !yaw_drive_ready()) throw AimError("최근 /limo_status 가 차동·메카넘 모드여야 함");
         if (!nav_->action_server_is_ready()) throw AimError("Nav2 NavigateToPose 가 없음");
+        if (require_auto_ && !remote_auto())
+          throw AimError("리모컨 SWB 를 위(오토)로 — 지금은 섀시가 /cmd_vel 을 받지 않음 (control_mode " +
+                         (base_ ? std::to_string(base_->control_mode) : std::string("못 받음")) + ")");
         if (auto_fire_) {
           if (!launch_->action_server_is_ready()) throw AimError("발사대 액션(/launcher/launch) 이 없음 — ESP32 다리 확인");
           if (!launcher_usable())
@@ -353,6 +364,10 @@ class ApproachAim : public rclcpp::Node {
       target_ = latest_fire_;
       initial_ = xyz(*target_);
       candidates_ = approach_candidates(initial_, now_pose, distance_, mount_, aim_yaw_, offsets_);
+      start_pose_ = now_pose;
+      cand_reason_.assign(candidates_.size(), "");
+      cand_ok_.assign(candidates_.size(), false);
+      cand_idx_ = 0;
       next_ = 0;
       trims_ = 0;
       after_alignment_ = false;
@@ -387,19 +402,21 @@ class ApproachAim : public rclcpp::Node {
   // ---------------- 액션 보내기 (epoch 가 바뀌면 늦게 온 응답은 버리고 취소)
   template <class A>
   void send(typename rclcpp_action::Client<A>::SharedPtr client, const typename A::Goal& goal,
-            std::function<void(const typename rclcpp_action::ClientGoalHandle<A>::WrappedResult*)> done) {
+            std::function<void(const typename rclcpp_action::ClientGoalHandle<A>::WrappedResult*)> done, bool track = true) {
+    // track=false: 차체를 움직이지 않는 요청(경로 계획) — 취소·정지 확인에서 기다리지 않는다. 응답이 늦거나 안 와도
+    // (2026-11-23 실물: 부하로 계획 5 s 초과 뒤 stop_unconfirmed 에 갇힘) epoch 로 늦은 결과만 버린다
     using GH = rclcpp_action::ClientGoalHandle<A>;
     const int token = epoch_;
-    ++pending_;
+    if (track) ++pending_;
     typename rclcpp_action::Client<A>::SendGoalOptions opt;
-    opt.goal_response_callback = [this, token, done, client](typename GH::SharedPtr h) {
-      --pending_;
+    opt.goal_response_callback = [this, token, done, client, track](typename GH::SharedPtr h) {
+      if (track) --pending_;
       if (!h) {
         if (token == epoch_) done(nullptr);
         return;
       }
       const std::string id = rclcpp_action::to_string(h->get_goal_id());
-      active_goals_[id] = [client, h] { client->async_cancel_goal(h); };
+      if (track) active_goals_[id] = [client, h] { client->async_cancel_goal(h); };
       if (token != epoch_) client->async_cancel_goal(h);
     };
     opt.result_callback = [this, token, done](const typename GH::WrappedResult& w) {
@@ -426,30 +443,81 @@ class ApproachAim : public rclcpp::Node {
   }
   bool clear(const Candidate& c) { return grid_fresh() && candidate_clear(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_); }
 
+  ClearCheck check(const Candidate& c) {
+    if (!grid_fresh()) return {Block::kBadGrid, -1, c.base_x, c.base_y};
+    return candidate_check(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_);
+  }
+
   void next_candidate() {
     if (!grid_fresh()) return fail("global costmap 이 오래됨");
     while (next_ < candidates_.size()) {
+      const size_t idx = next_;
       const Candidate c = candidates_[next_++];
-      if (!clear(c)) continue;
+      // 한 번에 움직이는 거리 한도: 곧은 거리로 먼저 거르고, 계획된 경로 길이로 다시 본다(planned)
+      const double straight = std::hypot(c.base_x - start_pose_.x, c.base_y - start_pose_.y);
+      if (straight > max_travel_) {
+        cand_reason_[idx] = "이동 " + num(straight) + " m > 한도 " + num(max_travel_) + " m";
+        continue;
+      }
+      const auto chk = check(c);
+      if (!chk.ok()) {
+        cand_reason_[idx] = std::string(block_name(chk.block)) + (chk.cost > 0 ? " (비용 " + std::to_string(chk.cost) + ")" : "");
+        continue;
+      }
       cand_ = c;
+      cand_idx_ = idx;
+      cand_reason_[idx] = "경로 계획 중";
+      publish_candidates();
       Plan::Goal g;
       g.goal = goal_pose(c.base_x, c.base_y, c.base_yaw);
       g.planner_id = planner_id_;
       g.use_start = false;
-      set_state("planning", "후보 x=" + num(c.base_x) + " y=" + num(c.base_y));
-      send<Plan>(planner_, g, [this](const rclcpp_action::ClientGoalHandle<Plan>::WrappedResult* w) { planned(w); });
+      set_state("planning", "후보 " + std::to_string(idx + 1) + " x=" + num(c.base_x) + " y=" + num(c.base_y));
+      send<Plan>(planner_, g, [this](const rclcpp_action::ClientGoalHandle<Plan>::WrappedResult* w) { planned(w); }, false);
       return;
     }
-    fail("차체 외곽·시선 검사와 경로 계획을 통과한 후보가 없음");
+    publish_candidates();
+    fail("통과한 후보 자리가 없음 — " + reason_summary());
+  }
+
+  // 후보별 막힌 까닭 요약 (같은 까닭은 개수로)
+  std::string reason_summary() const {
+    std::map<std::string, int> n;
+    for (const auto& r : cand_reason_) {
+      if (r.empty()) continue;
+      std::string k = r.substr(0, r.find(" (비용"));
+      if (k.rfind("이동 ", 0) == 0) k = "이동 한도 " + num(max_travel_) + " m 밖";
+      else if (k.rfind("경로 ", 0) == 0 && k.find("한도") != std::string::npos) k = "경로가 이동 한도 밖";
+      ++n[k];
+    }
+    std::string s;
+    for (const auto& [k, c] : n) s += (s.empty() ? "" : " · ") + k + " " + std::to_string(c);
+    return s.empty() ? "후보 없음" : s;
   }
 
   void planned(const rclcpp_action::ClientGoalHandle<Plan>::WrappedResult* w) {
-    if (!w || w->code != rclcpp_action::ResultCode::SUCCEEDED || w->result->path.poses.empty()) return next_candidate();
+    if (!w || w->code != rclcpp_action::ResultCode::SUCCEEDED || w->result->path.poses.empty()) {
+      cand_reason_[cand_idx_] = "경로 없음";
+      return next_candidate();
+    }
     const auto& path = w->result->path;
     const auto& end = path.poses.back().pose.position;
     if (path.header.frame_id != map_frame_ || !std::isfinite(end.x + end.y) ||
-        std::hypot(end.x - cand_.base_x, end.y - cand_.base_y) > distance_tol_)
+        std::hypot(end.x - cand_.base_x, end.y - cand_.base_y) > distance_tol_) {
+      cand_reason_[cand_idx_] = "경로 끝이 자리와 다름";
       return next_candidate();
+    }
+    std::vector<Vec3> pts;
+    pts.push_back({start_pose_.x, start_pose_.y, 0.0});
+    for (const auto& ps : path.poses) pts.push_back({ps.pose.position.x, ps.pose.position.y, 0.0});
+    const double len = path_length(pts);
+    if (len > max_travel_) {
+      cand_reason_[cand_idx_] = "경로 " + num(len) + " m > 한도 " + num(max_travel_) + " m";
+      return next_candidate();
+    }
+    cand_reason_[cand_idx_] = "고름 (경로 " + num(len) + " m)";
+    cand_ok_[cand_idx_] = true;
+    publish_candidates();
     if (!motion_) {
       return finish("preview_ready", "후보 x=" + num(cand_.base_x) + " y=" + num(cand_.base_y) +
                                          " yaw=" + num(deg(cand_.base_yaw), 1) + "° · 회전축 " + num(mount_.x, 4) + " " +
@@ -515,7 +583,133 @@ class ApproachAim : public rclcpp::Node {
                                    std::to_string(trims_) + "/" + std::to_string(trim_attempts_) + ")");
   }
 
+  // 리모컨 오토(SWB 위): 섀시가 /cmd_vel 을 받는 상태. 2026-11-23 실물에서 수동(control_mode 0)이면 회전 명령이 무시돼 8 s 시간 초과
+  bool remote_auto() {
+    return base_ && mono() - base_at_ <= status_fresh_ && stamp_fresh(base_->header.stamp, status_fresh_) &&
+           static_cast<int>(base_->control_mode) == auto_mode_;
+  }
+
+  // 운용 화면용 점검·수치 (5 Hz). 점검은 start() 가 보는 조건과 같은 기준
+  void publish_metrics() {
+    limo_fire_msgs::msg::AimMetrics m;
+    m.header.frame_id = map_frame_;
+    m.header.stamp = now();
+    m.state = phase_;
+    const auto f = latest_fire_;
+    m.target_ok = f && stamp_fresh(f->header.stamp, target_fresh_);
+    if (f) {
+      m.target_id = f->id;
+      m.target_confidence = f->confidence;
+      m.target_age_s = (now() - rclcpp::Time(f->header.stamp, get_clock()->get_clock_type())).seconds();
+    }
+    Pose ps;
+    bool have_pose = false;
+    try {
+      ps = pose();
+      have_pose = true;
+    } catch (const std::exception&) {
+    }
+    bool mount_ok = false;
+    try {
+      read_mount();
+      mount_ok = true;
+    } catch (const std::exception&) {
+    }
+    m.pose_ok = have_pose;
+    m.odom_ok = odom_fresh();
+    m.stopped = stopped();
+    m.costmap_ok = grid_fresh();
+    m.mount_ok = mount_ok;
+    m.drive_mode_ok = yaw_mode_ == "nav2" || (yaw_drive_verified_ && yaw_drive_ready());
+    m.control_mode = base_ ? static_cast<int8_t>(base_->control_mode) : static_cast<int8_t>(-1);
+    m.remote_auto_ok = !require_auto_ || remote_auto();
+    m.launcher_state = launcher_state_;
+    m.launcher_ok = !auto_fire_ || launcher_usable();
+    m.motion_enabled = motion_;
+    m.auto_fire_enabled = auto_fire_;
+    m.mount_calibrated = mount_calibrated_;
+    m.desired_distance_m = distance_;
+    m.distance_tolerance_m = distance_tol_;
+    m.yaw_tolerance_deg = deg(yaw_tol_);
+    m.aim_yaw_bias_deg = deg(aim_bias_);
+    m.max_travel_m = max_travel_;
+    const auto t = (active_ && target_) ? target_ : f;
+    if (have_pose && mount_ok && t && t->position_valid) {
+      try {
+        const Vec3 tv = xyz(*t);
+        m.pivot_distance_m = pivot_distance(tv, ps, mount_);
+        m.lateral_deg = deg(heading_error(tv, ps, mount_, aim_yaw_));
+        m.geometry_valid = true;
+      } catch (const std::exception&) {
+      }
+    }
+    metrics_pub_->publish(m);
+  }
+
+  // 지도 위 후보 표시(운용 화면·RViz): 정지 거리 고리(± 허용), 이동 한도 원, 후보 자리 7 개와 번호·막힌 까닭
+  void publish_candidates() {
+    using visualization_msgs::msg::Marker;
+    visualization_msgs::msg::MarkerArray a;
+    Marker clr;
+    clr.header.frame_id = map_frame_;
+    clr.action = Marker::DELETEALL;
+    a.markers.push_back(clr);
+    auto mk = [&](const std::string& ns, int id, int type, float r, float g, float b) {
+      Marker m;
+      m.header.frame_id = map_frame_;
+      m.header.stamp = now();
+      m.frame_locked = true;
+      m.ns = ns;
+      m.id = id;
+      m.type = type;
+      m.action = Marker::ADD;
+      m.pose.orientation.w = 1.0;
+      m.color.r = r;
+      m.color.g = g;
+      m.color.b = b;
+      m.color.a = 0.9f;
+      return m;
+    };
+    auto ring = [&](const std::string& ns, int id, double cx, double cy, double rr, double w, float r, float g, float b) {
+      auto m = mk(ns, id, Marker::LINE_STRIP, r, g, b);
+      m.scale.x = w;
+      for (int k = 0; k <= 72; ++k) {
+        geometry_msgs::msg::Point q;
+        q.x = cx + rr * std::cos(2 * M_PI * k / 72);
+        q.y = cy + rr * std::sin(2 * M_PI * k / 72);
+        m.points.push_back(q);
+      }
+      a.markers.push_back(m);
+    };
+    ring("aim_ring", 0, initial_.x, initial_.y, distance_, 0.02, 0.12f, 0.62f, 0.33f);
+    ring("aim_ring", 1, initial_.x, initial_.y, distance_ - distance_tol_, 0.006, 0.12f, 0.62f, 0.33f);
+    ring("aim_ring", 2, initial_.x, initial_.y, distance_ + distance_tol_, 0.006, 0.12f, 0.62f, 0.33f);
+    if (max_travel_ <= 5.0) ring("aim_travel", 0, start_pose_.x, start_pose_.y, max_travel_, 0.01, 0.88f, 0.48f, 0.12f);   // 크면(사실상 끔) 안 그림
+    for (size_t i = 0; i < candidates_.size(); ++i) {
+      const auto& c = candidates_[i];
+      const auto& why = i < cand_reason_.size() ? cand_reason_[i] : std::string();
+      float r = 0.6f, g = 0.6f, b = 0.6f;                            // 아직 안 봄
+      if (i < cand_ok_.size() && cand_ok_[i]) r = 0.12f, g = 0.62f, b = 0.33f;   // 고름
+      else if (why == "경로 계획 중") r = 0.18f, g = 0.49f, b = 0.82f;
+      else if (!why.empty()) r = 0.84f, g = 0.15f, b = 0.24f;        // 막힘
+      auto d = mk("aim_cand", static_cast<int>(i), Marker::CYLINDER, r, g, b);
+      d.pose.position.x = c.base_x;
+      d.pose.position.y = c.base_y;
+      d.scale.x = d.scale.y = 0.12;
+      d.scale.z = 0.02;
+      a.markers.push_back(d);
+      auto t = mk("aim_cand_text", static_cast<int>(i), Marker::TEXT_VIEW_FACING, 0.15f, 0.18f, 0.22f);
+      t.pose.position.x = c.base_x;
+      t.pose.position.y = c.base_y - 0.12;
+      t.scale.z = 0.07;
+      t.text = std::to_string(i + 1) + (why.empty() ? "" : " " + why);
+      a.markers.push_back(t);
+    }
+    cand_pub_->publish(a);
+  }
+
   void tick() {
+    if (++tick_n_ % 2 == 0) publish_metrics();
     if (!active_) return;
     if (cmd_owned_ && phase_ != "yaw_aligning" && phase_ != "distance_trim") publish_cmd(0.0, 0.0);
     const double elapsed = mono() - phase_at_;
@@ -655,6 +849,9 @@ class ApproachAim : public rclcpp::Node {
   bool trim_enabled_;
   double trim_max_, trim_deadband_, trim_gain_, trim_min_v_, trim_max_v_, trim_timeout_, trim_min_cos_;
   int trim_attempts_;
+  double max_travel_;
+  bool require_auto_;
+  int auto_mode_;
   int blocked_cost_, sight_blocked_cost_;
   std::vector<double> offsets_;
   // ROS
@@ -665,6 +862,8 @@ class ApproachAim : public rclcpp::Node {
   rclcpp_action::Client<Launch>::SharedPtr launch_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_, status_pub_;
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
+  rclcpp::Publisher<limo_fire_msgs::msg::AimMetrics>::SharedPtr metrics_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr cand_pub_;
   rclcpp::Subscription<Fire>::SharedPtr fire_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<limo_msgs::msg::LimoStatus>::SharedPtr base_sub_;
@@ -675,7 +874,11 @@ class ApproachAim : public rclcpp::Node {
   // 상태
   std::string phase_ = "idle", terminal_ = "cancelled", terminal_reason_, launcher_state_ = "unknown";
   bool active_ = false, after_alignment_ = false, cmd_owned_ = false;
-  int epoch_ = 0, pending_ = 0, trims_ = 0;
+  int epoch_ = 0, pending_ = 0, trims_ = 0, tick_n_ = 0;
+  Pose start_pose_{};
+  std::vector<std::string> cand_reason_;
+  std::vector<bool> cand_ok_;
+  size_t cand_idx_ = 0;
   std::map<std::string, std::function<void()>> active_goals_;
   double phase_at_ = 0, odom_at_ = -1e9, base_at_ = -1e9, grid_at_ = -1e9;
   std::optional<double> stop_since_;

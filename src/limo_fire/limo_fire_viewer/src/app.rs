@@ -685,6 +685,8 @@ impl App {
         if !msg.is_empty() {
             ui.label(RichText::new(msg).font(font(12.0, false)).color(theme::MUTED));
         }
+        ui.add_space(4.0);
+        Self::aim_checks(ui, &l);
         ui.add_space(6.0);
         let can = l.start_ready && l.pending.is_none();
         if big(ui, "🎯 조준 시작", Some(theme::ROBOT), can).on_disabled_hover_text("조준 노드가 없거나 답을 기다리는 중").on_hover_text("불 앞으로 다가가 좌우를 맞춤 (공은 쏘지 않음)").clicked() {
@@ -693,6 +695,141 @@ impl App {
         ui.add_space(4.0);
         if big(ui, "■ 조준 취소", None, l.cancel_ready).clicked() {
             let _ = self.tx.send(Cmd::AimCancel);
+        }
+        ui.add_space(6.0);
+        self.shot_log(ui, &l);
+    }
+
+    /// 쏘기 전 점검 불빛 + 거리·좌우 막대 (조준 노드 <aim>/metrics)
+    fn aim_checks(ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
+        let Some((at, m)) = &l.metrics else {
+            ui.label(RichText::new("점검 소식 없음 — 조준 노드가 새 판(~/metrics)인지 확인").color(theme::MUTED).font(font(12.0, false)));
+            return;
+        };
+        if at.elapsed().as_secs_f32() > 1.5 {
+            ui.label(RichText::new(format!("점검 소식 {:.0} s 끊김", at.elapsed().as_secs_f32())).color(theme::WARN));
+            return;
+        }
+        let tgt = if m.target_id.is_empty() {
+            "표적: 최근 불 관측 없음".to_string()
+        } else {
+            format!("표적 {} · 신뢰 {:.2} · {:.1} s 전", m.target_id, m.target_confidence, m.target_age_s)
+        };
+        let cm = if m.control_mode < 0 { "못 받음".to_string() } else { m.control_mode.to_string() };
+        // (통과, 글, 안 될 때 할 일)
+        let rows: Vec<(bool, String, &str)> = vec![
+            (m.target_ok, tgt, "카메라에 불이 보이게 — YOLO·물체 지도 확인"),
+            (m.remote_auto_ok, format!("리모컨 오토 (control_mode {cm})"), "리모컨 SWB 를 위로"),
+            (m.drive_mode_ok, "주행 모드 (제자리 회전)".into(), "/limo_status 차동·메카넘 + yaw_rate_drive_mode_verified"),
+            (m.pose_ok, "지도 위치 (map → base_link)".into(), "지도·위치 추정이 늦음 — 로봇 부하 확인"),
+            (m.odom_ok && m.stopped, "오도메트리 · 정지".into(), "차체가 멈춘 뒤 시작"),
+            (m.costmap_ok, "장애물 지도 (global costmap)".into(), "Nav2 가 떠 있는지 확인"),
+            (m.mount_ok, "발사대 TF (launcher_pivot)".into(), "로봇 모델(robot_state_publisher) 확인"),
+            (m.launcher_ok, format!("발사대 {}", if m.launcher_state.is_empty() { "-" } else { m.launcher_state.as_str() }), "발사대 터미널에서 상태 확인(x 로 풂)"),
+        ];
+        for (ok, text, fix) in rows {
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("●").color(if ok { theme::OK } else { theme::FIRE }));
+                ui.label(RichText::new(text).font(font(12.0, false)));
+            });
+            if !ok {
+                ui.label(RichText::new(format!("   → {fix}")).font(font(12.0, false)).color(theme::FIRE));
+            }
+        }
+        let flags = format!(
+            "움직임 {} · 자동 발사 {} · 장착값 {} · 이동 한도 {:.2} m · 보정 {:+.1}°",
+            if m.motion_enabled { "켜짐" } else { "꺼짐" },
+            if m.auto_fire_enabled { "켜짐" } else { "꺼짐" },
+            if m.mount_calibrated { "확인" } else { "임시" },
+            m.max_travel_m,
+            m.aim_yaw_bias_deg
+        );
+        ui.label(RichText::new(flags).font(font(12.0, false)).color(theme::MUTED));
+        if m.geometry_valid {
+            ui.add_space(2.0);
+            Self::band_bar(ui, "거리", m.pivot_distance_m, m.desired_distance_m, m.distance_tolerance_m, 0.30, "m", 3);
+            Self::band_bar(ui, "좌우", m.lateral_deg, 0.0, m.yaw_tolerance_deg, 6.0, "°", 1);
+        }
+    }
+
+    /// 값 막대: 가운데 = 목표, 초록 띠 = 허용, 바늘 = 지금 (범위 밖이면 끝에 붙고 주황)
+    fn band_bar(ui: &mut egui::Ui, name: &str, v: f64, goal: f64, tol: f64, half: f64, unit: &str, prec: usize) {
+        let inside = (v - goal).abs() <= tol;
+        ui.label(
+            RichText::new(format!("{name} {v:.prec$} {unit} (목표 {goal:.prec$} ± {tol:.prec$})", prec = prec))
+                .font(font(12.0, true))
+                .color(if inside { theme::OK } else { theme::WARN }),
+        );
+        let (rect, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 12.0), Sense::hover());
+        let p = ui.painter();
+        p.rect_filled(rect, 3.0, theme::CARD);
+        let x = |val: f64| rect.left() + rect.width() * (((val - goal) / half).clamp(-1.0, 1.0) * 0.5 + 0.5) as f32;
+        p.rect_filled(Rect::from_x_y_ranges(x(goal - tol)..=x(goal + tol), rect.y_range()), 2.0, theme::OK.gamma_multiply(0.35));
+        p.line_segment([Pos2::new(x(goal), rect.top()), Pos2::new(x(goal), rect.bottom())], Stroke::new(1.0, theme::MUTED));
+        let nx = x(v);
+        p.line_segment([Pos2::new(nx, rect.top() - 2.0), Pos2::new(nx, rect.bottom() + 2.0)], Stroke::new(3.0, if inside { theme::OK } else { theme::WARN }));
+    }
+
+    /// 발사 기록 + 결과 넣기 + 보정 각 추천 (~/launcher_shots/shots.jsonl, shot_*.png)
+    fn shot_log(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
+        use crate::scene::ShotKind;
+        Self::title(ui, "발사 기록");
+        if l.shots.is_empty() {
+            ui.label(RichText::new(format!("이 화면을 켠 뒤 쏜 발이 없음. 쏘면 그때 거리·좌우·영상이 남고 결과를 넣을 수 있음 ({})", crate::shots::dir().display())).font(font(12.0, false)).color(theme::MUTED));
+            return;
+        }
+        for s in l.shots.iter().rev().take(5) {
+            let res = match s.result {
+                None => "결과 넣기 전".to_string(),
+                Some((k, cm)) if matches!(k, ShotKind::Left | ShotKind::Right) => format!("{} {cm:.0} cm", k.ko()),
+                Some((k, _)) => k.ko().to_string(),
+            };
+            let geo = if s.geometry { format!("{:.3} m · {:+.1}°", s.distance_m, s.lateral_deg) } else { "수치 없음".into() };
+            ui.label(RichText::new(format!("{} {} · {geo} · 보정 {:+.1}° → {res}", s.n, s.clock, s.bias_deg)).font(font(12.0, false)));
+        }
+        // 마지막 발에 결과가 없으면 넣기
+        let last = l.shots.len() - 1;
+        if l.shots[last].result.is_none() {
+            let mut cm = l.miss_cm;
+            let mut pick: Option<ShotKind> = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} 번 결과:", l.shots[last].n)).font(font(12.0, true)));
+                if small_btn(ui, "명중", true).clicked() {
+                    pick = Some(ShotKind::Hit);
+                }
+                if small_btn(ui, "넘어짐", true).clicked() {
+                    pick = Some(ShotKind::Topple);
+                }
+                ui.add(egui::DragValue::new(&mut cm).clamp_range(0.0..=100.0).speed(0.5).suffix(" cm"));
+                if small_btn(ui, "◀ 왼쪽", true).clicked() {
+                    pick = Some(ShotKind::Left);
+                }
+                if small_btn(ui, "오른쪽 ▶", true).clicked() {
+                    pick = Some(ShotKind::Right);
+                }
+            });
+            let mut sc = self.scene.lock().unwrap();
+            sc.launcher.miss_cm = cm;
+            if let Some(k) = pick {
+                if let Err(e) = crate::shots::set_result(&mut sc, last, k, cm) {
+                    sc.launcher.error = format!("발사 기록 쓰기 실패: {e}");
+                }
+            }
+        }
+        match crate::shots::suggest(&l.shots) {
+            Some((b, n, mean, sd)) => {
+                ui.label(
+                    RichText::new(format!("추천 aim_yaw_bias_deg {b:+.1}° ({n} 발: 남은 휨 평균 {mean:+.1} cm 왼쪽, 흩어짐 ±{sd:.1} cm)"))
+                        .font(font(12.0, true))
+                        .color(theme::PATH),
+                );
+                if sd > 3.0 {
+                    ui.label(RichText::new("흩어짐이 과녁 반폭(3~4 cm)보다 큼 — 보정보다 발사 기구(공 회전)부터").font(font(12.0, false)).color(theme::WARN));
+                }
+            }
+            None => {
+                ui.label(RichText::new("결과가 두 발 넘게 쌓이면 보정 각을 추천").font(font(12.0, false)).color(theme::MUTED));
+            }
         }
     }
 

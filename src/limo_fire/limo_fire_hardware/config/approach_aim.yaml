@@ -21,6 +21,13 @@
     distance_tolerance_m: 0.05
     # 거리 맞춤 (2026-11-22): Webots 시뮬에서 Nav2 가 10 번 모두 0.06~0.22 m 멀리 멈춤(도착 허용 0.25 m 원 가장자리).
     # 좌우 정렬 뒤 yaw_velocity_topic 에 linear.x 만 내 직진·후진(회전 없음 — Ackermann·차동·메카넘 모두 같음), 그 뒤 다시 정렬·확인
+    # 한 번에 움직이는 경로 길이 한도(m): 후보 자리까지 곧은 거리·Nav2 계획 경로가 이보다 길면 움직이지 않고 그 까닭을 알린다.
+    # 기본 10 m = 사실상 끔(2026-11-24 사용자 결정). 실물 첫 시험처럼 조심할 때는 실측 설정에서 0.6(CLAUDE.md "한 번에 0.6 m")으로
+    max_travel_m: 10.0
+    # 리모컨 오토(SWB 위, /limo_status control_mode = remote_auto_control_mode)가 아니면 움직임 시작을 거절.
+    # 2026-11-23 실물: 수동(0)이면 회전 명령이 무시돼 8 s 시간 초과. 오토일 때 1 을 봤다
+    require_remote_auto: true
+    remote_auto_control_mode: 1
     distance_trim_enabled: true
     distance_trim_max_m: 0.35          # 이보다 멀거나 가까우면 맞추지 않고 실패 (Nav2 도착 허용 0.25 + 여유). 한 번 움직임 0.6 m 한도 안
     distance_trim_deadband_m: 0.015    # 이 안이면 멈춤 (멈출 때 밀림을 거리 허용 0.05 안에 남김)

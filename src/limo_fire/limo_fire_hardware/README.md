@@ -27,6 +27,8 @@
 | 서비스 | `~/cancel` | `std_srvs/Trigger` | 취소 — 보낸 Nav2 목표·발사 동작(다리가 `x`)을 취소하고 정지를 확인 |
 | 토픽(냄) | `~/state` | `std_msgs/String`, TRANSIENT_LOCAL | `idle` `planning` `approaching` `wait_stop` `reacquiring` `aligning` `yaw_aligning` `distance_trim` `wait_shot` / 끝: `preview_ready` `aim_ready` `shot_done` `shot_rejected` `shot_unconfirmed` `failed` `cancelled` `stop_unconfirmed` |
 | 토픽(냄) | `~/status` | `std_msgs/String`, TRANSIENT_LOCAL | 같은 때 한글 한 줄(`<state>: <까닭>`) |
+| 토픽(냄) | `~/metrics` | `limo_fire_msgs/AimMetrics`, 5 Hz | 쏘기 전 점검(표적·리모컨 오토·주행 모드·위치·정지·costmap·발사대 TF·발사대 상태)과 지금 자리의 회전축–표적 거리·좌우 오차(보정 반영) — 운용 화면 발사 칸 |
+| 토픽(냄) | `~/candidates` | `visualization_msgs/MarkerArray`, TRANSIENT_LOCAL | 정지 거리 고리 ± 허용, 이동 한도 원(5 m 이하일 때), 후보 7 개(고름 초록·막힘 빨강·안 봄 회색)와 번호·막힌 까닭 |
 | 토픽(냄) | `/cmd_vel` | `geometry_msgs/Twist` | 제자리 회전 `angular.z`(`yaw_rate` 모드), 거리 맞춤 직진 `linear.x`(둘을 같이 내지 않음) |
 | 액션(씀) | `/compute_path_to_pose` · `/navigate_to_pose` | Nav2 | 후보 경로 계획·접근·(nav2 모드) 좌우 정렬 |
 | 액션(씀) | `/launcher/launch` | `limo_fire_msgs/action/Launch` | `auto_fire_enabled` 일 때 `SHOT` 한 번 |
@@ -54,6 +56,8 @@ source install/setup.bash
   1.2 m 에서 좌우 ±2° 남짓, 정지 거리 1.15~1.30 m 에서만 닿는다(계산·MuJoCo, 잠정).
   Nav2 도착 허용(xy 0.25 m·각 0.25 rad ≈ 14°)이 이보다 넓어서 거리는 **거리 맞춤**, 좌우는 **제자리 회전(`yaw_rate`, 기본)** 으로 마저 맞춘다.
 - 정렬 방식 `yaw_alignment_mode`: 기본 `yaw_rate`. 실물은 파랑(메카넘) 모드로 운용하므로 `/limo_status.motion_mode` 가 `2` 인 것을 본 뒤 `yaw_rate_drive_mode_verified:=true` 를 준다(안 주면 움직임 요청을 거절). `nav2` 는 Nav2 각 허용 안에서 멈춰 1.5° 를 못 맞추므로 Ackermann 일 때만.
+- 이동 한도 `max_travel_m`(기본 10 m = 사실상 끔, 2026-11-24 결정. 조심할 시험은 실측 설정에서 0.6 — CLAUDE.md "한 번에 0.6 m"): 후보까지 곧은 거리 또는 Nav2 계획 경로 길이가 넘으면 그 후보를 쓰지 않는다. 모두 넘으면 "이동 한도 밖" 으로 실패 — 로봇을 표적 쪽으로 옮기거나 한도를 올린다.
+- 리모컨 오토 `require_remote_auto`(기본 켬)·`remote_auto_control_mode`(1): 움직임 요청은 `/limo_status.control_mode` 가 1(SWB 위)일 때만 받는다. 수동이면 "리모컨 SWB 를 위로" 로 거절(2026-11-23 실물: 수동이면 회전 명령이 무시돼 8 s 시간 초과).
 - 거리 맞춤 `distance_trim_*`: 정렬 뒤 거리가 ±0.05 m 밖이면 `/cmd_vel` `linear.x` 0.03~0.10 m/s 로 직진·후진(0.015 m 안이면 멈춤) → 다시 정렬·확인, 2 번까지. 0.35 m 넘게 어긋났거나, 발사대가 차체 앞에서 20° 넘게 틀어졌거나, 가는 길(중간·끝)의 costmap 이 막혔으면 움직이지 않고 실패. 최소 속도 0.03 m/s 는 잠정 — 실물 LIMO 가 움직이기 시작하는 속도로 다시 정한다.
 - `robot_radius_m + footprint_margin_m` 은 차체 외곽을 포함해야 한다.
 - 발사 직후 공 속도(사용자 제공 근삿값, 2026-11-18, 재측정 안 함): 파란 공 약 3.9 m/s, 노란 공 약 4.2 m/s. 계산에는 쓰지 않고 거리 고를 때 참고만.
@@ -62,9 +66,10 @@ source install/setup.bash
 
 ## 흐름과 안전 규칙
 
-1. **시작 조건**: 지도 좌표·신뢰도 0.5 이상·1 s 안의 표적, 최근 costmap, 위치 TF, 발사대 TF, 정지한 최근 오도메트리, 경로 계획 서버.
+1. **시작 조건**: 지도 좌표·신뢰도 0.5 이상·1 s 안의 표적, 최근 costmap, 위치 TF, 발사대 TF, 정지한 최근 오도메트리, 경로 계획 서버. 움직임이면 + 리모컨 오토.
    움직임(`motion_enabled`)이면 + `mount_calibrated`, Nav2 이동 서버, (yaw_rate 모드) 확인된 차동·메카넘 모드, (auto_fire) 발사대 액션 서버와 발사대 상태 `ready`·`off`.
-2. **후보**: 표적 둘레 정지 거리 고리 위의 자리(0°, ±15°, ±30°, ±60°)를 차례로, 차체 외곽 정사각이 costmap 빈 칸(`blocked_cost` 미만)인지, 회전축→표적 시선에 장애물 칸(`sight_blocked_cost` 100)이 없는지 본다(표적 앞 `sight_target_margin_m` 는 뺌). 시선을 차체용 팽창 비용으로 보면 라이다에 잡힌 표적 둘레 팽창이 시선 끝을 막아 후보가 하나도 남지 않는다. Nav2 가 그 자리까지 경로를 만드는 첫 후보를 쓴다.
+2. **후보**: 표적 둘레 정지 거리 고리 위의 자리(0°, ±15°, ±30°, ±60°)를 차례로, 차체 외곽 정사각이 costmap 빈 칸(`blocked_cost` 미만)인지, 회전축→표적 시선에 장애물 칸(`sight_blocked_cost` 100)이 없는지 본다(표적 앞 `sight_target_margin_m` 는 뺌). 시선을 차체용 팽창 비용으로 보면 라이다에 잡힌 표적 둘레 팽창이 시선 끝을 막아 후보가 하나도 남지 않는다. 이동 한도(`max_travel_m`) 밖 후보도 거른다. Nav2 가 그 자리까지 한도 안 길이의 경로를 만드는 첫 후보를 쓴다. 후보마다 막힌 까닭(차체 모르는 칸·장애물 가까움·시선·이동 한도·경로 없음)을 `~/candidates` 와 실패 글에 남긴다.
+   경로 계획 요청은 차체를 움직이지 않으므로 취소·정지 확인에서 기다리지 않는다(2026-11-23 실물: 부하로 계획 5 s 초과 뒤 `stop_unconfirmed` 에 갇힘).
 3. `motion_enabled=false` → `preview_ready` (후보 자리·yaw·회전축 값을 글로). 움직이지 않는다.
 4. 접근 → 정지 확인(`stop_dwell_s`) → **다시 본 표적**으로 거리·좌우 오차 → 정렬: `yaw_rate`(기본, `/cmd_vel` 최대 0.25 rad/s, 1.5° 안이면 0, 45° 넘거나 8 s 안에 못 맞추면 0 속도 후 실패) 또는 `nav2`(두 번째 자세 목표) → 정지 → 거리가 ±0.05 m 밖이면 거리 맞춤(`distance_trim`) → 정지 → 다시 정렬 → 오차 확인.
 5. `auto_fire_enabled=false` → `aim_ready`. 켜져 있으면 발사대 상태를 다시 보고 `SHOT` 한 번 → `shot_done` / `shot_rejected`(다리가 거절) / `shot_unconfirmed`(고장·시간 초과).
@@ -117,5 +122,5 @@ colcon test --packages-select limo_fire_esp32_bridge limo_fire_hardware && colco
   고친 것: `/limo_status` 시각을 1970 년으로 찍던 `limo_fire_base` 버그, 2 Hz `/limo_status` 를 0.5 s 신선도로 보던 것(`limo_status_freshness_s` 1.5), 회전이 허용 가장자리(1.2~1.5°)에 서던 것(`yaw_rate_stop_deg` 0.3).
   추가: `aim_yaw_bias_deg`(공이 휘는 양 보정, 기본 0). 실측 설정에서만 `blocked_cost` 99(65 는 장애물 둘레 팽창 66~72 에도 걸림)·`aim_yaw_bias_deg` 1.4 를 썼다(잠정).
   발사 7 발: 조준은 의도한 곳에서 1 cm 안으로 섰으나 공이 날아가며 왼쪽으로 휘고 발마다 1~수십 cm 흩어져 명중은 불안정 — 발사 기구(공 회전) 확인이 먼저. 리모컨 SWB 가 수동이면(`control_mode` 0) 회전 명령을 받지 않는다.
-  ROS 실행 파일 시험(새 시험 2 개 포함)은 실물 스택이 켜져 있어 아직 안 돌렸다. 계산 시험 25 개 통과.
+  ROS 실행 파일 시험은 다음 날 로봇을 끄고 돌려 14 개 중 13 개 통과·1 개 건너뜀(펌웨어 호스트 시뮬 파일이 재부팅으로 지워짐).
 - 예전 Python 판의 실물 준비 기록(2026-11-19~20: Wego 센서 수신, YOLO 약 30 장/s, 표적 없음·`map` TF 없음으로 탐지 0, `wego` 사용자 `dialout` 아님, CP2102 `ttyUSB0` 은 라이다)은 [REAL_FIRE_TEST.md](REAL_FIRE_TEST.md) "예전 기록" 에 남겼다.

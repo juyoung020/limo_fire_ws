@@ -19,6 +19,7 @@ find_package(std_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(tf2 REQUIRED)
 find_package(tf2_ros REQUIRED)
+find_package(visualization_msgs REQUIRED)
 
 # 물체 지도 → /fire/observations
 add_executable(fire_observation_bridge src/fire_observation_bridge_node.cpp)
@@ -29,7 +30,7 @@ ament_target_dependencies(fire_observation_bridge rclcpp limo_fire_msgs vision_m
 add_executable(approach_aim src/approach_aim_node.cpp)
 target_include_directories(approach_aim PRIVATE include)
 ament_target_dependencies(approach_aim rclcpp rclcpp_action limo_fire_msgs limo_msgs nav2_msgs nav_msgs geometry_msgs
-  std_msgs std_srvs tf2 tf2_ros)
+  std_msgs std_srvs tf2 tf2_ros visualization_msgs)
 
 # 사람이 쓰는 발사대 터미널
 add_executable(launcher_terminal src/launcher_terminal.cpp)
@@ -48,7 +49,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_approach_aim_ros test/test_approach_aim_ros.cpp TIMEOUT 240)
   target_include_directories(test_approach_aim_ros PRIVATE include)
   ament_target_dependencies(test_approach_aim_ros rclcpp rclcpp_action limo_fire_msgs limo_msgs nav2_msgs nav_msgs
-    geometry_msgs std_msgs std_srvs tf2_ros ament_index_cpp)
+    geometry_msgs std_msgs std_srvs tf2_ros visualization_msgs ament_index_cpp)
   target_compile_definitions(test_approach_aim_ros PRIVATE
     APPROACH_AIM_EXE="$<TARGET_FILE:approach_aim>"
     LAUNCHER_TERMINAL_EXE="$<TARGET_FILE:launcher_terminal>"

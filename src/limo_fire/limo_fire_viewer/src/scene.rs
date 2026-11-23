@@ -283,6 +283,62 @@ pub struct LauncherState {
     pub pending: Option<Instant>,
     pub message: String,
     pub error: String,
+    /// 조준 노드 점검·수치 (<aim>/metrics, 5 Hz) — 받은 때와 함께
+    pub metrics: Option<(Instant, r2r::limo_fire_msgs::msg::AimMetrics)>,
+    /// 이 화면을 켠 뒤 쏜 발 (쏘기 직전 수치 + 사람이 넣은 결과)
+    pub shots: Vec<ShotRecord>,
+    /// 결과 입력 칸의 cm 값
+    pub miss_cm: f32,
+}
+
+/// 사람이 본 탄착
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub enum ShotKind {
+    Hit,
+    Topple,
+    Left,
+    Right,
+}
+impl ShotKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            ShotKind::Hit => "hit",
+            ShotKind::Topple => "topple",
+            ShotKind::Left => "left",
+            ShotKind::Right => "right",
+        }
+    }
+    pub fn ko(self) -> &'static str {
+        match self {
+            ShotKind::Hit => "명중",
+            ShotKind::Topple => "넘어짐",
+            ShotKind::Left => "왼쪽",
+            ShotKind::Right => "오른쪽",
+        }
+    }
+    /// 탄착이 표적보다 왼쪽인 cm (명중·넘어짐은 0)
+    pub fn left_cm(self, cm: f32) -> f32 {
+        match self {
+            ShotKind::Left => cm.abs(),
+            ShotKind::Right => -cm.abs(),
+            _ => 0.0,
+        }
+    }
+}
+
+/// 쏜 발 하나 — 쏘기 직전(wait_shot) 조준 노드 수치
+#[derive(Clone, Debug)]
+pub struct ShotRecord {
+    pub n: usize,
+    pub clock: String,
+    pub unix: f64,
+    pub geometry: bool,
+    pub distance_m: f64,
+    pub lateral_deg: f64,
+    pub bias_deg: f64,
+    pub target_id: String,
+    pub photo: String,
+    pub result: Option<(ShotKind, f32)>,
 }
 #[derive(Default, Clone)]
 pub struct PatrolState {

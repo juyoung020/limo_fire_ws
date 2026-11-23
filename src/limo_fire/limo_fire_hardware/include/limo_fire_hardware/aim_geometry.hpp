@@ -172,28 +172,66 @@ inline std::optional<int> grid_cell(const GridView& g, double x, double y) {
 // 차체를 감싸는 정사각(반지름 radius)이 빈 칸(0 ≤ 값 < blocked_cost)이고, 회전축→표적 시선(표적 앞 target_margin 은 뺌)이
 // 0 ≤ 값 < sight_blocked_cost 인지. 시선은 공이 지나는 길이라 차체용 팽창 비용이 아니라 장애물 칸(costmap 100)만 막힘으로 봐야 한다 —
 // 표적 자체가 라이다에 잡히면 그 둘레 팽창(inflation_radius)이 시선 끝을 막는다(2026-11-22 Webots). sight_blocked_cost < 0 이면 blocked_cost 와 같음
-inline bool candidate_clear(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
-                            double target_margin, int sight_blocked_cost = -1) {
+// 후보 검사 결과: 막혔으면 어디서 무엇에 막혔는지 (운용 화면에 까닭을 보이려고 — 2026-11-23 실물에서 "후보 없음" 까닭을 따로 계산해야 했음)
+enum class Block { kNone, kBadGrid, kFootprintUnknown, kFootprintCost, kSightUnknown, kSightCost };
+struct ClearCheck {
+  Block block = Block::kNone;
+  int cost = 0;          // 막은 칸 값 (모르는 칸·지도 밖이면 −1)
+  double x = 0, y = 0;   // 막은 칸 자리 (지도 좌표)
+  bool ok() const { return block == Block::kNone; }
+};
+inline const char* block_name(Block b) {
+  switch (b) {
+    case Block::kNone: return "통과";
+    case Block::kBadGrid: return "지도 틀림";
+    case Block::kFootprintUnknown: return "차체: 모르는 칸";
+    case Block::kFootprintCost: return "차체: 장애물 가까움";
+    case Block::kSightUnknown: return "시선: 모르는 칸";
+    case Block::kSightCost: return "시선: 장애물";
+  }
+  return "?";
+}
+
+inline ClearCheck candidate_check(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
+                                  double target_margin, int sight_blocked_cost = -1) {
   const double step = g.resolution * 0.5;
-  if (!std::isfinite(step) || step <= 0) return false;
+  if (!std::isfinite(step) || step <= 0) return {Block::kBadGrid, -1, cand.base_x, cand.base_y};
   if (sight_blocked_cost < 0) sight_blocked_cost = blocked_cost;
-  auto free = [&](double x, double y, int limit) {
+  auto check = [&](double x, double y, int limit, Block unknown, Block cost) -> ClearCheck {
     const auto v = grid_cell(g, x, y);
-    return v && *v >= 0 && *v < limit;
+    if (!v || *v < 0) return {unknown, -1, x, y};
+    if (*v >= limit) return {cost, *v, x, y};
+    return {};
   };
   const int n = std::max(1, static_cast<int>(std::ceil(2 * radius / step)));
   for (int i = 0; i <= n; ++i)
-    for (int j = 0; j <= n; ++j)
-      if (!free(cand.base_x - radius + 2 * radius * i / n, cand.base_y - radius + 2 * radius * j / n, blocked_cost))
-        return false;
+    for (int j = 0; j <= n; ++j) {
+      const auto c = check(cand.base_x - radius + 2 * radius * i / n, cand.base_y - radius + 2 * radius * j / n, blocked_cost,
+                           Block::kFootprintUnknown, Block::kFootprintCost);
+      if (!c.ok()) return c;
+    }
   const double dx = target.x - cand.pivot_x, dy = target.y - cand.pivot_y, len = std::hypot(dx, dy);
   const double vis = std::max(0.0, len - target_margin);
   const int k = std::max(1, static_cast<int>(std::ceil(vis / step)));
   for (int i = 0; i <= k; ++i) {
     const double f = len > 0 ? vis / len * i / k : 0.0;
-    if (!free(cand.pivot_x + dx * f, cand.pivot_y + dy * f, sight_blocked_cost)) return false;
+    const auto c = check(cand.pivot_x + dx * f, cand.pivot_y + dy * f, sight_blocked_cost, Block::kSightUnknown, Block::kSightCost);
+    if (!c.ok()) return c;
   }
-  return true;
+  return {};
+}
+
+inline bool candidate_clear(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
+                            double target_margin, int sight_blocked_cost = -1) {
+  return candidate_check(g, cand, target, radius, blocked_cost, target_margin, sight_blocked_cost).ok();
+}
+
+// 경로(점 차례) 길이 — 조준 접근이 한 번에 움직이는 거리 한도(max_travel_m)를 보려고
+template <class Points>
+inline double path_length(const Points& pts) {
+  double s = 0.0;
+  for (size_t i = 1; i < pts.size(); ++i) s += std::hypot(pts[i].x - pts[i - 1].x, pts[i].y - pts[i - 1].y);
+  return s;
 }
 
 // ---- 물체 지도(/perception/objects) 에서 방금 본 불 하나 고르기

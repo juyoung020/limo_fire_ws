@@ -9,6 +9,7 @@ mod mapview;
 mod robot;
 mod ros;
 mod scene;
+mod shots;
 mod subs;
 mod tf;
 mod theme;

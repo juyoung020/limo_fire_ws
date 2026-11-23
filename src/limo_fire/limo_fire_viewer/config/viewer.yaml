@@ -125,6 +125,8 @@ displays:
   - {name: Goal, type: marker_array, topic: /explore/goal_marker}
   # 탐사 후보: 점·프론티어만 (후보 번호·넓이 글·쉬는 덩어리·자취는 개발용이라 뺌)
   - {name: Candidates, type: marker_array, topic: /explore/candidates, namespaces: [cand, cand_frontier, cand_link]}
+  # 조준 후보 (limo_fire_hardware approach_aim ~/candidates): 정지 거리 고리 ± 허용(초록)·이동 한도 원(주황, 한도 5 m 이하일 때)·후보 7 개(초록 고름·빨강 막힘·회색 안 봄)와 번호·막힌 까닭
+  - {name: 조준 후보, type: marker_array, topic: /launcher/approach_aim/candidates, qos: {depth: 1, transient_local: true}}
   # --- 화면 글 (OverlayText): 같은 정보가 패널에 있어 끔 ---
   - {name: Candidates text, type: text_overlay, enabled: false, topic: /explore/candidates_text, qos: {depth: 1, transient_local: true}}
   - {name: Summary, type: text_overlay, enabled: false, topic: /perception/summary, qos: {depth: 1, transient_local: true}}

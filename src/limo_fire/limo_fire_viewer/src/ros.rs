@@ -540,7 +540,16 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
     sub!(r2r::nav_msgs::msg::Path, pc.patrol.route, latched(), |sc, m| { sc.patrol.points = m.poses.len() as i32; });
     sub!(RString, pc.launcher.state, latched(), |sc, m| { sc.launcher.lever_state = m.data; });
     sub!(RString, pc.launcher.status, latched(), |sc, m| { sc.launcher.lever_status = m.data; });
-    sub!(RString, format!("{aim}/state"), latched(), |sc, m| { sc.launcher.aim_state = m.data; });
+    sub!(RString, format!("{aim}/state"), latched(), |sc, m| {
+        // 쏘기 직전(wait_shot)으로 바뀌면 그때 수치·영상을 발사 기록에 (처음 붙을 때 다시 오는 지난 상태는 record 가 거름)
+        if m.data == "wait_shot" && sc.launcher.aim_state != "wait_shot" {
+            crate::shots::record(&mut sc);
+        }
+        sc.launcher.aim_state = m.data;
+    });
+    sub!(r2r::limo_fire_msgs::msg::AimMetrics, format!("{aim}/metrics"), QosProfile::default().keep_last(2), |sc, m| {
+        sc.launcher.metrics = Some((Instant::now(), m));
+    });
     sub!(RString, format!("{aim}/status"), latched(), |sc, m| { sc.launcher.aim_status = m.data; });
 
     let svc = QosProfile::services_default();

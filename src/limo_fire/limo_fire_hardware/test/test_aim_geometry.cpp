@@ -203,6 +203,24 @@ TEST(NavigationChecks, SightUsesOwnCostThreshold) {
   h.set(9, 9, 80);   // 차체 외곽은 여전히 blocked_cost
   EXPECT_FALSE(candidate_clear(h.view(), kCand, kTarget, 0.2, 65, 0.15, 100));
 }
+// 막힌 까닭: 차체 모르는 칸 · 차체 비용 · 시선 장애물, 그리고 경로 길이
+TEST(NavigationChecks, CheckReportsWhereAndWhy) {
+  Grid g;
+  EXPECT_TRUE(candidate_check(g.view(), kCand, kTarget, 0.2, 65, 0.15).ok());
+  Grid h;
+  h.set(9, 9, -1);
+  EXPECT_EQ(candidate_check(h.view(), kCand, kTarget, 0.2, 65, 0.15).block, Block::kFootprintUnknown);
+  Grid k;
+  k.set(8, 9, 72);
+  const auto c = candidate_check(k.view(), kCand, kTarget, 0.2, 65, 0.15);
+  EXPECT_EQ(c.block, Block::kFootprintCost);
+  EXPECT_EQ(c.cost, 72);
+  Grid m;
+  m.set(18, 8, 100);
+  EXPECT_EQ(candidate_check(m.view(), kCand, kTarget, 0.2, 65, 0.15, 100).block, Block::kSightCost);
+  const std::vector<Vec3> pts = {{0, 0, 0}, {0.3, 0.4, 0}, {0.3, 1.4, 0}};
+  EXPECT_NEAR(path_length(pts), 1.5, 1e-12);
+}
 TEST(NavigationChecks, RotatedOrigin) {
   Grid g;
   g.set(2, 3, 37);
