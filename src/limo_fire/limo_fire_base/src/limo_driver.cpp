@@ -29,6 +29,7 @@
  */
 
 #include "limo_fire_base/limo_driver.h"
+#include <stdexcept>   // limo_fire
 int flag=0; 
 
 namespace AgileX {
@@ -42,12 +43,37 @@ LimoDriver::LimoDriver(std::string node_name):rclcpp::Node(node_name),keep_runni
     pub_odom_tf_ = this->declare_parameter<bool>("pub_odom_tf", false);
     use_mcnamu_ = this->declare_parameter<bool>("use_mcnamu", false);
     int control_rate = this->declare_parameter<int>("control_rate", 50);
+    // limo_fire: 오도메트리 보정 배율 — 섀시가 알려 준 속도에 곱한 뒤 위치·방향을 쌓는다(/odom 위치·속도 모두). 명령(/cmd_vel)은 그대로.
+    // 실제 이동 / odom 이동을 linear 에, 실제 회전 / odom 회전을 angular 에 (tools/real_calib motion — motion_export 녹화 표에서 후보). 돌리는 중에 ros2 param set 으로 바꿀 수 있다
+    odom_linear_scale_ = this->declare_parameter<double>("odom_linear_scale", 1.0);
+    odom_angular_scale_ = this->declare_parameter<double>("odom_angular_scale", 1.0);
+    if (!odomScaleOk(odom_linear_scale_) || !odomScaleOk(odom_angular_scale_))
+        throw std::invalid_argument("limo_fire_base: odom_linear_scale·odom_angular_scale 은 0.5~1.5");
+    param_cb_ = this->add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& ps) {
+        rcl_interfaces::msg::SetParametersResult r;
+        r.successful = true;
+        double lin = odom_linear_scale_, ang = odom_angular_scale_;
+        for (const auto& p : ps) {
+            if (p.get_name() == "odom_linear_scale") lin = p.as_double();
+            else if (p.get_name() == "odom_angular_scale") ang = p.as_double();
+        }
+        if (!odomScaleOk(lin) || !odomScaleOk(ang)) {
+            r.successful = false;
+            r.reason = "odom_linear_scale·odom_angular_scale 은 0.5~1.5 (그 밖이면 측정부터 확인)";
+            return r;
+        }
+        odom_linear_scale_ = lin;
+        odom_angular_scale_ = ang;
+        RCLCPP_INFO(this->get_logger(), "오도메트리 배율: 직진 %.4f · 회전 %.4f", lin, ang);
+        return r;
+    });
 
     std::cout << "Loading parameters: " << std::endl;
     std::cout << "- port name: " << port_name << std::endl;
     std::cout << "- odom frame name: " << odom_frame_ << std::endl;
     std::cout << "- base frame name: " << base_frame_ << std::endl;
     std::cout << "- odom topic name: " << pub_odom_tf_ << std::endl;
+    std::cout << "- odom scale (linear, angular): " << odom_linear_scale_ << ", " << odom_angular_scale_ << std::endl;   // limo_fire
         
     // ros::NodeHandle nh;createQuaternionFromRPY
     // ros::NodeHandle private_nh("~");
@@ -542,6 +568,10 @@ void LimoDriver::publishOdometry(double stamp, double linear_velocity,
 
     double wz = 0.0;
     double vx = 0.0, vy = 0.0;
+    // limo_fire: 실측 배율 (odom_linear_scale·odom_angular_scale, 기본 1 = 원본과 같음)
+    linear_velocity *= odom_linear_scale_;
+    lateral_velocity *= odom_linear_scale_;
+    angular_velocity *= odom_angular_scale_;
     
     switch (motion_mode_) {
         case MODE_FOUR_DIFF: {

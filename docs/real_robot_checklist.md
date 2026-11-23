@@ -70,6 +70,43 @@ cmake -S tools/real_calib -B /tmp/real_calib_build && cmake --build /tmp/real_ca
 
 초음파·wall 보정·AMCL 자세는 `record.launch.xml` 이 같이 녹화한다. 나온 후보는 값만 옮기지 말고 날짜·녹화 이름을 config 주석에 남긴다.
 
+### 3.1 센서 보정 따라 하기 (2026-11-23 도구, 약 40 분)
+
+보정값을 넣는 자리: 바퀴 `limo_base.yaml` `odom_linear_scale`·`odom_angular_scale`, 초음파 `esp32_bridge.yaml` `ultrasonic.scale`·`offset_m`·`temperature_*`·`median_window`.
+모두 돌리는 중에 `ros2 param set` 으로 바꿔 볼 수 있고, 확정한 값만 yaml 에 날짜·녹화 이름과 함께 옮긴다. 녹화마다 `bags.md` 한 줄.
+
+준비: 배터리 11 V 이상(9.9 V 에서 젯슨 재부팅 겪음), `robot.launch.xml esp32:=true`, 켜고 1 분 가만히(자이로 기준 잡기). 다른 사람이 로봇을 쓰는 중이면 기다린다.
+
+| 순서 | 무엇을 | 어떻게 | 녹화 이름 예 |
+|---|---|---|---|
+| 1 | IMU 정지 드리프트 | 손대지 않고 5 분 | `MMDD_cal_still` |
+| 2 | 직진 거리 (맞추기) | 바닥에 출발선·끝선 테이프(줄자로 L m), 리모컨으로 선에서 선까지 직진 5 번, 끝마다 1 초 넘게 멈춤 | `MMDD_cal_line_fit` |
+| 3 | 직진 거리 (확인) | 다른 L 로 5 번 | `MMDD_cal_line_val` |
+| 4 | 제자리 회전 | 바닥 표시에 맞춰 왼쪽 360° 3 번·오른쪽 3 번, 회전마다 멈춤 | `MMDD_cal_turn` |
+| 5 | 초음파 거리 (맞추기) | 평평한 상자를 센서 앞면에서 0.3 · 0.5 · 1.0 · 1.5 · 2.0 m, 거리마다 따로 20 초 (사람 비킴) | `MMDD_cal_us_030` … |
+| 6 | 초음파 거리 (확인) | 0.4 · 0.8 · 1.8 m 같은 식 | `MMDD_cal_usv_040` … |
+| 7 | 기온 | 방 온도계 값 → `ultrasonic.temperature_c`. 열화상 모듈로 하려면 `temperature_source thermal_module`·오프셋 0 으로 두고 `/diagnostics` 의 `temperature_c` 와 온도계 차이를 `thermal_module_offset_c` 에 | — |
+
+```bash
+ros2 launch limo_fire_bringup record.launch.xml name:=1124_cal_line_fit depth:=false     # 1~6 각각 (기온 7 을 먼저 맞춘 뒤 5·6)
+lib=$(ros2 pkg prefix limo_fire_sim)/lib/limo_fire_sim; alias real_calib=/tmp/real_calib_build/real_calib   # 위 cmake 빌드
+# 1~4: 바퀴·IMU (라이다 스캔 맞추기 이동도 참값 후보로 같이 나옴)
+$lib/motion_export ~/limo_bags/1124_cal_line_fit line_fit.csv
+real_calib motion line_fit.csv --tape 1.0        # 직진: 줄자 / 바퀴 → odom_linear_scale 후보, 라이다 / 바퀴 도 같이
+real_calib motion line_val.csv --tape 1.5 --scale <후보>   # 확인: 후보를 걸고 다시 녹화했으면 --scale 로 그때 값, 평균이 1 에 가까워야
+real_calib motion turn.csv                       # 회전: IMU / 바퀴 → odom_angular_scale 후보
+real_calib motion still.csv                      # 정지 드리프트 °/min
+# 5·6: 초음파 (센서 하나에 csv 하나로 쌓임 → cal_front_left.csv · cal_front_right.csv)
+$lib/sonar_stats_bag us_030.yaml ~/limo_bags/1124_cal_us_030 --static --truth 0.30 --csv cal      # 거리마다
+$lib/sonar_stats_bag usv_040.yaml ~/limo_bags/1124_cal_usv_040 --static --truth 0.40 --csv calv
+real_calib range cal_front_left.csv --validate calv_front_left.csv   # → ultrasonic.scale·offset_m 왼쪽 후보, 확인 RMS 판정
+```
+
+- 직진은 IMU 10° 안·0.3 m 넘는 구간, 회전은 IMU 45° 넘고 0.3 m 안 구간만 센다(`real_calib motion` 이 구간 표를 보여 줌). 섞인 구간은 안 쓴다.
+- 줄자와 라이다가 어긋나면 줄자를 믿는다(라이다 이동은 벽이 단조로우면 틀림). 회전은 바닥 표시로 360° 를 맞춰 IMU 값도 확인한다.
+- 바닥 재질이 바뀌면 바퀴 배율이 달라진다 — 시연장 바닥에서 다시 재는 것이 맞다.
+- 초음파 보정은 기온 설정을 정한 **뒤에** 잰다. 녹화 때 이미 `scale`·`offset_m` 이 걸려 있었으면 `real_calib range --scale --offset` 에 그 값을.
+
 ## 4. 소프트웨어 준비
 
 - [ ] Jetson(Ubuntu 22.04, Humble)에서 `colcon build` 가 되는지 (시뮬은 Docker 였다)

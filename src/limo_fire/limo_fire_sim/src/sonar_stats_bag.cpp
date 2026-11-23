@@ -1,9 +1,11 @@
 // 녹화(rosbag2)의 초음파 통계 → YAML (sonar_stats.hpp). 실물 값으로 시뮬 초음파 흉내(config/sonar_sim_real.yaml)를 정한다.
 //   sonar_stats_bag <출력.yaml> <녹화 폴더> [녹화 폴더 …] [--topics /ultrasonic/front_left,/ultrasonic/front_right]
-//                   [--odom /odom] [--static] [--min-seg 5] [--truth 1.00] [--no-echo-ratio 0.99]
+//                   [--odom /odom] [--static] [--min-seg 5] [--truth 1.00] [--no-echo-ratio 0.99] [--csv <앞이름>]
 // 거리: /odom 바퀴 v·ω 가 0.5 s 넘게 0 인 구간(--min-seg 초 이상)마다. --static 이면 녹화 전체를 한 구간으로(로봇을 손으로 세워 둔 녹화).
 //   --truth: 줄자로 잰 센서 앞면 → 벽 거리 (m). 주면 구간마다 치우침(중앙값 − 줄자)을 낸다. 거리·각도마다 녹화를 따로 해 따로 돌린다
 //   (data_plan.md 초음파 절 — 0.3·0.5·1·2 m × 벽과 0·15·30°).
+//   --csv: (--truth 필요) 정지 구간 메시지마다 true_m,range_m 줄을 <앞이름>_<토픽 끝 이름>.csv 에 덧붙인다(메아리 없음 = inf, 없던 파일이면 머리글).
+//   거리마다 녹화를 돌리면 한 파일에 쌓여 tools/real_calib range 입력이 된다 — 다리 ultrasonic.scale·offset_m 후보.
 // 시각(녹화 전체, 움직일 때 포함): 메시지 시각 − 그때까지 받은 마지막 odom → base_link TF 시각 — 양수면 연기 모드가 그 메아리 시각의 TF 를 아직 못 가짐
 //   (smoke_mode echo_tf_tolerance 를 넘으면 버림). 메시지 시각 − 녹화기가 받은 시각도 같이.
 #include <algorithm>
@@ -45,6 +47,7 @@ int main(int argc, char ** argv)
   std::vector<std::string> bags, topics = {"/ultrasonic/front_left", "/ultrasonic/front_right"};
   bool is_static = false;
   double min_seg = 5.0, truth = NAN, no_echo_ratio = 0.99;
+  std::string csv_prefix;
   for (int i = 1; i < argc; ++i) {
     const std::string k = argv[i];
     if (k == "--topics" && i + 1 < argc) {
@@ -59,6 +62,8 @@ int main(int argc, char ** argv)
       min_seg = std::stod(argv[++i]);
     } else if (k == "--truth" && i + 1 < argc) {
       truth = std::stod(argv[++i]);
+    } else if (k == "--csv" && i + 1 < argc) {
+      csv_prefix = argv[++i];
     } else if (k == "--no-echo-ratio" && i + 1 < argc) {
       no_echo_ratio = std::stod(argv[++i]);
     } else if (out.empty()) {
@@ -67,8 +72,10 @@ int main(int argc, char ** argv)
       bags.push_back(k);
     }
   }
-  if (out.empty() || bags.empty() || topics.empty() || !(no_echo_ratio > 0.0 && no_echo_ratio <= 1.0)) {
-    std::fprintf(stderr, "sonar_stats_bag <출력.yaml> <녹화 폴더> [녹화 폴더 …] [--topics a,b] [--odom /odom] [--static] [--min-seg 5] [--truth 1.00] [--no-echo-ratio (0,1]]\n");
+  if (out.empty() || bags.empty() || topics.empty() || !(no_echo_ratio > 0.0 && no_echo_ratio <= 1.0) ||
+    (!csv_prefix.empty() && !std::isfinite(truth)))
+  {
+    std::fprintf(stderr, "sonar_stats_bag <출력.yaml> <녹화 폴더> [녹화 폴더 …] [--topics a,b] [--odom /odom] [--static] [--min-seg 5] [--truth 1.00] [--no-echo-ratio (0,1]] [--csv 앞이름 (--truth 필요)]\n");
     return 2;
   }
   FILE * f = std::fopen(out.c_str(), "w");
@@ -150,6 +157,26 @@ int main(int argc, char ** argv)
       }
       std::printf("%s %s: 정지 구간 %zu 개, 시각 − TF 중앙 %.1f ms (p95 %.1f)\n", b.c_str(), t.c_str(), segs[t].size(),
         sonar_stats::summarize(tf_ahead[t]).p50 * 1e3, sonar_stats::summarize(tf_ahead[t]).p95 * 1e3);
+      if (!csv_prefix.empty()) {
+        const std::string path = csv_prefix + "_" + t.substr(t.rfind('/') + 1) + ".csv";
+        FILE * probe = std::fopen(path.c_str(), "r");
+        const bool fresh = probe == nullptr;
+        if (probe) {std::fclose(probe);}
+        FILE * c = std::fopen(path.c_str(), "a");
+        if (!c) {
+          std::fprintf(stderr, "csv 를 못 엶: %s\n", path.c_str());
+          std::fclose(f);
+          return 1;
+        }
+        if (fresh) {std::fprintf(c, "true_m,range_m\n");}
+        size_t rows = 0;
+        for (const auto & s : segs[t]) {
+          for (double v : s.echo) {std::fprintf(c, "%.3f,%.4f\n", truth, v); ++rows;}
+          for (size_t k = s.echo.size(); k < s.msgs; ++k) {std::fprintf(c, "%.3f,inf\n", truth); ++rows;}
+        }
+        std::fclose(c);
+        std::printf("  → %s 에 %zu 줄 덧붙임 (참 %.3f m)\n", path.c_str(), rows, truth);
+      }
     }
   }
   std::fclose(f);

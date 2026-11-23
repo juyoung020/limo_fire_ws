@@ -7,3 +7,8 @@
     pub_odom_tf: false          # odom → base_link 는 EKF 가 낸다
     use_mcnamu: false           # true 면 섀시 보고와 상관없이 메카넘으로 다룸
     control_rate: 50
+    # 오도메트리 보정 배율(limo_fire 추가). 섀시가 알려 준 속도에 곱한 뒤 위치를 쌓는다 — /odom 위치·속도 모두, 명령은 그대로.
+    # odom_linear_scale = 줄자 이동 / odom 이동, odom_angular_scale = 실제 회전 / odom 회전 (motion_export 녹화 표 → tools/real_calib motion, docs/real_robot_checklist.md §3.1).
+    # 1.0 = 보정 안 함(아직 실측 없음). 실측 값은 날짜·측정 이름·바닥 재질과 함께 옮긴다. 돌리는 중: ros2 param set /limo/limo_fire_base odom_linear_scale 1.03
+    odom_linear_scale: 1.0
+    odom_angular_scale: 1.0

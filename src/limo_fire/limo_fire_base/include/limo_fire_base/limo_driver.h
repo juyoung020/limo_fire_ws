@@ -109,6 +109,10 @@ private:
     bool use_mcnamu_ = false;
     double present_theta_,last_theta_,delta_theta_,real_theta_,rad;
     double encoder_present_theta_=0, encoder_last_theta_=0;
+    // limo_fire: 오도메트리 보정 배율 (limo_base.yaml odom_linear_scale·odom_angular_scale)
+    double odom_linear_scale_ = 1.0, odom_angular_scale_ = 1.0;
+    static bool odomScaleOk(double s) { return s >= 0.5 && s <= 1.5; }
+    rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
     rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_publisher_;
     rclcpp::Publisher<limo_msgs::msg::LimoStatus>::SharedPtr status_publisher_;
 

@@ -13,6 +13,8 @@
 //     mo_x, mo_y, mo_yaw (map → odom 그 시각 직전 값 — 스캔 매칭 보정이 계단으로 보인다), mo_n (지금까지 받은 map → odom 수). 없으면 nan
 //   메카넘 옆·모터: cmd_vy (/cmd_vel linear.y, 직전 값), odom_vy (바퀴로 계산한 옆 속도), m1~m4 (/motor_states 모터 속도, 직전 값)
 //   라이다 몸 자세 (scan_match.hpp 스캔 맞추기, 녹화 처음 기준 base_link — 바퀴와 따로 잰 몸 이동 참값): lo_x, lo_y, lo_yaw (그 시각 보간, 없으면 nan)
+//   보정용 (tools/real_calib motion 입력): imu_yaw (rad, IMU 쿼터니언 yaw, 녹화 처음부터 펴서 ±π 넘김 없음, 그 시각 직전 메시지),
+//     odom_x, odom_y, odom_yaw (/odom 바퀴 자세 그대로 — 드라이버 odom_linear_scale·odom_angular_scale 이 걸린 값, yaw 는 펴서)
 // 명령·자이로는 그 시각 직전 값(명령) · 선형 보간(자이로)
 #include <algorithm>
 #include <map>
@@ -43,7 +45,7 @@ template<class M> auto recv_ns(const M & m) -> decltype(m.recv_timestamp) {retur
 
 struct S { double t; double a, b; };
 // IMU 원값 한 메시지 (REP-103 roll·pitch)
-struct Imu { double t; double ax, ay, az, gx, gy, roll, pitch; };
+struct Imu { double t; double ax, ay, az, gx, gy, roll, pitch, yaw; };
 // 평면 자세
 struct P { double t, x, y, yaw; };
 
@@ -92,7 +94,7 @@ int main(int argc, char ** argv)
   rclcpp::Serialization<tf2_msgs::msg::TFMessage> tf_ser;
   std::vector<S> odom, gyro, rc, cmd, mode;
   std::vector<Imu> imu;
-  std::vector<P> map_odom, odom_base;
+  std::vector<P> map_odom, odom_base, odom_pose;
   std::vector<S> odom_vy, cmd_vy;   // 메카넘 옆 (바퀴로 계산한 vy · 명령 vy)
   struct Motor { double t; double w[4]; };
   std::vector<Motor> motors;
@@ -111,6 +113,9 @@ int main(int argc, char ** argv)
       odom_ser.deserialize_message(&raw, &o);
       odom.push_back({stamp(o.header.stamp), o.twist.twist.linear.x, o.twist.twist.angular.z});
       odom_vy.push_back({stamp(o.header.stamp), o.twist.twist.linear.y, 0});
+      const auto & oq = o.pose.pose.orientation;
+      odom_pose.push_back({stamp(o.header.stamp), o.pose.pose.position.x, o.pose.pose.position.y,
+        std::atan2(2 * (oq.w * oq.z + oq.x * oq.y), 1 - 2 * (oq.y * oq.y + oq.z * oq.z))});
     } else if (m->topic_name == "/imu") {
       sensor_msgs::msg::Imu i;
       imu_ser.deserialize_message(&raw, &i);
@@ -119,8 +124,9 @@ int main(int argc, char ** argv)
       const auto & q = i.orientation;
       const double q_roll = std::atan2(2 * (q.w * q.x + q.y * q.z), 1 - 2 * (q.x * q.x + q.y * q.y));
       const double q_pitch = std::asin(std::max(-1.0, std::min(1.0, 2 * (q.w * q.y - q.z * q.x))));
+      const double q_yaw = std::atan2(2 * (q.w * q.z + q.x * q.y), 1 - 2 * (q.y * q.y + q.z * q.z));
       imu.push_back({stamp(i.header.stamp), i.linear_acceleration.x, i.linear_acceleration.y, i.linear_acceleration.z,
-        i.angular_velocity.x, i.angular_velocity.y, q_roll, q_pitch});
+        i.angular_velocity.x, i.angular_velocity.y, q_roll, q_pitch, q_yaw});
     } else if (m->topic_name == "/rc_state") {
       sensor_msgs::msg::Joy j;
       joy_ser.deserialize_message(&raw, &j);
@@ -172,8 +178,13 @@ int main(int argc, char ** argv)
     std::sort(v->begin(), v->end(), [](const S & a, const S & b) {return a.t < b.t;});
   }
   std::sort(imu.begin(), imu.end(), [](const Imu & a, const Imu & b) {return a.t < b.t;});
-  for (auto * v : {&map_odom, &odom_base}) {
+  for (auto * v : {&map_odom, &odom_base, &odom_pose}) {
     std::sort(v->begin(), v->end(), [](const P & a, const P & b) {return a.t < b.t;});
+  }
+  // 보정용 yaw 는 녹화 처음부터 편다 (360° 넘게 돌아도 회전량을 그대로 뺄 수 있게)
+  for (size_t k = 1; k < imu.size(); ++k) {imu[k].yaw = imu[k - 1].yaw + std::remainder(imu[k].yaw - imu[k - 1].yaw, 2 * M_PI);}
+  for (size_t k = 1; k < odom_pose.size(); ++k) {
+    odom_pose[k].yaw = odom_pose[k - 1].yaw + std::remainder(odom_pose[k].yaw - odom_pose[k - 1].yaw, 2 * M_PI);
   }
   std::sort(motors.begin(), motors.end(), [](const Motor & a, const Motor & b) {return a.t < b.t;});
   std::sort(scans.begin(), scans.end(), [](const Scan & a, const Scan & b) {return a.t < b.t;});
@@ -239,7 +250,7 @@ int main(int argc, char ** argv)
     if (std::fabs(o.a) < 1e-3 && std::fabs(o.b) < 1e-3) {acc0 += lerp(gyro, o.t, true); ++n0;}
   }
   acc0 = n0 ? acc0 / n0 : 0;
-  std::fprintf(f, "t,mode,rc_v,rc_w,cmd_v,cmd_w,odom_v,odom_w,gyro_w,stamp,acc_x,ax,ay,az,gx,gy,roll,pitch,imu_n,map_x,map_y,map_yaw,mo_x,mo_y,mo_yaw,mo_n,cmd_vy,odom_vy,m1,m2,m3,m4,lo_x,lo_y,lo_yaw\n");
+  std::fprintf(f, "t,mode,rc_v,rc_w,cmd_v,cmd_w,odom_v,odom_w,gyro_w,stamp,acc_x,ax,ay,az,gx,gy,roll,pitch,imu_n,map_x,map_y,map_yaw,mo_x,mo_y,mo_yaw,mo_n,cmd_vy,odom_vy,m1,m2,m3,m4,lo_x,lo_y,lo_yaw,imu_yaw,odom_x,odom_y,odom_yaw\n");
   const double t0 = odom.front().t;
   for (const S & o : odom) {
     const S * r = before(rc, o.t), * c = before(cmd, o.t), * md = before(mode, o.t);
@@ -247,7 +258,7 @@ int main(int argc, char ** argv)
       r ? r->b : 0.0, c ? c->a : 0.0, c ? c->b : 0.0, o.a, o.b, lerp(gyro, o.t), o.t, lerp(gyro, o.t, true) - acc0);
     // IMU 그 시각 직전 메시지, 지도 자세
     const auto ii = std::upper_bound(imu.begin(), imu.end(), o.t, [](double x, const Imu & s) {return x < s.t;}) - imu.begin();
-    const Imu im = ii > 0 ? imu[ii - 1] : Imu{0, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
+    const Imu im = ii > 0 ? imu[ii - 1] : Imu{0, NAN, NAN, NAN, NAN, NAN, NAN, NAN, NAN};
     std::fprintf(f, ",%.3f,%.3f,%.3f,%.5f,%.5f,%.5f,%.5f,%ld", im.ax, im.ay, im.az, im.gx, im.gy, im.roll, im.pitch, long(ii));
     P mo, ob;
     const auto mi = std::upper_bound(map_odom.begin(), map_odom.end(), o.t, [](double x, const P & p) {return x < p.t;}) - map_odom.begin();
@@ -265,7 +276,11 @@ int main(int argc, char ** argv)
     const Motor mm = mt > 0 ? motors[mt - 1] : Motor{0, {NAN, NAN, NAN, NAN}};
     std::fprintf(f, ",%.3f,%.4f,%.3f,%.3f,%.3f,%.3f", cy ? cy->a : 0.0, lerp(odom_vy, o.t), mm.w[0], mm.w[1], mm.w[2], mm.w[3]);
     P lp;
-    if (interp(lo, o.t, lp)) {std::fprintf(f, ",%.5f,%.5f,%.6f\n", lp.x, lp.y, lp.yaw);} else {std::fprintf(f, ",nan,nan,nan\n");}
+    if (interp(lo, o.t, lp)) {std::fprintf(f, ",%.5f,%.5f,%.6f", lp.x, lp.y, lp.yaw);} else {std::fprintf(f, ",nan,nan,nan");}
+    // 보정용: IMU yaw (직전 메시지) · 바퀴 자세 (같은 /odom 메시지라 시각이 같다)
+    P op;
+    std::fprintf(f, ",%.6f", im.yaw);
+    if (interp(odom_pose, o.t, op)) {std::fprintf(f, ",%.5f,%.5f,%.6f\n", op.x, op.y, op.yaw);} else {std::fprintf(f, ",nan,nan,nan\n");}
   }
   std::fclose(f);
   std::printf("%s: 오도메트리 %zu 줄 (%.1f s), 리모컨 %zu, /cmd_vel %zu, 자이로 %zu, 라이다 %zu 장 (맞추기 실패 %zu) → %s\n", argv[1], odom.size(),

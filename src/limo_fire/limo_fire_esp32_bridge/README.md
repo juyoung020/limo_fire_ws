@@ -51,6 +51,32 @@ ros2 launch limo_fire_bringup robot.launch.xml esp32:=true [esp32_port:=/dev/ser
 ros2 run limo_fire_esp32_bridge esp32_bridge --ros-args --params-file <share>/config/esp32_bridge.yaml -p port:=/dev/ttyUSB1   # 따로
 ```
 
+## 초음파 보정 (`ultrasonic.*`, `include/limo_fire_esp32_bridge/sonar_calib.hpp`)
+
+펌웨어 거리(음속 343 m/s 가정) → **기온 음속** `331.3·√(1+T/273.15)` m/s ([sengpielaudio](https://sengpielaudio.com/calculator-speedsound.htm)) → 센서마다 **직선** `× scale + offset_m` → `min~max` 안으로(메아리는 메아리) → **가운데값**(최근 `median_window` 개, 메아리 없음 `+inf` 도 값으로 넣음).
+기본값(`scale 1`·`offset 0`·`median 1`·`fixed 20 °C`)은 보정 없음과 같다(20 °C 실제 음속 343.21 이라 0.06 % 길어짐뿐). 모두 **돌리는 중에 바꿀 수 있다** — 틀린 값(개수·범위·짝수 창)은 거절하고 지금 값을 둔다. 지금 값은 `/diagnostics` `esp32_bridge: ultrasonic` 에 나온다.
+
+```bash
+ros2 param set /esp32_bridge ultrasonic.temperature_c 17.5            # 시험 장소 기온
+ros2 param set /esp32_bridge ultrasonic.median_window 3               # 튀는 값 거르기 (지연 약 70 ms 늘어남)
+ros2 param set /esp32_bridge ultrasonic.scale "[1.0320, 1.0110]"      # tools/real_calib range 가 낸 값
+ros2 param set /esp32_bridge ultrasonic.offset_m "[0.0055, -0.0040]"
+```
+
+직선 보정값 구하기 (센서 하나씩, 정면 평평한 상자):
+1. 기온 설정을 시험 때 쓸 것으로 맞춘다(바꾸면 다시 잰다).
+2. 0.3 · 0.5 · 1.0 · 1.5 · 2.0 m(4 곳 이상)에 상자를 두고 곳마다 수십 개 `true_m,range_m` 으로 csv(`ros2 topic echo /ultrasonic/front_left --field range`). **다른 날·다른 거리**로 확인용 csv 를 하나 더.
+3. `real_calib range 맞추기.csv --validate 확인.csv [--scale 지금값 --offset 지금값]` — 측정 때 걸려 있던 값 위에 이은 새 값과, 확인 측정의 RMS 가 나아지는지 판정이 나온다([tools/real_calib](../../../tools/real_calib/README.md)).
+4. 나아지면 `config/esp32_bridge.yaml` 에 날짜·측정 이름과 함께 옮긴다.
+
+`temperature_source: thermal_module` 은 열화상 모듈 자체 온도 + `thermal_module_offset_c` 를 쓴다. 모듈 온도는 기판 발열로 방보다 높게 나오는데 그 차이를 출처에서 못 찾아 기본 0(잠정) — 온도계로 재서 넣는다. 모듈 온도가 `thermal_stale_s` 넘게 안 오면 고정 기온으로 물러나고 진단 WARN.
+
+### 확인한 것 (2026-11-23, 가짜 ESP32, Docker Humble)
+
+- `colcon test` 53 개 통과(새 `test_sonar_calib` 11 개: 음속·직선·가운데값·기온 고르기), 빌드 경고 0. `test_bridge_host_sim` 은 펌웨어 호스트 시뮬이 없어 건너뜀.
+- `sensors` 장면(오른쪽 2.0 m + 잡음 1 %)에 돌리는 중 값을 바꿔 평균(39 개): 기본 2.0022(기대 2.0012) · `scale 1.1` 2.2006(2.2013) · `offset −0.1` 2.1018(2.1013) · `0 °C` 2.0250(2.0251) · 모듈 22 °C − 2 2.1021(2.1013) · `median 5` σ 0.0156 → 0.0097 m. 짝수 창·개수 틀림·범위 밖·모르는 기온 출처는 거절, 값 유지.
+- **실물 HC-SR04 로는 아직 안 맞췄다** — `scale`·`offset_m` 은 1·0 그대로.
+
 ## udev — `/dev/esp32`
 
 설정의 포트는 `/dev/esp32` 다. 라이다(`/dev/ydlidar`)도 CP210x 일 수 있어 **칩 종류(VID:PID)만으로 고르지 말고 시리얼 번호로** 고른다.

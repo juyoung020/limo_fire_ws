@@ -12,6 +12,19 @@ esp32_bridge:
       min_range: 0.02            # 데이터시트 2 cm
       max_range: 4.0             # 데이터시트 400 cm
       no_echo_warn_s: 10.0       # 줄은 오는데 메아리가 이 시간(s) 넘게 없으면 /diagnostics WARN (2026-11-20 오른쪽이 늘 0 — 배선·센서 의심, 잠정)
+      # ---- 보정 (include/limo_fire_esp32_bridge/sonar_calib.hpp). 아래는 모두 돌리는 중에 ros2 param set /esp32_bridge <이름> <값> 으로 바꿀 수 있다
+      # 순서: 펌웨어 거리 × 음속(기온)/firmware_sound_speed → × scale + offset_m → min~max 안으로 → 가운데값
+      firmware_sound_speed: 343.0   # m/s — 펌웨어 config.h kSoundSpeedMmPerMs 와 같게 (펌웨어를 바꾸면 여기도)
+      # 센서마다(names 순서) 직선 보정. 줄자 측정 → tools/real_calib range 가 낸 값을 날짜·측정 이름과 함께 옮긴다. 1.0 / 0.0 = 보정 안 함(아직 실측 없음)
+      scale: [1.0, 1.0]
+      offset_m: [0.0, 0.0]
+      median_window: 1           # 최근 N 개(홀수) 가운데값. 1 = 끔. 3 이면 한 번 튀는 값·놓침이 사라지고 지연 약 70 ms 늘어남(14 Hz) — 실물 흔들림 보고 정함
+      # 기온 → 음속 331.3·√(1+T/273.15) m/s (1 °C 에 약 0.18 %, 10 °C 면 4 m 에서 약 7 cm)
+      temperature_source: fixed  # fixed = temperature_c 를 씀 · thermal_module = 열화상 모듈 자체 온도 + thermal_module_offset_c
+      temperature_c: 20.0        # °C, 시험 장소 기온 (fixed 일 때, thermal_module 인데 모듈 온도가 끊겼을 때)
+      # 모듈 자체 온도는 기판 발열로 방 온도보다 높게 나온다 — 차이는 모듈 출처에서 못 찾음. 온도계와 같이 재서 (방 − 모듈) 을 넣는다. 0.0 은 잠정(안 잼)
+      thermal_module_offset_c: 0.0
+      thermal_stale_s: 5.0       # 모듈 온도가 이 시간(s) 넘게 안 오면 고정 기온으로 물러나고 /diagnostics WARN
     thermal:
       frame_id: thermal_link     # 장착 자리는 URDF (limo_fire_description). /thermal/image = 32FC1 (°C), /thermal/max = sensor_msgs/Temperature
     radar:
