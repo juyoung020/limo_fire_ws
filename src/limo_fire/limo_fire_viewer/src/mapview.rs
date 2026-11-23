@@ -174,10 +174,68 @@ impl App {
                 let clicks: Vec<Pos2> = sc.patrol.clicks.iter().map(|q| v.to_screen(*q)).collect();
                 let all: Vec<Pos2> = pts.iter().chain(clicks.iter()).copied().collect();
                 let col = theme::WARN;
-                if all.len() > 1 {
-                    let mut line = all.clone();
-                    line.push(all[0]);
-                    layers.push(250.0, Shape::line(line, Stroke::new(3.0, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 150))));
+                let faint = Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 170);
+                // 구간: 계획기가 낸 실제 경로(벽을 돌아감)를 얇게, 못 구한 구간만 점선 직선 + "경로 없음", 아직 묻는 중이면 옅은 점선
+                let pf = if pd.frame.is_empty() { fixed.clone() } else { pd.frame.clone() };
+                let to_scr = sc.tf.lookup(&fixed, &pf, 0);
+                let dashed = |a: Pos2, b: Pos2, st: Stroke, layers: &mut Layers| {
+                    let len = a.distance(b);
+                    let n = (len / 10.0).ceil().max(1.0) as usize;
+                    for k in (0..n).step_by(2) {
+                        let t0 = k as f32 / n as f32;
+                        let t1 = ((k + 1) as f32 / n as f32).min(1.0);
+                        layers.push(250.0, Shape::line_segment([a.lerp(b, t0), a.lerp(b, t1)], st));
+                    }
+                };
+                let n = pts.len();
+                for (k, sg) in sc.patrol.segs.iter().enumerate() {
+                    if k >= n {
+                        break;
+                    }
+                    let (a, b) = (pts[k], pts[(k + 1) % n]);
+                    match (&sg.path, &to_scr) {
+                        (SegPath::Ok(path), Some(f)) => {
+                            let line: Vec<Pos2> = path.iter().map(|q| { let w = f.apply([q[0], q[1], 0.0]); v.to_screen([w[0], w[1]]) }).collect();
+                            layers.push(250.0, Shape::line(line, Stroke::new(2.5, faint)));
+                        }
+                        (SegPath::NoPath, _) => {
+                            dashed(a, b, Stroke::new(2.5, theme::FIRE), layers);
+                            let mid = a.lerp(b, 0.5);
+                            let g = ctx.fonts(|fo| fo.layout_no_wrap("경로 없음".to_string(), theme::font(12.0, true), Color32::WHITE));
+                            let r = Rect::from_center_size(mid, g.size() + egui::vec2(10.0, 4.0));
+                            // 물체 이름표(301~302)보다 위 — 막힌 구간은 꼭 보여야 함
+                            layers.push(310.0, Shape::rect_filled(r, 6.0, theme::FIRE));
+                            layers.push(311.0, Shape::galley(r.min + egui::vec2(5.0, 2.0), g, Color32::WHITE));
+                        }
+                        _ => dashed(a, b, Stroke::new(1.5, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110)), layers),
+                    }
+                }
+                // 계획 구간이 아직 없으면(점 하나 · 계획기가 꺼짐) 옅은 점선으로 차례만
+                if sc.patrol.segs.is_empty() && n > 1 {
+                    for k in 0..n - 1 {
+                        dashed(pts[k], pts[k + 1], Stroke::new(1.5, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110)), layers);
+                    }
+                }
+                // 막 누른 자리까지 (받기 전) 옅은 점선
+                if !clicks.is_empty() {
+                    let mut prev = pts.last().copied();
+                    for c in &clicks {
+                        if let Some(p) = prev {
+                            dashed(p, *c, Stroke::new(1.5, Color32::from_rgba_unmultiplied(col.r(), col.g(), col.b(), 110)), layers);
+                        }
+                        prev = Some(*c);
+                    }
+                }
+                // 지금 가는 구간: 실제 주행 경로(/plan · /explore/plan_path)를 굵게 (순찰 중 · 3 s 안에 받은 것만)
+                if let Some((ff, path, t)) = &pd.plan {
+                    if sc.patrol.active && t.elapsed().as_secs_f32() < 3.0 {
+                        if let Some(f) = sc.tf.lookup(&fixed, if ff.is_empty() { &fixed } else { ff }, 0) {
+                            let line: Vec<Pos2> = path.iter().map(|q| { let w = f.apply([q[0], q[1], 0.0]); v.to_screen([w[0], w[1]]) }).collect();
+                            if line.len() > 1 {
+                                layers.push(251.0, Shape::line(line, Stroke::new(5.0, col)));
+                            }
+                        }
+                    }
                 }
                 let r = 12.0;
                 for (k, c) in all.iter().enumerate() {

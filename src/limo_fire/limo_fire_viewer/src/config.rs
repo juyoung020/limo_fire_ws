@@ -120,6 +120,11 @@ pub struct PatrolPanelCfg {
     pub route: String,
     pub undo: String,
     pub clear: String,
+    /// 순찰점 사이 계획 경로를 묻는 곳 (nav2_msgs/ComputePathToPose 액션, 비면 직선)
+    #[serde(default)]
+    pub plan_action: String,
+    #[serde(default = "d_replan")]
+    pub replan_s: f64,
     /// 찍어서 순찰을 멈춤 (다른 모드를 시작할 때 — click_patrol 을 직접 출발시킨 경우까지)
     pub stop: String,
     /// 임무 BT 현황판 (OverlayText) — 그 "단계" 줄을 위 흐름 띠에 보임
@@ -261,9 +266,10 @@ pub struct DisplayCfg {
     /// patrol: 순찰점을 가진 노드의 마커(지금 가는 점이 초록) — click_patrol ~/markers
     #[serde(default)]
     pub markers_topic: String,
-    /// patrol: 주행 계획 경로(nav_msgs/Path). 임무 BT 순찰 중에는 이 끝에 가장 가까운 순찰점을 지금 가는 점으로 봄
+    /// patrol: 실제 주행 경로(nav_msgs/Path — Nav2 /plan · 우리 회피 /explore/plan_path). 순찰 중 지금 가는 구간을 이것으로 굵게,
+    /// 임무 BT 순찰 중에는 이 끝에 가장 가까운 순찰점을 지금 가는 점으로 봄
     #[serde(default)]
-    pub plan_topic: String,
+    pub plan_topics: Vec<String>,
 }
 
 #[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
@@ -293,6 +299,7 @@ pub enum DisplayKind {
 }
 
 fn d_fixed_frame() -> String { "map".into() }
+fn d_replan() -> f64 { 30.0 }
 fn d_frame_rate() -> f32 { 10.0 }
 fn d_bg() -> [u8; 3] { [24, 26, 31] }
 fn d_tf_history() -> f64 { 10.0 }

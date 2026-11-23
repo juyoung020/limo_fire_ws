@@ -47,6 +47,9 @@ panels:
     undo: /click_patrol/undo
     clear: /click_patrol/clear
     stop: /click_patrol/stop
+    # 순찰점 사이 계획 경로: 점이 바뀔 때마다 구간마다 하나씩 Nav2 planner_server 에 물음 (우리 회피 A* 는 경로만 묻는 길이 없어 같은 지도의 Nav2 계획기로)
+    plan_action: /compute_path_to_pose
+    replan_s: 30.0          # 지도가 바뀌었으면 이 간격으로 다시 물음 (점을 안 바꿔도)
     mission_overlay: /mission/overlay   # 임무 BT 현황판 — "단계" 줄을 위 흐름 띠에
   launcher:                 # 발사 모드 (limo_fire_esp32_bridge /launcher/* · limo_fire_hardware approach_aim)
     state: /launcher/state
@@ -117,7 +120,8 @@ displays:
   - {name: 물체 지도, type: objects, topic: /perception/objects, qos: {depth: 5, transient_local: true}}
   - {name: Objects, type: marker_array, enabled: false, topic: /perception/markers, qos: {depth: 5, transient_local: true}}
   # 순찰점: click_patrol 이 내는 순찰 목록(/patrol/route)을 번호 핀·순서 선으로, 지금 가는 점은 click_patrol 마커의 초록 점(임무 BT 순찰이면 Nav2 계획 끝)
-  - {name: 순찰점, type: patrol, topic: /patrol/route, qos: {depth: 1, transient_local: true}, markers_topic: /click_patrol/markers, plan_topic: /plan}
+  - {name: 순찰점, type: patrol, topic: /patrol/route, qos: {depth: 1, transient_local: true}, markers_topic: /click_patrol/markers,
+     plan_topics: [/plan, /explore/plan_path]}
   - {name: Goal, type: marker_array, topic: /explore/goal_marker}
   # 탐사 후보: 점·프론티어만 (후보 번호·넓이 글·쉬는 덩어리·자취는 개발용이라 뺌)
   - {name: Candidates, type: marker_array, topic: /explore/candidates, namespaces: [cand, cand_frontier, cand_link]}

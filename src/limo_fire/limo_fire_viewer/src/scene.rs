@@ -204,6 +204,25 @@ pub struct PatrolData {
     pub target: Option<usize>,
     /// 주행 계획 경로 끝 (frame, x, y)
     pub plan_end: Option<(String, [f64; 2])>,
+    /// 지금 실제 주행 경로 (frame, 점들, 받은 때) — 지금 가는 구간을 굵게
+    pub plan: Option<(String, Vec<[f64; 2]>, Instant)>,
+}
+
+/// 순찰점 사이 구간 하나의 계획 경로 (Nav2 ComputePathToPose, 순찰점 틀)
+#[derive(Clone, Debug, PartialEq)]
+pub enum SegPath {
+    /// 아직 묻는 중 · 계획기가 없음
+    Pending,
+    Ok(Vec<[f64; 2]>),
+    /// 계획기가 경로를 못 냄 (막힘)
+    NoPath,
+}
+
+#[derive(Clone, Debug)]
+pub struct Seg {
+    pub from: [f64; 2],
+    pub to: [f64; 2],
+    pub path: SegPath,
 }
 
 #[derive(Default, Clone)]
@@ -277,6 +296,10 @@ pub struct PatrolState {
     /// 막 누른 자리(고정 프레임) — 순찰 노드가 새 순찰점을 낼 때까지 임시 핀으로 그림
     pub clicks: Vec<[f64; 2]>,
     pub click_at: Option<Instant>,
+    /// 순찰점 i → i+1 (셋 이상이면 끝 → 처음까지) 계획 경로 — ROS 스레드가 점이 바뀔 때마다 하나씩 물어 채움
+    pub segs: Vec<Seg>,
+    /// 경로 계획기(ComputePathToPose)가 떠 있음
+    pub planner_ready: bool,
     pub message: String,
     pub error: String,
 }

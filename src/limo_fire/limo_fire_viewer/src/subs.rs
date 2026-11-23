@@ -111,15 +111,17 @@ pub fn enable(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, i: usize,
                     Err(e) => scene.lock().unwrap().push_log(e),
                 }
             }
-            if !d.plan_topic.is_empty() {
+            for pt in &d.plan_topics {
                 let s3 = scene.clone();
-                match spawn_sub::<r2r::nav_msgs::msg::Path, _>(node, sp, &d.plan_topic, qos(&QosCfg::default()), move |m| {
+                match spawn_sub::<r2r::nav_msgs::msg::Path, _>(node, sp, pt, qos(&QosCfg::default()), move |m| {
                     let end = m.poses.last().map(|p| (m.header.frame_id.clone(), [p.pose.position.x, p.pose.position.y]));
+                    let pts: Vec<[f64; 2]> = m.poses.iter().map(|p| [p.pose.position.x, p.pose.position.y]).collect();
                     let mut sc = s3.lock().unwrap();
+                    let active = sc.patrol.active;
                     if let Data::Patrol(p) = &mut sc.data[i] {
-                        if p.plan_end.as_ref().map(|e| e.1) != end.as_ref().map(|e| e.1) {
-                            p.plan_end = end;
-                        }
+                        p.plan_end = end;
+                        // 순찰 중일 때만 그림 (탐사 · 가기의 경로까지 순찰 구간에 덧그리지 않게)
+                        p.plan = if active { Some((m.header.frame_id.clone(), pts, Instant::now())) } else { None };
                     }
                 }) {
                     Ok(h) => hs.push(h),
@@ -129,11 +131,11 @@ pub fn enable(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, i: usize,
             spawn_sub::<r2r::nav_msgs::msg::Path, _>(node, sp, &d.topic, q, move |m| {
                 let pts: Vec<[f64; 2]> = m.poses.iter().map(|p| [p.pose.position.x, p.pose.position.y]).collect();
                 let mut sc = s.lock().unwrap();
-                let (target, plan_end) = match std::mem::take(&mut sc.data[i]) {
-                    Data::Patrol(p) => (p.target, p.plan_end),
-                    _ => (None, None),
+                let (target, plan_end, plan) = match std::mem::take(&mut sc.data[i]) {
+                    Data::Patrol(p) => (p.target, p.plan_end, p.plan),
+                    _ => (None, None, None),
                 };
-                sc.data[i] = Data::Patrol(PatrolData { frame: m.header.frame_id.clone(), pts, target, plan_end });
+                sc.data[i] = Data::Patrol(PatrolData { frame: m.header.frame_id.clone(), pts, target, plan_end, plan });
                 // 순찰 노드가 새 목록을 냈으니 임시 핀은 그만
                 sc.patrol.clicks.clear();
                 sc.patrol.click_at = None;

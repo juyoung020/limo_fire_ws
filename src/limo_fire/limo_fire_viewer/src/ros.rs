@@ -107,6 +107,151 @@ fn overlay_row(html: &str, key: &str) -> Option<String> {
     if v == "-" { None } else { Some(v) }
 }
 
+type PlanAction = r2r::nav2_msgs::action::ComputePathToPose::Action;
+type SegKey = (i64, i64, i64, i64);
+
+/// 순찰점 사이 구간마다 실제 계획기(Nav2 planner_server ComputePathToPose)에 경로를 물음 — 점이 바뀔 때만, 한 번에 하나씩, 결과는 캐시.
+/// 지도가 바뀌었으면 replan_s 마다 캐시를 비우고 다시 물음 (점을 안 바꿔도 새로 열린·막힌 길이 반영되게)
+struct SegPlanner {
+    cli: Option<r2r::ActionClient<PlanAction>>,
+    ready: Arc<AtomicBool>,
+    busy: Arc<AtomicBool>,
+    busy_since: Instant,
+    cache: Arc<Mutex<std::collections::HashMap<SegKey, SegPath>>>,
+    disp: Option<usize>,
+    map_disp: Option<usize>,
+    last_route: Vec<[f64; 2]>,
+    last_map_count: u64,
+    next_replan: Instant,
+    replan: Duration,
+    frame: String,
+}
+
+fn seg_key(a: [f64; 2], b: [f64; 2]) -> SegKey {
+    let r = |v: f64| (v * 100.0).round() as i64;
+    (r(a[0]), r(a[1]), r(b[0]), r(b[1]))
+}
+
+impl SegPlanner {
+    fn new(node: &mut r2r::Node, sp: &LocalSpawner, cfg: &Config) -> Self {
+        let pc = &cfg.panels.patrol;
+        let ready = Arc::new(AtomicBool::new(false));
+        let cli = if pc.plan_action.is_empty() { None } else { node.create_action_client::<PlanAction>(&pc.plan_action).ok() };
+        if let Some(c) = &cli {
+            if let Ok(f) = r2r::Node::is_available(c) {
+                let rd = ready.clone();
+                let _ = sp.spawn_local(async move {
+                    if f.await.is_ok() {
+                        rd.store(true, Ordering::SeqCst);
+                    }
+                });
+            }
+        }
+        SegPlanner {
+            cli,
+            ready,
+            busy: Arc::new(AtomicBool::new(false)),
+            busy_since: Instant::now(),
+            cache: Arc::new(Mutex::new(Default::default())),
+            disp: cfg.displays.iter().position(|d| d.kind == crate::config::DisplayKind::Patrol),
+            map_disp: cfg.displays.iter().position(|d| d.kind == crate::config::DisplayKind::Map),
+            last_route: Vec::new(),
+            last_map_count: 0,
+            next_replan: Instant::now(),
+            replan: Duration::from_secs_f64(pc.replan_s.max(1.0)),
+            frame: cfg.fixed_frame.clone(),
+        }
+    }
+
+    fn tick(&mut self, sp: &LocalSpawner, scene: &Shared) {
+        let Some(di) = self.disp else { return };
+        let ready = self.ready.load(Ordering::SeqCst);
+        let (route, frame, map_count) = {
+            let sc = scene.lock().unwrap();
+            let (r, f) = match &sc.data[di] {
+                Data::Patrol(p) => (p.pts.clone(), p.frame.clone()),
+                _ => (Vec::new(), String::new()),
+            };
+            (r, f, self.map_disp.map(|m| sc.status[m].count).unwrap_or(0))
+        };
+        let map_changed = map_count != self.last_map_count && Instant::now() >= self.next_replan;
+        if route != self.last_route || map_changed || scene.lock().unwrap().patrol.planner_ready != ready {
+            if map_changed {
+                self.cache.lock().unwrap().clear();
+                self.last_map_count = map_count;
+            }
+            self.next_replan = Instant::now() + self.replan;
+            self.last_route = route.clone();
+            if !frame.is_empty() {
+                self.frame = frame;
+            }
+            let n = route.len();
+            let mut segs = Vec::new();
+            // 1→2 … (셋 이상이면 끝 → 처음도 — click_patrol loop 기본). 둘이면 되돌아오는 길은 같은 길이라 하나만
+            let m = if n >= 3 { n } else { n.saturating_sub(1) };
+            let cache = self.cache.lock().unwrap();
+            for k in 0..m {
+                let (a, b) = (route[k], route[(k + 1) % n]);
+                let path = cache.get(&seg_key(a, b)).cloned().unwrap_or(SegPath::Pending);
+                segs.push(Seg { from: a, to: b, path });
+            }
+            let mut sc = scene.lock().unwrap();
+            sc.patrol.segs = segs;
+            sc.patrol.planner_ready = ready;
+            drop(sc);
+            repaint();
+        }
+        // 한 번에 하나: 아직 안 물은 첫 구간. 답이 10 s 넘게 안 오면 놓고 다음 차례에 다시
+        if self.busy.load(Ordering::SeqCst) && self.busy_since.elapsed() > Duration::from_secs(10) {
+            self.busy.store(false, Ordering::SeqCst);
+        }
+        if !ready || self.busy.load(Ordering::SeqCst) {
+            return;
+        }
+        let Some(cli) = &self.cli else { return };
+        let next = scene.lock().unwrap().patrol.segs.iter().find(|s| s.path == SegPath::Pending).map(|s| (s.from, s.to));
+        let Some((a, b)) = next else { return };
+        let mut goal = r2r::nav2_msgs::action::ComputePathToPose::Goal::default();
+        for (p, q) in [(&mut goal.start, a), (&mut goal.goal, b)] {
+            p.header.frame_id = self.frame.clone();
+            p.pose.position.x = q[0];
+            p.pose.position.y = q[1];
+            p.pose.orientation.w = 1.0;
+        }
+        goal.use_start = true;
+        let key = seg_key(a, b);
+        let req = match cli.send_goal_request(goal) {
+            Ok(f) => f,
+            Err(_) => return,
+        };
+        self.busy.store(true, Ordering::SeqCst);
+        self.busy_since = Instant::now();
+        let (busy, cache, s) = (self.busy.clone(), self.cache.clone(), scene.clone());
+        let _ = sp.spawn_local(async move {
+            let res = match req.await {
+                Ok((_g, result, _fb)) => match result.await {
+                    Ok((status, r)) if status == r2r::GoalStatus::Succeeded && r.path.poses.len() >= 2 => {
+                        SegPath::Ok(r.path.poses.iter().map(|p| [p.pose.position.x, p.pose.position.y]).collect())
+                    }
+                    _ => SegPath::NoPath,
+                },
+                Err(_) => SegPath::NoPath,   // 거절 = 이 구간은 못 감
+            };
+            cache.lock().unwrap().insert(key, res.clone());
+            {
+                let mut sc = s.lock().unwrap();
+                for sg in sc.patrol.segs.iter_mut() {
+                    if seg_key(sg.from, sg.to) == key {
+                        sg.path = res.clone();
+                    }
+                }
+            }
+            busy.store(false, Ordering::SeqCst);
+            repaint();
+        });
+    }
+}
+
 /// 바퀴를 모는 것 (한 번에 하나)
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Driver {
@@ -451,6 +596,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
     let (mut nav_cancel_ok, mut cp_stop_ok) = (false, false);
     let mut next_topics = Instant::now();
     let mut browse_handle: Option<AbortHandle> = None;
+    let mut planner = SegPlanner::new(&mut node, &sp, &cfg);
     while !quit.load(Ordering::SeqCst) {
         node.spin_once(Duration::from_millis(20));
         pool.run_until_stalled();
@@ -655,6 +801,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             }
         }
         pool.run_until_stalled();
+        planner.tick(&sp, &scene);
         flush_repaint(&mut last_repaint);
         // 토픽 보기 칸이 열려 있을 때만 2 s 마다 토픽 목록
         if browser_open && next_topics <= Instant::now() {
