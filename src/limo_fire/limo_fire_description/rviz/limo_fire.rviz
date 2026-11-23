@@ -602,8 +602,10 @@ Visualization Manager:
       Value: true
     - Class: rviz_common/Group
       Displays:
-        - Class: rviz_default_plugins/Range
-          Color: 255; 170; 0
+        - Alpha: 0.9
+          Buffer Length: 1
+          Class: rviz_default_plugins/Range
+          Color: 255; 120; 0
           Enabled: true
           Name: 초음파 왼쪽
           Queue Size: 10
@@ -614,8 +616,10 @@ Visualization Manager:
             Reliability Policy: Best Effort
             Value: /ultrasonic/front_left
           Value: true
-        - Class: rviz_default_plugins/Range
-          Color: 255; 170; 0
+        - Alpha: 0.9
+          Buffer Length: 1
+          Class: rviz_default_plugins/Range
+          Color: 170; 80; 255
           Enabled: true
           Name: 초음파 오른쪽
           Queue Size: 10
