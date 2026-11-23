@@ -18,6 +18,7 @@
 #include <functional>
 #include <memory>
 #include <mutex>
+#include <regex>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -81,6 +82,13 @@ void stop(pid_t& pid) {
   }
   pid = -1;
 }
+// 조준 노드 로그에서 제자리 회전 뒤 정지 때 좌우 오차(°) — 없으면 NaN
+double logged_stop_yaw_deg(const std::string& log) {
+  static const std::regex re("wait_stop: 좌우 오차 (-?[0-9.]+)°");
+  double v = std::nan("");
+  for (auto it = std::sregex_iterator(log.begin(), log.end(), re); it != std::sregex_iterator(); ++it) v = std::stod((*it)[1]);
+  return v;
+}
 std::string slurp(const std::string& path) {
   std::ifstream f(path);
   std::stringstream s;
@@ -93,6 +101,7 @@ class FakeRobot : public rclcpp::Node {
  public:
   bool delay_navigation = false;
   double nav_yaw_bias_deg = 0.0;
+  double status_period_s = 0.0;   // /limo_status 간격 (0 이면 센서와 같이 20 Hz, 실물 LIMO 는 0.5 s)
   double nav_short_m = 0.0;   // 첫 Nav2 목표에서 목표 방향 뒤로 이만큼 덜 가서 섬 (도착 허용 가장자리 흉내)
   bool fake_launcher = false;
   std::atomic<int> nav_goals{0}, nav_cancels{0}, launch_goals{0}, nonzero_yaw{0}, nonzero_linear{0};
@@ -144,6 +153,11 @@ class FakeRobot : public rclcpp::Node {
         rcl_action_server_get_default_options(), group_);
     sensor_timer_ = create_wall_timer(50ms, [this] { publish_sensors(); }, group_);
     grid_timer_ = create_wall_timer(200ms, [this] { publish_grid(); }, group_);
+  }
+
+  double yaw_deg() {
+    std::lock_guard<std::mutex> l(mu_);
+    return yaw_ * 180.0 / M_PI;
   }
 
   // approach_aim 이 auto_fire 일 때 쓰는 가짜 ESP32 다리 (발사 횟수만 셈)
@@ -247,10 +261,14 @@ class FakeRobot : public rclcpp::Node {
     o.twist.twist.angular.z = rate;
     o.twist.twist.linear.x = speed;
     odom_pub_->publish(o);
-    limo_msgs::msg::LimoStatus b;
-    b.header.stamp = t;
-    b.motion_mode = 0;
-    base_pub_->publish(b);
+    const auto mono_now = std::chrono::steady_clock::now();
+    if (status_period_s <= 0.0 || std::chrono::duration<double>(mono_now - last_status_).count() >= status_period_s) {
+      last_status_ = mono_now;
+      limo_msgs::msg::LimoStatus b;
+      b.header.stamp = t;
+      b.motion_mode = 0;
+      base_pub_->publish(b);
+    }
   }
 
   std::shared_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_;
@@ -269,7 +287,7 @@ class FakeRobot : public rclcpp::Node {
   std::mutex mu_;
   double x_ = 0, y_ = 0, yaw_ = 0, rate_ = 0, speed_ = 0;
   int navigated_ = 0;
-  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+  std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now(), last_status_{};
 };
 
 class AimRos : public ::testing::Test {
@@ -277,7 +295,7 @@ class AimRos : public ::testing::Test {
   // 시험마다 바꾸는 것
   std::vector<std::string> aim_params;
   bool fake_launcher = false, delay_navigation = false;
-  double nav_yaw_bias_deg = 0.0, nav_short_m = 0.0;
+  double nav_yaw_bias_deg = 0.0, nav_short_m = 0.0, status_period_s = 0.0;
 
   void SetUp() override {
     char tmpl[] = "/tmp/approach_aim_test_XXXXXX";
@@ -290,6 +308,7 @@ class AimRos : public ::testing::Test {
     robot_->delay_navigation = delay_navigation;
     robot_->nav_yaw_bias_deg = nav_yaw_bias_deg;
     robot_->nav_short_m = nav_short_m;
+    robot_->status_period_s = status_period_s;
     if (fake_launcher) robot_->start_fake_launcher();
     probe_ = std::make_shared<rclcpp::Node>("aim_probe");
     state_sub_ = probe_->create_subscription<std_msgs::msg::String>(
@@ -436,6 +455,28 @@ TEST_F(AimRos, DefaultYawRateTrimsDistanceAndRotates) {
   EXPECT_EQ(robot_->nav_goals.load(), 1);
 }
 
+// 실물 LIMO 처럼 /limo_status 가 2 Hz 여도 시작·제자리 회전이 거절되지 않는다 (2026-11-23 실물에서 sensor_freshness_s 0.5 로 늘 거절)
+TEST_F(AimRos, SlowLimoStatusStillAllowsYawRate) {
+  aim_params = {"motion_enabled:=true"};
+  status_period_s = 0.5;
+  nav_yaw_bias_deg = 6.0;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_TRUE(seen("yaw_aligning"));
+}
+
+// 조준 보정 각: 공이 2° 왼쪽으로 휜다고 주면 차체(=발사대 축, 장착 yaw 0)는 표적(정면 +x)보다 2° 오른쪽을 향해 선다
+TEST_F(AimRos, AimYawBiasTurnsAxisOppositeToCurve) {
+  aim_params = {"motion_enabled:=true", "aim_yaw_bias_deg:=2.0"};
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
+}
+
 // 거리 맞춤을 끄면 예전처럼 거리 허용 밖에서 실패하고 직진하지 않는다
 TEST_F(AimRos, ShortStopFailsWhenTrimDisabled) {
   aim_params = {"motion_enabled:=true", "distance_trim_enabled:=false"};
@@ -468,6 +509,10 @@ TEST_F(AimRos, YawRateRotatesToTarget) {
   EXPECT_TRUE(seen("yaw_aligning"));
   EXPECT_GT(robot_->nonzero_yaw.load(), 0);
   EXPECT_EQ(robot_->nav_goals.load(), 1);
+  // 허용(1.5°) 가장자리가 아니라 가운데(yaw_rate_stop_deg 0.3°)까지 돌고 선다
+  const std::string log = slurp(dir_ + "/aim.log");
+  const double stop_deg = logged_stop_yaw_deg(log);
+  EXPECT_LE(std::fabs(stop_deg), 0.35) << log;
 }
 
 TEST_F(AimRos, UnverifiedYawDriveIsRefused) {

@@ -72,6 +72,7 @@ class ApproachAim : public rclcpp::Node {
     shift_limit_ = p<double>("target_shift_limit_m", 0.25);
     min_conf_ = p<double>("min_confidence", 0.5);
     sensor_fresh_ = p<double>("sensor_freshness_s", 0.5);
+    status_fresh_ = p<double>("limo_status_freshness_s", 1.5);
     costmap_fresh_ = p<double>("costmap_freshness_s", 3.0);
     tf_fresh_ = p<double>("tf_freshness_s", 0.5);
     max_base_tilt_ = rad(p<double>("max_base_tilt_deg", 5.0));
@@ -82,6 +83,8 @@ class ApproachAim : public rclcpp::Node {
     stop_lin_ = p<double>("stop_linear_mps", 0.01);
     stop_ang_ = p<double>("stop_angular_rps", 0.02);
     yaw_tol_ = rad(p<double>("yaw_tolerance_deg", 1.5));
+    yaw_stop_ = rad(p<double>("yaw_rate_stop_deg", 0.3));
+    aim_bias_ = rad(p<double>("aim_yaw_bias_deg", 0.0));
     yaw_mode_ = p<std::string>("yaw_alignment_mode", "yaw_rate");
     yaw_drive_verified_ = p<bool>("yaw_rate_drive_mode_verified", false);
     yaw_gain_ = p<double>("yaw_rate_gain", 1.2);
@@ -176,7 +179,7 @@ class ApproachAim : public rclcpp::Node {
     };
     need(!launcher_frame_.empty() && launcher_frame_ != base_frame_, "launcher_frame 은 base_frame 과 다른 이름");
     need(!map_frame_.empty() && !base_frame_.empty() && map_frame_ != base_frame_, "map_frame·base_frame 확인");
-    for (double v : {distance_, distance_tol_, radius_, target_fresh_, sensor_fresh_, costmap_fresh_, tf_fresh_,
+    for (double v : {distance_, distance_tol_, radius_, target_fresh_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_,
                      plan_timeout_, nav_timeout_, reacquire_timeout_, stop_dwell_, shift_limit_, yaw_tol_,
                      max_base_tilt_, max_launcher_tilt_, shot_timeout_, yaw_gain_, yaw_min_, yaw_max_, yaw_timeout_,
                      yaw_max_err_})
@@ -189,6 +192,8 @@ class ApproachAim : public rclcpp::Node {
     need(yaw_mode_ == "nav2" || yaw_mode_ == "yaw_rate", "yaw_alignment_mode 는 nav2 또는 yaw_rate");
     need(!auto_fire_ || motion_, "auto_fire_enabled 는 motion_enabled 가 필요");
     need(yaw_min_ <= yaw_max_ && yaw_max_err_ > yaw_tol_, "yaw rate 범위");
+    need(std::isfinite(yaw_stop_) && yaw_stop_ > 0 && yaw_stop_ <= yaw_tol_, "0 < yaw_rate_stop_deg ≤ yaw_tolerance_deg");
+    need(std::isfinite(aim_bias_) && std::fabs(aim_bias_) <= rad(10.0), "|aim_yaw_bias_deg| ≤ 10");
     need(std::isfinite(launcher_pitch_deg_), "launcher_pitch_deg");
     if (trim_enabled_) {
       for (double v : {trim_max_, trim_deadband_, trim_gain_, trim_min_v_, trim_max_v_, trim_timeout_})
@@ -253,7 +258,8 @@ class ApproachAim : public rclcpp::Node {
   }
   bool yaw_drive_ready() {
     // 제자리 회전은 차동(0)·메카넘(2) 에서만 (limo_fire_base: Ackermann 1 은 회전 명령이 조향각으로 감)
-    return base_ && mono() - base_at_ <= sensor_fresh_ && stamp_fresh(base_->header.stamp, sensor_fresh_) &&
+    // /limo_status 는 실물 LIMO 가 2 Hz(0.5 s 간격)로 낸다 — 센서 신선도(0.5 s)로 보면 늘 경계라 따로 둔다(2026-11-23 실물)
+    return base_ && mono() - base_at_ <= status_fresh_ && stamp_fresh(base_->header.stamp, status_fresh_) &&
            (base_->motion_mode == 0 || base_->motion_mode == 2);
   }
   bool stopped() {
@@ -300,6 +306,8 @@ class ApproachAim : public rclcpp::Node {
     mount_ = {t.transform.translation.x, t.transform.translation.y, t.transform.translation.z};
     mount_yaw_ = y;
     require_finite({mount_.x, mount_.y, mount_.z, mount_yaw_}, "발사대 장착");
+    // 조준에 쓰는 방향 = 장착 방향 + 공이 휘는 양. 휘는 만큼 축을 반대로 돌려 겨눈다 (장착값 TF 는 실측 그대로 둔다)
+    aim_yaw_ = mount_yaw_ + aim_bias_;
   }
   bool launcher_usable() const { return launcher_state_ == "ready" || launcher_state_ == "off"; }
 
@@ -344,7 +352,7 @@ class ApproachAim : public rclcpp::Node {
       }
       target_ = latest_fire_;
       initial_ = xyz(*target_);
-      candidates_ = approach_candidates(initial_, now_pose, distance_, mount_, mount_yaw_, offsets_);
+      candidates_ = approach_candidates(initial_, now_pose, distance_, mount_, aim_yaw_, offsets_);
       next_ = 0;
       trims_ = 0;
       after_alignment_ = false;
@@ -487,7 +495,7 @@ class ApproachAim : public rclcpp::Node {
     if (std::fabs(d - distance_) > limit)
       throw AimError("회전축–표적 거리 " + num(d, 3) + " m 가 허용 밖" +
                      (limit > distance_tol_ ? " (거리 맞춤 한계 ±" + num(limit, 2) + " m)" : ""));
-    return heading_error(t, out, mount_, mount_yaw_);
+    return heading_error(t, out, mount_, aim_yaw_);
   }
 
   // 거리 맞춤: Nav2 도착 허용(xy_goal_tolerance)이 거리 허용보다 넓어 멈춘 자리가 멀거나 가깝다.
@@ -541,13 +549,14 @@ class ApproachAim : public rclcpp::Node {
           const bool distance_ok = std::fabs(d - distance_) <= distance_tol_;
           if (!after_alignment_) {
             if (yaw_mode_ == "nav2") {
-              navigate(goal_pose(ps.x, ps.y, body_yaw_for_target(xyz(*target_), ps, mount_, mount_yaw_)), "aligning");
+              navigate(goal_pose(ps.x, ps.y, body_yaw_for_target(xyz(*target_), ps, mount_, aim_yaw_)), "aligning");
             } else {
               if (!stopped() || goals_outstanding()) throw AimError("제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함");
               if (!yaw_drive_ready()) throw AimError("제자리 회전 전에 LIMO 주행 모드가 바뀜");
               if (std::fabs(err) > yaw_max_err_) throw AimError("처음 좌우 오차가 제자리 회전 한계를 넘음");
               if (!clear(candidate_at(ps, mount_, distance_))) throw AimError("제자리 회전 전에 costmap 여유가 바뀜");
               cmd_owned_ = true;
+              yaw_start_err_ = err;
               set_state("yaw_aligning", "좌우 오차 " + num(deg(err), 1) + "°");
             }
           } else if (!distance_ok) {
@@ -577,7 +586,10 @@ class ApproachAim : public rclcpp::Node {
         const double err = measure(ps, d, coarse_limit());
         if (!clear(candidate_at(ps, mount_, distance_))) throw AimError("제자리 정렬 중 costmap 여유가 바뀜");
         if (std::fabs(err) > yaw_max_err_) throw AimError("좌우 오차가 정렬 한계를 넘음");
-        const double rate = yaw_rate_command(err, yaw_tol_, yaw_gain_, yaw_min_, yaw_max_);
+        // 가운데(yaw_rate_stop_deg)까지 돈다 — 허용(yaw_tolerance_deg) 안에 들자마자 서면 늘 돌아온 쪽 가장자리에 섰다
+        // (2026-11-23 실물 −1.35° 에서 쏴 왼쪽으로 빗나감). 허용 안에서 반대쪽으로 넘어가면 되돌지 않고 거기서 선다(왔다 갔다 방지)
+        const bool overshot = err * yaw_start_err_ < 0.0 && std::fabs(err) <= yaw_tol_;
+        const double rate = overshot ? 0.0 : yaw_rate_command(err, yaw_stop_, yaw_gain_, yaw_min_, yaw_max_);
         publish_cmd(0.0, rate);
         if (rate == 0.0) {
           after_alignment_ = true;
@@ -637,8 +649,8 @@ class ApproachAim : public rclcpp::Node {
   bool motion_, mount_calibrated_, yaw_drive_verified_, auto_fire_;
   std::string map_frame_, base_frame_, launcher_frame_, yaw_mode_, planner_id_;
   double max_launcher_tilt_, launcher_pitch_deg_, distance_, distance_tol_, radius_, sight_margin_, target_fresh_,
-      shift_limit_, min_conf_, sensor_fresh_, costmap_fresh_, tf_fresh_, max_base_tilt_, plan_timeout_, nav_timeout_,
-      reacquire_timeout_, stop_dwell_, stop_lin_, stop_ang_, yaw_tol_, yaw_gain_, yaw_min_, yaw_max_, yaw_timeout_,
+      shift_limit_, min_conf_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_, max_base_tilt_, plan_timeout_, nav_timeout_,
+      reacquire_timeout_, stop_dwell_, stop_lin_, stop_ang_, yaw_tol_, yaw_stop_, aim_bias_, yaw_gain_, yaw_min_, yaw_max_, yaw_timeout_,
       yaw_max_err_, shot_timeout_;
   bool trim_enabled_;
   double trim_max_, trim_deadband_, trim_gain_, trim_min_v_, trim_max_v_, trim_timeout_, trim_min_cos_;
@@ -669,7 +681,7 @@ class ApproachAim : public rclcpp::Node {
   std::optional<double> stop_since_;
   Fire::SharedPtr latest_fire_, target_;
   Vec3 initial_, mount_;
-  double mount_yaw_ = 0;
+  double mount_yaw_ = 0, aim_yaw_ = 0, yaw_start_err_ = 0;
   std::vector<Candidate> candidates_;
   size_t next_ = 0;
   Candidate cand_{};

@@ -113,5 +113,9 @@ colcon test --packages-select limo_fire_esp32_bridge limo_fire_hardware && colco
 - 2026-11-22 (WeGo, Humble): `colcon test` limo_fire_hardware 39 개(계산 25 · ROS 실행 파일 12) 통과. 터미널 시험 1 개가 처음 한 번 조준 노드 파라미터를 3 s 안에 못 읽어 실패했고, 다시 돌린 5 번은 통과.
 - 2026-11-22 Webots(`limo_fire_world`, `fire_small`): 거리 맞춤·제자리 회전 전에는 10 번 모두 Nav2 가 0.06~0.22 m 멀리 서서 거리 검사 실패, 거리 맞춤만 넣고 nav2 정렬이면 8 번 중 1 번만 `aim_ready`(나머지 좌우 4~11°). 지금 기본값으로 8 번 모두 `aim_ready`, 회전축–표적 1.209~1.214 m, 좌우 0.6~1.3°.
   YOLO 가 시뮬 불을 잡지 못해 표적은 월드 정답 위치를 `/perception/objects` 로 넣었고, 시뮬에 없는 `/limo_status` 도 시험용으로 냈다(저장소 코드·launch 는 실물처럼 YOLO → `fire_observation_bridge` 그대로). 공 비행·명중은 재지 않았다.
-- **실물에서는 아직 안 돌려 봤다**: C++ 판으로 ESP32 업로드·레버 동작·카메라 표적·Nav2 주행·발사 모두 미확인.
+- 2026-11-23 실물(WeGo, 메카넘 대신 `motion_mode` 0, 불꽃 과녁 1.2 m): YOLO `fire` 0.87~0.96 로 표적 잡음 → 접근·제자리 회전·거리 맞춤(1.142→1.185 m)·장전+발사까지 끝까지 돎.
+  고친 것: `/limo_status` 시각을 1970 년으로 찍던 `limo_fire_base` 버그, 2 Hz `/limo_status` 를 0.5 s 신선도로 보던 것(`limo_status_freshness_s` 1.5), 회전이 허용 가장자리(1.2~1.5°)에 서던 것(`yaw_rate_stop_deg` 0.3).
+  추가: `aim_yaw_bias_deg`(공이 휘는 양 보정, 기본 0). 실측 설정에서만 `blocked_cost` 99(65 는 장애물 둘레 팽창 66~72 에도 걸림)·`aim_yaw_bias_deg` 1.4 를 썼다(잠정).
+  발사 7 발: 조준은 의도한 곳에서 1 cm 안으로 섰으나 공이 날아가며 왼쪽으로 휘고 발마다 1~수십 cm 흩어져 명중은 불안정 — 발사 기구(공 회전) 확인이 먼저. 리모컨 SWB 가 수동이면(`control_mode` 0) 회전 명령을 받지 않는다.
+  ROS 실행 파일 시험(새 시험 2 개 포함)은 실물 스택이 켜져 있어 아직 안 돌렸다. 계산 시험 25 개 통과.
 - 예전 Python 판의 실물 준비 기록(2026-11-19~20: Wego 센서 수신, YOLO 약 30 장/s, 표적 없음·`map` TF 없음으로 탐지 0, `wego` 사용자 `dialout` 아님, CP2102 `ttyUSB0` 은 라이다)은 [REAL_FIRE_TEST.md](REAL_FIRE_TEST.md) "예전 기록" 에 남겼다.

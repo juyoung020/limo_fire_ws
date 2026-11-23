@@ -42,6 +42,8 @@
     target_shift_limit_m: 0.25
     min_confidence: 0.5
     sensor_freshness_s: 0.5
+    # 주행 모드(/limo_status) 신선도: 실물 LIMO 는 2 Hz(0.5 s 간격)로 내서 sensor_freshness_s 0.5 로 보면 시작이 늘 거절됐다(2026-11-23). 세 번 간격
+    limo_status_freshness_s: 1.5
     costmap_freshness_s: 3.0
     tf_freshness_s: 0.5
     max_base_tilt_deg: 5.0
@@ -53,6 +55,13 @@
     stop_angular_rps: 0.02
     # 허용 1.5° (2026-11-22): 과녁 몸통 폭 62~82 mm 라 1.2 m 에서 ±2.0~2.4° 를 넘으면 옆으로 빗나간다. 3° 는 6.3 cm 비껴 감
     yaw_tolerance_deg: 1.5
+    # 제자리 회전은 이 안까지 돈다(쏠지 판정은 yaw_tolerance_deg). 허용 안에 들자마자 서면 돌아온 쪽 가장자리(1.2~1.5°)에 서서
+    # 2026-11-23 실물 첫 발이 왼쪽으로 빗나감. 허용 안에서 반대쪽으로 넘어가면 거기서 선다
+    yaw_rate_stop_deg: 0.3
+    # 조준 보정 각(°, 왼쪽 +): 공이 날아가며 이만큼 왼쪽으로 휘면 축을 그만큼 오른쪽으로 겨눈다. 장착 방향(URDF yaw)과 따로 둔다 —
+    # 기구 위치가 아니라 공 회전 탓. 정지 거리(desired_distance_m)에서 잰 값이라 거리를 바꾸면 다시 잰다.
+    # 2026-11-23 실물(1.2 m, 3 발): 같은 조준에서 평균 약 3 cm 왼쪽 ≈ 1.4° — 실측 설정에만 넣었고 저장소 기본은 0
+    aim_yaw_bias_deg: 0.0
     # yaw_rate: /cmd_vel angular.z 로 제자리 회전 (기본). nav2: 두 번째 자세 목표로 정렬 — Nav2 도착 각 허용
     # (yaw_goal_tolerance 0.25 rad ≈ 14°) 안이면 멈춰서 1.5° 를 못 맞춘다(2026-11-22 Webots 6/7 번 4~11° 로 실패). Ackermann 일 때만
     yaw_alignment_mode: yaw_rate
