@@ -67,7 +67,7 @@ class ApproachAim : public rclcpp::Node {
     for (double d : p<std::vector<double>>("candidate_offsets_deg", {0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0}))
       offsets_.push_back(rad(d));
     radius_ = p<double>("robot_radius_m", 0.22) + p<double>("footprint_margin_m", 0.03);
-    blocked_cost_ = static_cast<int>(p<int64_t>("blocked_cost", 65));
+    blocked_cost_ = static_cast<int>(p<int64_t>("blocked_cost", 99));
     sight_margin_ = p<double>("sight_target_margin_m", 0.15);
     sight_blocked_cost_ = static_cast<int>(p<int64_t>("sight_blocked_cost", 100));
     target_fresh_ = p<double>("target_freshness_s", 1.0);
