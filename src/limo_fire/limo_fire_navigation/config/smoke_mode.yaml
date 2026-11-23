@@ -114,8 +114,3 @@ smoke_mode:
       yaw_sigma0: 0.05
       yaw_per_rad: 0.02
 
-    # 부딪힘 의심: IMU 수평 가속도 크기가 이 값(m/s²) 이상. 잠정: 속도 평활기 가속 한도 2.5 m/s² 보다 크게.
-    # 정지 잡음은 x 0.045 · y 0.030 m/s²(hardware.md). 메카넘 바퀴 주행 진동은 아직 안 쟀다
-    bump:
-      accel: 4.0
-      holdoff: 1.0               # s, 한 번 부딪힘을 여러 번 알리지 않게

@@ -9,7 +9,7 @@
 //     scan_localization (AMCL): 평상시 /scan 그대로, 연기에선 끊는다(연기 반사로 위치가 튀지 않게).
 //     scan_obstacles (costmap): 평상시 /scan 그대로, 연기에선 저장 지도에서 광선을 쏜 가상 스캔
 //       → 장애물 지도에는 저장 지도의 벽만 남고, 연기가 찍은 가짜 장애물은 지워진다.
-//   연기 모드 속도 한도 (Nav2 speed_limit), 연기 속 추정 자세 + 쌓인 불확실성, IMU 충격(부딪힘) 알림.
+//   연기 모드 속도 한도 (Nav2 speed_limit), 연기 속 추정 자세 + 쌓인 불확실성.
 //   연기 속 위치 (smoke_localization, 기본 wall): 바퀴 + IMU(EKF) 위에 초음파 메아리를 저장 지도 벽에 맞춰 map → odom 을 조금씩 고친다.
 //     초음파가 끊기거나 지도와 안 맞으면 고치기를 쉬고(바퀴 + IMU 만) 괜찮아지면 다시 고친다 (wall_health.hpp).
 //   갱신 지도: 초음파로 찾은 지도에 없는 장애물을 저장 지도에 더해(sonar_memory.hpp) smoke_mode/map 으로 낸다.
@@ -33,7 +33,6 @@
 #include <optional>
 #include <string>
 
-#include "geometry_msgs/msg/point_stamped.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "limo_fire_msgs/msg/smoke_status.hpp"
@@ -47,7 +46,6 @@
 #include "nav_msgs/msg/occupancy_grid.hpp"
 #include "rclcpp/create_timer.hpp"
 #include "rclcpp/rclcpp.hpp"
-#include "sensor_msgs/msg/imu.hpp"
 #include "sensor_msgs/msg/laser_scan.hpp"
 #include "sensor_msgs/msg/range.hpp"
 #include "std_msgs/msg/bool.hpp"
@@ -92,8 +90,6 @@ class SmokeModeNode : public rclcpp::Node {
     yaw_sigma0_ = declare_parameter<double>("drift.yaw_sigma0", 0.05);
     yaw_per_rad_ = declare_parameter<double>("drift.yaw_per_rad", 0.02);
 
-    bump_accel_ = declare_parameter<double>("bump.accel", 4.0);
-    bump_holdoff_ = declare_parameter<double>("bump.holdoff", 1.0);
     // 연기 속 위치: hold = 들어갈 때 map → odom 을 붙잡고 바퀴 + IMU 만 따라감 · wall = 거기에 초음파 메아리를 저장 지도 벽에 맞춰 조금씩 고침.
     // 연기 모드가 꺼져 있을 때만 바꿀 수 있다.
     // 앞 초음파가 slow.distance 보다 가까우면 연기 모드 속도 한도를 slow.speed 로 (장애물을 늦게 봐 상자를 못 피함 — 2026-11-06)
@@ -208,7 +204,6 @@ class SmokeModeNode : public rclcpp::Node {
     const auto latched = rclcpp::QoS(1).transient_local().reliable();
     active_pub_ = create_publisher<std_msgs::msg::Bool>("smoke_mode/active", latched);
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("smoke_mode/pose", 10);
-    bump_pub_ = create_publisher<geometry_msgs::msg::PointStamped>("smoke_mode/bump", 10);
     speed_pub_ = create_publisher<nav2_msgs::msg::SpeedLimit>("speed_limit", 10);
     initialpose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose", 10);
     scan_loc_pub_ = create_publisher<sensor_msgs::msg::LaserScan>("scan_localization", rclcpp::SensorDataQoS());
@@ -241,8 +236,6 @@ class SmokeModeNode : public rclcpp::Node {
     wall_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/wall_fix", 10);
     status_pub_ = create_publisher<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched);
     smoke_map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched);
-    imu_sub_ = create_subscription<sensor_msgs::msg::Imu>(
-        "imu", rclcpp::SensorDataQoS(), std::bind(&SmokeModeNode::on_imu, this, _1));
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
         "map", rclcpp::QoS(1).transient_local().reliable(), std::bind(&SmokeModeNode::on_map, this, _1));
     if (publish_map_odom_) {
@@ -834,30 +827,13 @@ class SmokeModeNode : public rclcpp::Node {
     active_pub_->publish(m);
   }
 
-  // ---- IMU 충격 -------------------------------------------------------------------------------------
-  // 연기 속에서는 앞을 못 보므로 부딪힘을 IMU 수평 가속도로 안다. 위치를 알려 막힌 곳 보고·BT 복구에 쓰게 한다
-  void on_imu(const sensor_msgs::msg::Imu::SharedPtr msg) {
-    if (!smoke_) return;
-    const double a = std::hypot(msg->linear_acceleration.x, msg->linear_acceleration.y);
-    if (a < bump_accel_) return;
-    const rclcpp::Time t = now();
-    if (last_bump_ && (t - *last_bump_).seconds() < bump_holdoff_) return;
-    last_bump_ = t;
-    geometry_msgs::msg::PointStamped p;
-    p.header.stamp = t;
-    p.header.frame_id = global_frame_;
-    if (const auto est = estimate(t)) p.point = est->pose.pose.position;
-    bump_pub_->publish(p);
-    RCLCPP_WARN(get_logger(), "연기 모드: 충격 %.1f m/s² — 부딪힘 의심 (%.2f, %.2f)", a, p.point.x, p.point.y);
-  }
-
   // 파라미터
   std::string global_frame_, odom_frame_, base_frame_, scan_frame_;
   bool publish_map_odom_ = true;
   double tf_rate_, transform_tolerance_;
   double scan_rate_, scan_angle_min_, scan_angle_max_, scan_angle_inc_, scan_range_min_, scan_range_max_;
   int occupied_threshold_;
-  double speed_limit_, xy_sigma0_, xy_per_m_, yaw_sigma0_, yaw_per_rad_, bump_accel_, bump_holdoff_;
+  double speed_limit_, xy_sigma0_, xy_per_m_, yaw_sigma0_, yaw_per_rad_;
 
   // 상태
   bool smoke_ = false;
@@ -874,14 +850,12 @@ class SmokeModeNode : public rclcpp::Node {
   double echo_tf_tolerance_ = 0.3;
   tf2::Transform last_odom_base_;
   double dist_m_ = 0.0, turn_rad_ = 0.0;
-  std::optional<rclcpp::Time> last_bump_;
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   std::unique_ptr<tf2_ros::TransformBroadcaster> tf_broadcaster_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr active_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_, initialpose_pub_;
-  rclcpp::Publisher<geometry_msgs::msg::PointStamped>::SharedPtr bump_pub_;
   rclcpp::Publisher<nav2_msgs::msg::SpeedLimit>::SharedPtr speed_pub_;
   rclcpp::Publisher<sensor_msgs::msg::LaserScan>::SharedPtr scan_loc_pub_, scan_obs_pub_;
   rclcpp::Subscription<sensor_msgs::msg::LaserScan>::SharedPtr scan_sub_;
@@ -893,7 +867,6 @@ class SmokeModeNode : public rclcpp::Node {
   std::vector<bool> close_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> slow_subs_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
-  rclcpp::Subscription<sensor_msgs::msg::Imu>::SharedPtr imu_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
   rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr amcl_sub_, initialpose_sub_;
   rclcpp::Client<nav2_msgs::srv::ClearEntireCostmap>::SharedPtr clear_local_, clear_global_;
