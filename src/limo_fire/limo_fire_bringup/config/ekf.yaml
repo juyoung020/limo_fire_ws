@@ -16,10 +16,14 @@ ekf_filter_node_odom:
     world_frame: odom
 
     odom0: odom
+    # 바퀴 오도메트리는 앞뒤·옆 이동만 쓴다. 방향(yaw)·회전 속도는 IMU 만 (2026-11-23):
+    # 실물 4 륜 차동은 일정하게 돌 때는 바퀴 ω / 자이로 0.99 지만 세게 가속하면 1.1~1.4, 달리며 돌면 최대 17 % 어긋난다
+    # (train/explore/sim/analysis/real_limo.md "바닥 (헛돎)"·"참값 한계" — 회전 참값을 자이로 적분으로 씀).
+    # 연기 모드(hold)는 이 방향만 믿고 가므로 바퀴 회전이 섞이면 방향이 틀어져 엉뚱하게 갔다(2026-11-20 실물). 실물로 다시 확인할 것
     odom0_config: [true, true, false,
-                  false, false, true,
+                  false, false, false,
                   true,  true,  false,
-                  false, false, true,
+                  false, false, false,
                   false, false, false]
     odom0_queue_size: 10
     odom0_differential: true

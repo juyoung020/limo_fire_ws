@@ -22,6 +22,10 @@
 
 #include "limo_fire_sim/sonar_stats.hpp"
 
+// 녹화에서 받은 시각 (ns). rosbag2 필드 이름이 Humble time_stamp → Jazzy recv_timestamp (motion_export.cpp 와 같은 방식)
+template<class M> auto recv_ns(const M & m) -> decltype(m.time_stamp) {return m.time_stamp;}
+template<class M> auto recv_ns(const M & m) -> decltype(m.recv_timestamp) {return m.recv_timestamp;}
+
 namespace
 {
 
@@ -97,7 +101,7 @@ int main(int argc, char ** argv)
       };
     while (reader.has_next()) {
       const auto m = reader.read_next();
-      const double rx = m->time_stamp * 1e-9;
+      const double rx = recv_ns(*m) * 1e-9;
       if (!std::isfinite(t_start)) {t_start = rx;}
       rclcpp::SerializedMessage raw(*m->serialized_data);
       if (m->topic_name == odom_topic) {
