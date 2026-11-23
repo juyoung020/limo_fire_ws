@@ -192,6 +192,12 @@ ros2 topic echo /explore/done            # true 면 끝 (지도 닫힘)
 
 `app.launch.xml perception:=true` 면 YOLO 분할 + 물체 지도(limo_fire_perception)가 같은 프로세스 `/app` 에 같이 뜬다. 지시는 explorer 가 직접 받는다.
 
+**판단 모델을 안 쓸 때(`decider: false`, 실물·시뮬 기본)** — 규칙으로 바로 감 (`include/limo_fire_explore/object_pick.h`, 저장 지도 `object_goto` 와 같은 코드):
+글에 물체 이름(`fire-1` · `fire_extinguisher-2` — `/perception/objects` 의 id)이 있으면 그 물체, 아니면 클래스 낱말(`goal_class_words` "소화기=fire_extinguisher" 꼴 · 클래스 이름 그대로)로
+가장 가까운 그 물체 → 설 자리(`stand_dist`~`stand_dist + stand_band` 고리, `robot_radius` 안 빈 칸, 로봇에서 이어지는 칸, 물체를 봄) → 이 노드의 주행 목표 서버에 목표로 냄
+(주행 목표와 같은 A* + 지역 계획기 · 도착 판정). 탐사가 꺼져 있거나 끝났어도 바로 가고, 닿으면 멈춤. `/explore/goal_status`: "가는 중: fire-1 (이름) 앞 (x, y)" → "도착: fire-1 앞" ·
+"못 감: 까닭". 빈 글 = 하던 가기 취소. 확인 (2026-11-23, Webots `limo_fire_world` + 시뮬 정답 탐지 물체 지도): 탐사가 끝난 상태에서 "fire-2 로 가" → 1.7 s 뒤 출발(그 사이 회전 0°), 8 s 에 도착.
+
 ```bash
 ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '앉을 수 있는 곳으로 가'}"   # 아무 글 (한글 · 영어). 빈 글 = 지시 지움
 ros2 topic echo /explore/goal_status        # 푼 클래스 · 고른 물체 · 가는 중 · 도착

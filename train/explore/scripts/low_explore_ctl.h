@@ -192,6 +192,8 @@ class Ctl {
   long n_refail() const { return n_refail_; }   // 최근 실패 후보로 간 수 (재기 — low_explore_check)
   // 대충 다 앎 (사용자 목표 — 공간을 대충 빨리 앎): 후보 0 개이고 남은 덩어리가 모두 구멍인 상태가 rough_steps 이어짐. 노드·확인 도구가 판 끝으로 씀 (시뮬 == 실물 같은 판정)
   bool rough_done(int step) const { return p_.use_cand && rough_since_ >= 0 && step - rough_since_ >= p_.rough_steps; }
+  // 지금 "후보 0 · 모두 구멍" 상태인지 (그 첫 걸음, 아니면 −1) — 노드가 다시 켠 판에서 기다리지 않고 끝낼 때 씀 (판정 자체는 그대로)
+  int rough_since() const { return p_.use_cand ? rough_since_ : -1; }
   // 지금 목표가 살아 있나 (고른 후보로 가는 경로가 있고 피하는 칸이 아님)
   bool live(const sim::EnvState& s) const { return slot_ >= 0 && s.goal_cell >= 0 && s.p_n > 0 && !avoided(s.goal_cell, s.step); }
   bool redo_pending() const { return redo_; }   // 막힘 · 통과 · 경로 끝 밖 · 경로 없음 뒤 바로 다시 결정해야 함

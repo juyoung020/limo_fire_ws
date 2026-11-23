@@ -1,0 +1,320 @@
+//! 설정 파일(config/viewer.yaml) 형식. 표시(display)·패널·도구는 모두 여기서 정한다 — 새 표시는 yaml 에 항목만 더하면 된다.
+use serde::Deserialize;
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Config {
+    #[serde(default = "d_fixed_frame")]
+    pub fixed_frame: String,
+    /// 화면 갱신(초당 장). RViz 설정 Frame Rate 와 같은 뜻
+    #[serde(default = "d_frame_rate")]
+    pub frame_rate: f32,
+    #[serde(default = "d_bg")]
+    pub background: [u8; 3],
+    pub view: ViewCfg,
+    /// 한글 글꼴 후보(앞에서부터 처음 읽히는 것)
+    #[serde(default)]
+    pub fonts: Vec<String>,
+    /// 굵은(600) 글꼴 후보 — 단추·제목
+    #[serde(default)]
+    pub fonts_bold: Vec<String>,
+    /// 화면 칸 너비 비율 (영상 칸 · 조작 칸), 창이 이보다 좁으면(px) 영상 칸을 접음
+    #[serde(default = "d_left_frac")]
+    pub left_frac: f32,
+    #[serde(default = "d_right_frac")]
+    pub right_frac: f32,
+    #[serde(default = "d_narrow")]
+    pub narrow_px: f32,
+    /// 입력 상태 점: 이 초를 넘으면 주황, 그 다음 값을 넘으면 빨강
+    #[serde(default = "d_late")]
+    pub input_late_s: [f32; 2],
+    #[serde(default = "d_tf_history")]
+    pub tf_history_s: f64,
+    /// 서비스가 떠 있는지 다시 보는 간격(초) — RViz 패널의 0.5 s 타이머와 같음
+    #[serde(default = "d_poll")]
+    pub service_poll_s: f64,
+    /// 요청을 보내고 답을 기다리는 최대 시간(초) — 넘으면 버튼을 다시 살리고 알림
+    #[serde(default = "d_reply")]
+    pub reply_timeout_s: f64,
+    pub tools: ToolsCfg,
+    pub panels: PanelsCfg,
+    /// 표시 묶음(RViz Group): 끈 묶음의 표시는 다 꺼짐
+    #[serde(default)]
+    pub groups: Vec<GroupCfg>,
+    pub displays: Vec<DisplayCfg>,
+    /// 영상 칸(왼쪽) 폭(px)
+    #[serde(default = "d_image_w")]
+    pub image_panel_width: f32,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct GroupCfg {
+    pub name: String,
+    #[serde(default = "d_true")]
+    pub enabled: bool,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ViewCfg {
+    /// px / m (RViz TopDownOrtho Scale)
+    pub scale: f32,
+    /// 화면 가운데가 따라갈 프레임 (빈 글이면 고정)
+    pub target_frame: String,
+    /// 화면 회전(rad, RViz TopDownOrtho Angle)
+    #[serde(default)]
+    pub angle: f32,
+}
+
+/// 도구 (RViz Publish Point · 2D Pose Estimate · 2D Goal Pose 와 같은 토픽·공분산)
+#[derive(Debug, Clone, Deserialize)]
+pub struct ToolsCfg {
+    pub publish_point_topic: String,
+    pub initial_pose_topic: String,
+    pub initial_pose_cov_x: f64,
+    pub initial_pose_cov_y: f64,
+    pub initial_pose_cov_yaw: f64,
+    pub goal_topic: String,
+    /// 바퀴를 모는 것은 한 번에 하나: 다른 모드를 시작하면 Nav2 목표를 모두 취소 (NavigateToPose 액션의 cancel_goal 서비스, 빈 id = 모두)
+    pub nav_cancel_service: String,
+}
+
+/// 패널이 부르는 토픽·서비스 (limo_fire_rviz 패널·발사대 터미널과 같은 이름 — 값은 config/viewer.yaml)
+#[derive(Debug, Clone, Deserialize)]
+pub struct PanelsCfg {
+    pub explore: ExplorePanelCfg,
+    pub smoke: SmokePanelCfg,
+    pub patrol: PatrolPanelCfg,
+    pub launcher: LauncherPanelCfg,
+    pub sensors: SensorsCfg,
+    pub objects: ObjectsPanelCfg,
+}
+
+/// 물체 목록 칸: 물체 지도(/perception/objects)의 물체를 고르면 탐사에 "그리로 가" 지시(/explore/goal, std_msgs/String 글)
+#[derive(Debug, Clone, Deserialize)]
+pub struct ObjectsPanelCfg {
+    pub goal_topic: String,
+    pub goal_status_topic: String,
+    /// 지시 글 틀: {label} = 물체 이름(예: fire-1), {class} = 클래스
+    pub goal_text: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct ExplorePanelCfg {
+    /// 탐사 노드 이름공간: <ns>/enable · state · done · status
+    pub ns: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct SmokePanelCfg {
+    pub set: String,
+    pub status: String,
+    pub pose: String,
+    pub save_map: String,
+    /// 연기 모드 노드가 저장할 때 부르는 지도 저장 서비스 — 떠 있을 때만 저장 단추를 보임
+    pub map_saver: String,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PatrolPanelCfg {
+    pub set_patrol: String,
+    pub active: String,
+    pub route: String,
+    pub undo: String,
+    pub clear: String,
+    /// 찍어서 순찰을 멈춤 (다른 모드를 시작할 때 — click_patrol 을 직접 출발시킨 경우까지)
+    pub stop: String,
+    /// 임무 BT 현황판 (OverlayText) — 그 "단계" 줄을 위 흐름 띠에 보임
+    pub mission_overlay: String,
+}
+
+/// 발사 모드: 상태 보기 + 조준 시작(누르면 바로)·취소. 장전·발사는 발사대 터미널에서만
+#[derive(Debug, Clone, Deserialize)]
+pub struct LauncherPanelCfg {
+    pub state: String,
+    pub status: String,
+    /// 조준 노드 이름: <aim>/state · status · start · cancel
+    pub aim: String,
+}
+
+/// 센서 값 글 (초음파 좌우 거리 — limo_fire_rviz sonar_overlay 와 같은 규칙)
+#[derive(Debug, Clone, Deserialize)]
+pub struct SensorsCfg {
+    pub stale_s: f64,
+    pub near_m: f64,
+}
+
+/// QoS (RViz 설정의 Topic 아래 Reliability·Durability·Depth 와 같은 뜻)
+#[derive(Debug, Clone, Deserialize)]
+pub struct QosCfg {
+    #[serde(default = "d_depth")]
+    pub depth: usize,
+    #[serde(default)]
+    pub reliable: Option<bool>,
+    #[serde(default)]
+    pub transient_local: bool,
+}
+impl Default for QosCfg {
+    fn default() -> Self {
+        QosCfg { depth: d_depth(), reliable: None, transient_local: false }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct DisplayCfg {
+    pub name: String,
+    #[serde(rename = "type")]
+    pub kind: DisplayKind,
+    #[serde(default)]
+    pub group: String,
+    #[serde(default = "d_true")]
+    pub enabled: bool,
+    #[serde(default)]
+    pub topic: String,
+    #[serde(default)]
+    pub update_topic: String,
+    #[serde(default)]
+    pub qos: QosCfg,
+    #[serde(default)]
+    pub update_qos: QosCfg,
+    #[serde(default = "d_one")]
+    pub alpha: f32,
+    #[serde(default)]
+    pub color: Option<[u8; 3]>,
+    /// map: "map" · "costmap" · "raw"
+    #[serde(default = "d_scheme")]
+    pub scheme: String,
+    #[serde(default)]
+    pub draw_behind: bool,
+    /// 선 굵기(m, 0 이면 1 px 선 — RViz Line Style Lines)
+    #[serde(default)]
+    pub line_width: f32,
+    /// path: 자세마다 화살표 (RViz Pose Style Arrows)
+    #[serde(default)]
+    pub pose_arrows: bool,
+    /// 점 크기(px, LaserScan·PointCloud2 Size (Pixels))
+    #[serde(default = "d_point_px")]
+    pub point_px: f32,
+    /// 화살표·축 길이(m)
+    #[serde(default = "d_len")]
+    pub length: f32,
+    #[serde(default)]
+    pub min_length: f32,
+    /// 축 굵기(m)
+    #[serde(default = "d_radius")]
+    pub radius: f32,
+    /// 프레임 (axes 표시: 그릴 프레임, grid: 기준 프레임)
+    #[serde(default)]
+    pub frame: String,
+    /// grid
+    #[serde(default = "d_one")]
+    pub cell_size: f32,
+    #[serde(default = "d_cells")]
+    pub cell_count: u32,
+    /// image: 부동소수 영상의 범위(정규화 끄면 이 범위로)
+    #[serde(default)]
+    pub normalize: bool,
+    #[serde(default)]
+    pub min_value: f32,
+    #[serde(default = "d_one")]
+    pub max_value: f32,
+    /// image: 이 폭(px)을 넘으면 줄여서 풂·올림 (0 = 그대로). 영상 칸 폭이면 충분
+    #[serde(default)]
+    pub max_width: u32,
+    /// image: 부동소수·16 비트 영상의 색 — "gray"(RViz 와 같음) · "heat"(열 색: 검정→보라→빨강→노랑→흰색)
+    #[serde(default = "d_gray")]
+    pub colormap: String,
+    /// image: 초당 이보다 많이 오면 남는 장은 풀지 않음 (0 = 다 풂)
+    #[serde(default)]
+    pub max_hz: f32,
+    /// point_cloud2: n 점마다 하나 (원격·CPU 절약)
+    #[serde(default = "d_stride")]
+    pub stride: usize,
+    /// marker_array: 보일 이름공간(비면 모두)
+    #[serde(default)]
+    pub namespaces: Vec<String>,
+    /// text_overlay: 메시지 값 대신 설정 색을 쓸지(RViz Overtake ... Properties)
+    #[serde(default)]
+    pub fg_color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub bg_color: Option<[u8; 3]>,
+    #[serde(default)]
+    pub overtake_colors: bool,
+    /// pose_cov: 공분산(위치 타원·방향 부채꼴)을 그릴지
+    #[serde(default = "d_true")]
+    pub covariance: bool,
+    /// tf: 프레임 이름 글
+    #[serde(default)]
+    pub show_names: bool,
+    /// range·temperature·pose_array: 센서 값 글에 넣을 이름 (비면 안 넣음)
+    #[serde(default)]
+    pub label: String,
+    /// image: 이 토픽(이미 그려 낸 결과 영상)이 2 s 넘게 안 오면 대신 볼 영상 (카메라 원본 압축)
+    #[serde(default)]
+    pub fallback_topic: String,
+    /// image: 대신 볼 영상 위에 겹칠 탐지(vision_msgs/Detection2DArray)·분할(mono8, k = detections[k-1]) 토픽
+    #[serde(default)]
+    pub overlay_detections: String,
+    #[serde(default)]
+    pub overlay_mask: String,
+    /// axes: 축 대신 로봇 표시(안전 노랑 화살 꼴)로 그림
+    #[serde(default)]
+    pub marker: bool,
+    /// patrol: 순찰점을 가진 노드의 마커(지금 가는 점이 초록) — click_patrol ~/markers
+    #[serde(default)]
+    pub markers_topic: String,
+    /// patrol: 주행 계획 경로(nav_msgs/Path). 임무 BT 순찰 중에는 이 끝에 가장 가까운 순찰점을 지금 가는 점으로 봄
+    #[serde(default)]
+    pub plan_topic: String,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+pub enum DisplayKind {
+    Grid,
+    Map,
+    Path,
+    Polygon,
+    MarkerArray,
+    ParticleCloud,
+    PoseCov,
+    LaserScan,
+    RobotModel,
+    Axes,
+    TextOverlay,
+    Image,
+    Range,
+    PoseArray,
+    PointCloud2,
+    Tf,
+    Temperature,
+    /// vision_msgs/Detection3DArray 물체 지도 — 물체 목록 칸 + 고른 물체 표시 (아이콘·이름은 marker_array 가 그림)
+    Objects,
+    /// 순찰점 (nav_msgs/Path, click_patrol 이 내는 /patrol/route): 번호 핀 + 도는 순서 선 + 지금 가는 점 + 막 찍은 점
+    Patrol,
+}
+
+fn d_fixed_frame() -> String { "map".into() }
+fn d_frame_rate() -> f32 { 10.0 }
+fn d_bg() -> [u8; 3] { [24, 26, 31] }
+fn d_tf_history() -> f64 { 10.0 }
+fn d_poll() -> f64 { 0.5 }
+fn d_reply() -> f64 { 5.0 }
+fn d_image_w() -> f32 { 360.0 }
+fn d_left_frac() -> f32 { 0.28 }
+fn d_right_frac() -> f32 { 0.24 }
+fn d_narrow() -> f32 { 1300.0 }
+fn d_late() -> [f32; 2] { [0.3, 1.0] }
+fn d_depth() -> usize { 5 }
+fn d_true() -> bool { true }
+fn d_one() -> f32 { 1.0 }
+fn d_scheme() -> String { "map".into() }
+fn d_gray() -> String { "gray".into() }
+fn d_point_px() -> f32 { 3.0 }
+fn d_len() -> f32 { 0.3 }
+fn d_radius() -> f32 { 0.03 }
+fn d_cells() -> u32 { 20 }
+fn d_stride() -> usize { 1 }
+
+pub fn load(path: &str) -> Result<Config, String> {
+    let text = std::fs::read_to_string(path).map_err(|e| format!("설정 파일 {path} 를 못 읽음: {e}"))?;
+    serde_yaml::from_str(&text).map_err(|e| format!("설정 파일 {path} 형식 오류: {e}"))
+}

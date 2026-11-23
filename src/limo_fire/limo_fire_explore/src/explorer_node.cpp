@@ -12,7 +12,9 @@
 // dry_run:=true (기본): /cmd_vel 발행자를 아예 안 만들고 같은 명령을 cmd_debug 에만.
 // 컴포넌트: app.launch.xml 이 인식(object_detector · object_map)과 한 프로세스 · 한 스레드 실행기에 올린다 (docs/runtime_io.md).
 //   늦게 뜬 쪽도 받아야 하는 토픽(transient_local)만 프로세스 안 전달을 끔.
-// 지시 "○○ 로 가": /explore/goal 글 하나 (빈 글 = 지움) — 판단 모델에 탐지기 클래스를 물어(class_ask.h) 힌트로, 진행은 /explore/goal_status.
+// 지시 "○○ 로 가": /explore/goal 글 하나 (빈 글 = 지움), 진행은 /explore/goal_status.
+//   판단 모델을 쓰면(decider true) 탐지기 클래스를 물어(class_ask.h) 힌트로 위층이 고름. 안 쓰면(기본) 규칙(object_pick.h — 물체 이름 · 클래스 낱말 → 가장 가까운
+//   그 물체)으로 물체를 골라 그 앞 설 자리를 주행 목표 서버로 감 — 탐사가 꺼져 있거나 끝났어도 바로 감, 도착하면 멈춤.
 // 주행 목표 서버 (NavigateToPose, 기본 /explore/navigate_to_pose — README "주행 목표 서버"): 임무 BT 순찰·click_patrol 이 Nav2 대신 이 아래층
 //   (A* + 지역 계획기 + 깊이 층 + 닿음 감지 + 막힘 처리)으로 목표까지 가게 함. 목표가 오면 위층(탐사)은 쉬고 상태는 navigating, 끝나면 idle.
 //   저장 지도(/map)를 로봇 지도의 모르는 칸에 채워(RobotEnv::prime_map) 아직 안 본 곳까지 경로를 짬. 초음파 메아리는 깊이 열 점에 덧붙여 비켜 가기·멈춤에 씀.
@@ -62,6 +64,7 @@
 #include <rviz_2d_overlay_msgs/msg/overlay_text.hpp>
 
 #include "limo_fire_explore/class_ask.h"
+#include "limo_fire_explore/object_pick.h"
 #include "limo_fire_explore/decider_client.h"
 #include "limo_fire_explore/rc_watch.h"
 #include "limo_fire_explore/robot_env.h"
@@ -112,6 +115,12 @@ class ExplorerNode : public rclcpp::Node {
         RCLCPP_ERROR(get_logger(), "class_files 를 못 읽음 (%s) — 지시 클래스 없이 (물체 후보 칸 빔)", e.what());
       }
       RCLCPP_INFO(get_logger(), "지시 클래스: 판단 모델이 %zu 클래스 중에서 고름", cls_ask_.classes().size());
+      // 판단 모델 없이 "○○ 로 가" (object_pick.h): 클래스 낱말 · 설 자리 (저장 지도 object_goto 와 같은 값 — explorer.yaml /explore/**)
+      goal_words_ = limo_fire_explore::parse_class_words(declare_parameter<std::vector<std::string>>("goal_class_words", std::vector<std::string>{}));
+      stand_.stand_dist = declare_parameter<double>("stand_dist", stand_.stand_dist);
+      stand_.stand_band = declare_parameter<double>("stand_band", stand_.stand_band);
+      stand_.robot_radius = declare_parameter<double>("robot_radius", stand_.robot_radius);
+      stand_.occupied = (int)declare_parameter<int>("occupied_threshold", stand_.occupied);
     }
     const bool camera_layer = declare_parameter<bool>("camera_layer", true);
     {   // 라이다 자기 몸 점 거르기 (include/limo_fire_explore/scan_self.h — 몸 안 점은 늘, 켤 때 몸 곁 띠 점은 외워 판 끝까지). 값 근거는 config/explorer.yaml
@@ -229,7 +238,7 @@ class ExplorerNode : public rclcpp::Node {
         RCLCPP_INFO(get_logger(), "위층 판단 모델 %s · 사건 때 물음 · 후보 최대 %d · 한도 %.1f s — 기다리는 동안 지금 목표로, 목표가 죽으면 답을 기다리고 답이 잇따라 틀리면 규칙이 대신",
                     dec_url.c_str(), dp.max_cands, dp.timeout_steps * dt());
       else
-        RCLCPP_INFO(get_logger(), "위층 판단 모델 끔 (decider: false) — 규칙이 후보 0 번을 고름 (판단 모델 요청 · decider_image 없음 · 지시 안 받음)");
+        RCLCPP_INFO(get_logger(), "위층 판단 모델 끔 (decider: false) — 규칙이 후보 0 번을 고름 (판단 모델 요청 · decider_image 없음 · 지시는 규칙으로 물체 앞까지)");
     }
     RCLCPP_INFO(get_logger(),
                 "아래층 규칙 추종기 (A* + path_step) · 위층 %s · 결정 %d 걸음 · 피하기 %.2f m %.0f s · 닿음 마스크 %d "
@@ -275,6 +284,7 @@ class ExplorerNode : public rclcpp::Node {
       pub_cand_txt_ = create_publisher<rviz_2d_overlay_msgs::msg::OverlayText>("candidates_text", tl, latched);
     }
     // 지시 글 /explore/goal (판단 모델 글에 넣음) · 판단 모델이 물체 후보를 고르면 그 설 자리로 가기
+    rerun_idle_max_s_ = declare_parameter<double>("rerun_idle_max_s", 3.0);   // 다시 켠 판에서 갈 곳이 이만큼 안 생기면 끝 (s)
     goto_resume_ = declare_parameter<bool>("goto_resume", false);   // 도착하면 멈춤 (true = 탐사 이어 감)
     {   // 지시 일 감독 (scripts/task_sup.h — 시뮬 low_explore_check 와 같은 코드): 설 자리로 가기 · 바라보기 · 못 가면 실패 · 지시 시간 한도
       tsk::Params tp;
@@ -440,6 +450,7 @@ class ExplorerNode : public rclcpp::Node {
             this, nav_name, [this](const rclcpp_action::GoalUUID&, std::shared_ptr<const Nav::Goal> g) { return on_nav_goal(*g); },
             [](const std::shared_ptr<NavGH>) { return rclcpp_action::CancelResponse::ACCEPT; },
             [this](const std::shared_ptr<NavGH> gh) { on_nav_accepted(gh); });
+      if (!nav_name.empty()) self_nav_ = rclcpp_action::create_client<Nav>(this, nav_name);   // 판단 모델 없이 "○○ 로 가" 가 자기 서버에 목표를 냄
     }
     {   // 초음파 (sensor_msgs/Range — limo_fire_esp32_bridge · Webots): sonar_max_m 안 메아리를 지도 점으로 깊이 열 점에 덧붙임 (지역 계획기 · 충돌 감시)
       const auto topics = declare_parameter<std::vector<std::string>>("sonar_topics", std::vector<std::string>{"/ultrasonic/front_left", "/ultrasonic/front_right"});
@@ -621,6 +632,7 @@ class ExplorerNode : public rclcpp::Node {
       nav_gh_->abort(res);
     }
     RCLCPP_INFO(get_logger(), "주행 목표 %s (%.1f s) — %s", how, (now() - nav_t0_).seconds(), why.c_str());
+    nav_last_why_ = why;
     nav_gh_.reset();
     nav_pending_ = false;
     nav_.cancel();
@@ -811,7 +823,7 @@ class ExplorerNode : public rclcpp::Node {
   // 빈 글 = 지시 지움 → 보통 탐사. 지시가 바뀌면 하던 따라가기·물체로 가기는 끝내고 판단 모델이 새로 고름 (바로 물음 — Upper "new instruction")
   void on_goal(const std::string& text) {
     if (!use_dec_) {
-      say_goto(text.empty() ? "지시 없음 — 보통 탐사" : "지시를 받지 않음: 판단 모델이 꺼져 있음 (decider: false) — " + text);
+      rule_goto(text);
       return;
     }
     instruction_ = text;
@@ -830,6 +842,65 @@ class ExplorerNode : public rclcpp::Node {
       say_goto("지시: " + instruction_ + " — 판단 모델에 클래스를 묻는 중");
     }
     cls_ask_.ask(*cls_cli_, instruction_, env_->state().step);
+  }
+  // 판단 모델 없이 "○○ 로 가": 규칙으로 물체를 골라(object_pick.h) 그 앞 설 자리를 이 노드의 주행 목표 서버에 목표로 냄 —
+  // 주행 목표와 같은 길(A* + 지역 계획기 · 도착 판정 · 못 감)이고 탐사가 꺼져 있거나 끝났어도 감. 빈 글 = 하던 가기 취소
+  void rule_goto(const std::string& text) {
+    if (text.empty()) {
+      if (rule_gh_) self_nav_->async_cancel_goal(rule_gh_);
+      say_goto("지시 지움");
+      return;
+    }
+    if (!self_nav_) { say_goto("못 감: 주행 목표 서버가 꺼져 있음 (nav_action 비어 있음) — " + text); return; }
+    std::vector<limo_fire_explore::PickObj> objs;
+    if (objects_)
+      for (const auto& d : objects_->detections) {
+        limo_fire_explore::PickObj o;
+        o.id = d.id;
+        if (!d.results.empty()) o.cls = d.results[0].hypothesis.class_id;
+        const auto& p = d.results.empty() ? d.bbox.center.position : d.results[0].pose.pose.position;
+        o.x = p.x;
+        o.y = p.y;
+        objs.push_back(o);
+      }
+    std::optional<std::pair<double, double>> robot;   // 꺼져 있는 동안은 판 자세가 멈춰 있으므로 TF 로
+    try {
+      const auto T = tf_buf_->lookupTransform(map_frame_, base_frame_, tf2::TimePointZero);
+      robot = std::make_pair(T.transform.translation.x, T.transform.translation.y);
+    } catch (const std::exception&) {
+    }
+    const auto pk = limo_fire_explore::pick_object(text, objs, cls_ask_.classes(), goal_words_, robot);
+    if (pk.index < 0) { say_goto("못 감: " + pk.why + " — " + text); return; }
+    const auto& o = objs[(size_t)pk.index];
+    if (!map_ || !robot) { say_goto("못 감: 아직 지도·로봇 자리가 없음 — " + o.id); return; }
+    const auto& mi = map_->info;
+    const auto spot = limo_fire_explore::stand_spot(map_->data.data(), (int)mi.width, (int)mi.height, mi.resolution, mi.origin.position.x, mi.origin.position.y,
+                                                    robot->first, robot->second, o.x, o.y, stand_);
+    if (!spot) { say_goto("못 감: " + o.id + " 둘레에 설 자리가 없음 (지도에서 이어진 빈 칸 없음)"); return; }
+    Nav::Goal g;
+    g.pose.header.frame_id = map_frame_;
+    g.pose.header.stamp = now();
+    g.pose.pose.position.x = spot->first;
+    g.pose.pose.position.y = spot->second;
+    const double yaw = std::atan2(o.y - spot->second, o.x - spot->first);   // 물체를 봄
+    g.pose.pose.orientation.z = std::sin(yaw / 2);
+    g.pose.pose.orientation.w = std::cos(yaw / 2);
+    const std::string label = o.id;
+    rclcpp_action::Client<Nav>::SendGoalOptions so;
+    so.goal_response_callback = [this, label](const rclcpp_action::ClientGoalHandle<Nav>::SharedPtr& gh) {
+      if (!gh) say_goto("못 감: 주행 목표를 거절함 (리모컨 오토 · dry run 확인) — " + label);
+      rule_gh_ = gh;
+    };
+    so.result_callback = [this, label](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
+      if (rule_gh_ && rule_gh_->get_goal_id() == r.goal_id) rule_gh_.reset();
+      if (r.code == rclcpp_action::ResultCode::SUCCEEDED) say_goto("도착: " + label + " 앞");
+      else if (r.code == rclcpp_action::ResultCode::CANCELED) say_goto("멈춤: " + label + " 로 가기 취소");
+      else say_goto("못 감: " + label + " — " + nav_last_why_);
+    };
+    char b[200];
+    std::snprintf(b, sizeof b, "가는 중: %s (%s) 앞 (%.2f, %.2f)", o.id.c_str(), pk.how.c_str(), spot->first, spot->second);
+    say_goto(b);
+    self_nav_->async_send_goal(g, so);
   }
   // 클래스 답 (도는 동안 걸음마다 · 꺼진 동안 check_inputs 50 ms 마다): 답이 오면 힌트 · 지시를 위층에 (low_explore_check 와 같은 차례: 물체 후보 재료 앞)
   void poll_class() {
@@ -868,8 +939,9 @@ class ExplorerNode : public rclcpp::Node {
         RCLCPP_WARN(get_logger(), "%s", r->message.c_str());
         return;
       }
-      if (finished_) {   // 끝난 뒤 다시 켜면 새 판: 다음 장에서 지금 자리로 판 시작
+      if (finished_) {   // 끝난 뒤 다시 켜면 새 판: 다음 장에서 지금 자리로 판 시작 (지도를 /map 으로 채워 이미 다 돈 곳이면 곧 끝 — rerun_idle_max_s)
         finished_ = false;
+        rerun_ = true;
         started_ = false;
         std_msgs::msg::Bool d;
         d.data = false;
@@ -1459,6 +1531,13 @@ class ExplorerNode : public rclcpp::Node {
     ctl_->set_geom(md.gw, env_->cfg().res);
     if (rec_) rec_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, RobotEnv::Window{md.ox, md.oy, md.gw, md.gh});
     started_ = true;
+    rerun_idle_ = 0;
+    if (rerun_ && map_) {   // 다시 켬: 지금까지 만든 지도(/map)로 로봇 지도의 모르는 칸을 채움 — 남은 프론티어가 없으면 제자리 회전을 길게 안 하고 끝냄
+      const auto& mi = map_->info;
+      const int n = env_->prime_map(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x,
+                                    (float)mi.origin.position.y, 65, 25, (int16_t)(mdp::kOccL + env_->cfg().l_hit), (int16_t)(2 * env_->cfg().l_miss));
+      RCLCPP_INFO(get_logger(), "다시 켬: /map 으로 모르는 칸 %d 개를 채움", n);
+    }
     RCLCPP_INFO(get_logger(), "시작 자세 (%.2f, %.2f, %.1f°) — 지도 창 %.1f m", s.x, s.y, s.th * 57.2958, md.gw * env_->cfg().res);
   }
 
@@ -1573,6 +1652,19 @@ class ExplorerNode : public rclcpp::Node {
         instr_.stop();
         say_goto(std::string(std::strcmp(g, "could not reach") == 0 ? "못 감: " : "못 찾음: ") + instruction_ + " — " + g);
         stop("paused", std::string("지시를 끝내지 못함 (") + g + ")", true);
+      }
+    }
+    // 다시 켠 판: rerun_idle_max_s 안에 위층이 "후보 0 · 모두 구멍"(대충 다 앎 판정의 시작)이면 10 s 를 기다리지 않고 바로 끝 (이미 다 돈 지도에서
+    // 제자리 회전·구멍 훑기를 10 s 넘게 하던 것 — 2026-11-23 시연). 그 안에 아니면 보통 탐사 규칙 그대로. 처음 켠 판(시뮬과 같은 길)은 안 건드림
+    if (rerun_) {
+      if (nav_gh_ || goto_.active() || follower_.active()) {
+        rerun_ = false;
+      } else if (ctl_->rough_since() >= 0) {   // 지도를 채운 뒤 첫 결정부터 "후보 0 · 모두 구멍" — 10 s 기다리지 않고 끝
+        rerun_ = false;
+        finish("끝: 다시 켰지만 갈 곳(프론티어)이 없음 — 이미 다 돎");
+        return false;
+      } else if (++rerun_idle_ * dt() > rerun_idle_max_s_) {
+        rerun_ = false;   // 그만큼 지나도 "후보 0" 이 아니면 갈 곳이 있음 — 보통 탐사 규칙
       }
     }
     // 판 끝 (시뮬 finish_step 의 합친 탐사 규칙 — combine_run.cpp:1270). 물체로 가는 중이면 끝내지 않음
@@ -2122,6 +2214,9 @@ class ExplorerNode : public rclcpp::Node {
   }
 
   std::string env_yaml_, map_frame_, base_frame_, record_, state_, why_;
+  bool rerun_ = false;          // 끝난 뒤 다시 켠 판 (갈 곳이 생기기 전)
+  int rerun_idle_ = 0;
+  double rerun_idle_max_s_ = 3.0;
   bool dry_run_ = true, enabled_ = false, started_ = false, finished_ = false, stale_ = false, require_rc_ = true, rc_auto_ok_ = false;
   double tf_timeout_ = 0.2, depth_timeout_ = 0.5, input_timeout_ = 0.3, rc_timeout_ = 0.5, contact_resume_s_ = 0.0, max_speed_ = -1.0, contact_t_ = -1.0;
   double sum_step_ = 0, sum_obs_ = 0, sum_dec_ = 0, max_dec_ = 0;
@@ -2181,6 +2276,11 @@ class ExplorerNode : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_goal_;
   std::string target_class_, goal_status_;
   ClassAsk cls_ask_;
+  std::vector<std::pair<std::string, std::string>> goal_words_;   // 판단 모델 없이 "○○ 로 가": 클래스 낱말 (goal_class_words)
+  limo_fire_explore::StandCfg stand_;
+  std::string nav_last_why_;   // 마지막 주행 목표가 끝난 까닭 (goal_status 글)
+  rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr self_nav_;
+  rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr rule_gh_;
   std::unique_ptr<DeciderClient> cls_cli_;   // 지시 클래스 묻기 (위층 요청과 따로 — 답이 섞이지 않게)
   bool debug_ = false;
   bool use_dec_ = true;   // decider 파라미터 (false = 규칙만)

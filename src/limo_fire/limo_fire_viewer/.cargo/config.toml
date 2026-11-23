@@ -1,0 +1,4 @@
+# r2r 는 빌드 때 AMENT_PREFIX_PATH 의 메시지를 모두 Rust 로 만든다 — 쓰는 패키지만 골라 빌드 시간을 줄인다
+# (r2r README "IDL_PACKAGE_FILTER", https://github.com/sequenceplanner/r2r). 새 메시지 타입을 쓰면 여기에 패키지를 더한다.
+[env]
+IDL_PACKAGE_FILTER = "limo_fire_msgs;vision_msgs;std_msgs;std_srvs;geometry_msgs;nav_msgs;sensor_msgs;visualization_msgs;tf2_msgs;map_msgs;nav2_msgs;rviz_2d_overlay_msgs;rosgraph_msgs;builtin_interfaces;action_msgs;unique_identifier_msgs;rcl_interfaces;lifecycle_msgs"

@@ -24,6 +24,7 @@
   <arg name="perception_override" default="$(find-pkg-share limo_fire_perception)/config/yolo_fire.yaml"
        description="인식 설정 덮어쓰기 (예: 이 기기에 있는 엔진 경로만 바꾼 yaml)"/>
   <arg name="rviz" default="true"/>
+  <arg name="viewer" default="false" description="true: 통합 뷰어 limo_fire_viewer 를 로봇에서 (RViz 대신 쓰려면 rviz:=false viewer:=true)"/>
   <arg name="camera_pitch" default="0.1250" description="깊이 카메라 숙임 (rad, robot.launch.xml 과 같은 기본값). depth_obstacles 바닥 점검이 0.5° 넘게 다르다고 하면 그 값으로"/>
   <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
   <arg name="nav_action" default="/navigate_to_pose"
@@ -53,6 +54,8 @@
       <arg name="localization" value="$(not $(var slam))"/>
       <arg name="nav_depth" value="$(var nav_depth)"/>
       <arg name="rviz" value="false"/>
+      <!-- "○○ 로 가"(/explore/goal)는 탐사 노드가 받음 — 탐사를 띄우면 저장 지도 object_goto 는 안 띄움 (둘이 같이 받으면 둘 다 몬다) -->
+      <arg name="object_goto" value="$(not $(var explore))"/>
     </include>
   </group>
 
@@ -87,6 +90,11 @@
   <!-- 화면은 하나: 지도·Nav2·순찰점·탐사·물체·YOLO·임무 현황판 -->
   <group if="$(var rviz)">
     <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml"/>
+  </group>
+  <!-- 새 통합 뷰어 (limo_fire_viewer): 로봇 화면에서 보려면 rviz:=false viewer:=true.
+       PC 에서 원격으로 볼 때는 로봇은 rviz:=false 로만 띄우고 PC 에서 ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 IP> -->
+  <group if="$(var viewer)">
+    <include file="$(find-pkg-share limo_fire_viewer)/launch/viewer.launch.xml"/>
   </group>
 
   <group if="$(var bt)">

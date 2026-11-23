@@ -284,6 +284,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 |---|---|---|
 | 받음 | `/camera/color/image_raw` | `sensor_msgs/msg/Image` |
 | 냄 | `/perception/detection_image` | `sensor_msgs/msg/Image` |
+| 냄 | `/perception/detection_image/compressed` | `sensor_msgs/msg/CompressedImage` |
 | 냄 | `/perception/detections` | `vision_msgs/msg/Detection2DArray` |
 | 냄 | `/perception/mask` | `sensor_msgs/msg/Image` |
 <!-- /io -->
@@ -298,6 +299,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 냄 | `/perception/detections` | `vision_msgs/Detection2DArray` | 10 | 처리한 장마다 (빈 배열도 냄) | 컬러 영상 header 그대로 |
 | 냄 | `/perception/mask` | `sensor_msgs/Image` mono8, 컬러 영상과 같은 크기 | 10 | 물체가 있는 장만, `/perception/detections` 보다 **먼저** | 같음 |
 | 냄 | `/perception/detection_image` | `sensor_msgs/Image` rgb8 (상자·이름·덧칠) | R / V / 1 | 구독자 있을 때만, 없으면 5 s 뒤 GPU 버퍼 풂 | 같음 |
+| 냄 | `/perception/detection_image/compressed` | `sensor_msgs/CompressedImage` JPEG (같은 영상, `image_jpeg_quality` 80) | R / V / 1 | 구독자 있을 때만 — 원격 운용 화면(limo_fire_viewer)용, 날 영상의 약 1/10 | 같음 |
 
 `Detection2D` 한 개의 칸:
 

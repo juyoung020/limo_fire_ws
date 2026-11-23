@@ -23,7 +23,8 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_sim/           Webots 우리 판: 드라이버 설정, 인식 벤치마크 정답 카메라 플러그인(C++)
 │       ├── limo_fire_bt/            BT 플러그인 + 트리 XML
 │       ├── limo_fire_explore/       탐사 노드: 합친 탐사(판단 모델 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
-│       ├── limo_fire_rviz/          운용 화면: RViz 패널 플러그인(탐사·연기·순찰 버튼)·화면 글 노드(초음파 거리)
+│       ├── limo_fire_rviz/          운용 화면: RViz 패널 플러그인(탐사·연기·순찰 버튼)·화면 글 노드(초음파 거리) — limo_fire_viewer 검증이 끝나면 지울 차례
+│       ├── limo_fire_viewer/        운용 화면 통합 뷰어(Rust: r2r + egui) — RViz 화면·패널·발사 상태를 창 하나로, PC 에서 원격으로도
 │       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]
@@ -42,7 +43,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 ```
 
 - 패키지는 역할마다 하나, 이름은 `limo_fire_<역할>`. 새 패키지는 위 목록에 맞춰 만들고, 목록에 없는 역할이면 이 목록부터 고친다.
-- 지금 있는 패키지는 description·bringup·base·navigation·perception·sim·esp32_bridge·hardware·bt·explore·rviz 다 (explore 는 2026-11-18 rl 에서 이름을 바꿈 — 강화학습을 그만둬서). 나머지는 만들 때 위 이름을 쓴다.
+- 지금 있는 패키지는 description·bringup·base·navigation·perception·sim·esp32_bridge·hardware·bt·explore·rviz·viewer 다 (explore 는 2026-11-18 rl 에서 이름을 바꿈 — 강화학습을 그만둬서). 나머지는 만들 때 위 이름을 쓴다.
 - 패키지 안: `include/<패키지명>/`, `src/`, `launch/`, `config/`, `test/` (ROS 2 기본 배치).
 - 실행 파일·파라미터를 바꾸고 싶은 외부 패키지는 고치지 말고 `limo_fire_bringup` 에 우리 판을 만든다. 코드(플러그인)가 필요한 Webots 쪽 우리 판은 `limo_fire_sim`.
 
@@ -68,6 +69,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 | ESP32 (`limo_fire_esp32_bridge`) | `/esp32_bridge` | `/ultrasonic/*` `/thermal/image` `/thermal/max` `/radar/*` `/diagnostics`, 발사대: 액션 `/launcher/launch`, 서비스 `/launcher/enable`, `/launcher/state` `/launcher/status` `/launcher/joint_states` | `robot.launch.xml esp32:=true` |
 | 발사대 조준 (`limo_fire_hardware`) | `/launcher/approach_aim` · `/fire_observation_bridge` | `/launcher/approach_aim/{state,status}`, 서비스 `…/start` `…/cancel`, `/fire/observations` | `approach_aim.launch.xml` · `real_camera_aim.launch.xml` |
 | 인식 (`limo_fire_perception`) | `/perception/object_map` | `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects`, 토픽 `/perception/save_objects_to` | `app.launch.xml perception:=true` · `perception.launch.xml`(시뮬) |
+| 운용 화면 (`limo_fire_viewer`) | `/limo_fire_viewer` | 표시 토픽은 받기만(config/viewer.yaml). 냄: `/clicked_point` `/initialpose` `/goal_pose`. 부름: `/explore/enable` `/smoke_mode/set` `/smoke_mode/save_map` `/mission/set_patrol` `/click_patrol/{undo,clear}` `/launcher/approach_aim/{start,cancel,get_parameters}` `/launcher/enable`(false 만) | `viewer.launch.xml` (`sim`·`real.launch.xml viewer:=true`) |
 
 옛 이름 → 새 이름 표 (2026-11-18 바꿈):
 
@@ -96,6 +98,9 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 새로 쓰는 코드는 Rust 또는 C++ 로만 쓴다. Python 은 쓰지 않는다.
 
 - ROS 2 노드: C++(`rclcpp`, `ament_cmake`)가 기본. Rust(`rclrs`)는 ROS 의존이 없는 라이브러리·도구에 우선 쓴다.
+  예외(2026-11-23): 운용 화면 뷰어 `limo_fire_viewer` 는 Rust ROS 노드다 — [r2r](https://github.com/sequenceplanner/r2r)(rcl 위, 메시지를 빌드 때
+  생성, colcon 플러그인 없이 `ament_cmake` 가 cargo 를 부름). rclrs 는 Humble 에서 colcon-cargo·colcon-ros-cargo 플러그인과 저장소 여럿을 더 받아야 해서 뺐다.
+  Rust 툴체인은 Ubuntu 22.04 apt 판(rustc 1.75)에 맞추고 의존성은 `Cargo.lock` 으로 고정한다(로봇과 PC 가 같은 판).
 - launch 파일: Python 대신 XML 또는 YAML launch(`*.launch.xml`, `*.launch.yaml`).
 - ESP32 펌웨어(`firmware/`): C++ (Arduino 프레임워크 / PlatformIO).
 - GPU 학습 환경: C++/CUDA.

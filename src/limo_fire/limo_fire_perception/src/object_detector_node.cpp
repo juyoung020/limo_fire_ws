@@ -18,10 +18,12 @@
 #include <utility>
 #include <vector>
 
+#include <opencv2/imgcodecs.hpp>
 #include <opencv2/imgproc.hpp>
 #include <ament_index_cpp/get_package_share_directory.hpp>
 #include <rclcpp/rclcpp.hpp>
 #include <rclcpp_components/register_node_macro.hpp>
+#include <sensor_msgs/msg/compressed_image.hpp>
 #include <sensor_msgs/msg/image.hpp>
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
@@ -67,6 +69,10 @@ public:
     }
     // 신뢰(RELIABLE) 발행이면 RViz·rqt 의 신뢰/최선 구독 둘 다 받는다
     img_pub_ = create_publisher<sensor_msgs::msg::Image>("detection_image", rclcpp::QoS(1));
+    // 같은 영상의 JPEG 판 (image_transport 의 compressed 와 같은 이름·형). 원격 운용 화면(limo_fire_viewer)이 Wi-Fi·Tailscale 로 받을 때
+    // 날 영상(640×480 rgb8 = 921 KB/장)의 약 1/15. 구독자가 있을 때만 만든다
+    jpeg_quality_ = static_cast<int>(declare_parameter<int>("image_jpeg_quality", 80));
+    img_jpeg_pub_ = create_publisher<sensor_msgs::msg::CompressedImage>("detection_image/compressed", rclcpp::QoS(1));
     // 카메라 드라이버(실물 Orbbec, Webots 플러그인) 둘 다 받도록 SensorData(BEST_EFFORT). 카메라는 다른 프로세스라 프로세스 안 전달은 끔
     rclcpp::SubscriptionOptions so;
     so.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
@@ -228,8 +234,12 @@ private:
 
   bool image_wanted() const
   {
-    return publish_image_ &&
-           img_pub_->get_subscription_count() + img_pub_->get_intra_process_subscription_count() > 0;
+    return publish_image_ && (raw_wanted() || img_jpeg_pub_->get_subscription_count() > 0);
+  }
+
+  bool raw_wanted() const
+  {
+    return img_pub_->get_subscription_count() + img_pub_->get_intra_process_subscription_count() > 0;
   }
 
   // 영상을 GPU 에 건다. 크기가 앞 장과 다르면 앞 장 결과를 다 쓴 뒤에만 걸 수 있어 (버퍼를 새로 만듦) 미뤄 둔다
@@ -370,7 +380,18 @@ private:
     }
     cv::putText(vis, cv::format("%.0f ms", ms_avg_), cv::Point(8, 20), cv::FONT_HERSHEY_SIMPLEX, 0.6,
       cv::Scalar(255, 255, 0), 2);
-    img_pub_->publish(std::move(out));
+    if (img_jpeg_pub_->get_subscription_count() > 0) {
+      auto jpg = std::make_unique<sensor_msgs::msg::CompressedImage>();
+      jpg->header = out->header;
+      jpg->format = "rgb8; jpeg compressed bgr8";
+      cv::Mat bgr;
+      cv::cvtColor(vis, bgr, cv::COLOR_RGB2BGR);
+      cv::imencode(".jpg", bgr, jpg->data, {cv::IMWRITE_JPEG_QUALITY, jpeg_quality_});
+      img_jpeg_pub_->publish(std::move(jpg));
+    }
+    if (raw_wanted()) {
+      img_pub_->publish(std::move(out));
+    }
   }
 
   std::string name_of(int c) const
@@ -389,6 +410,8 @@ private:
   std::unique_ptr<TrtYolo> yolo_;
   std::vector<std::string> class_names_;
   bool publish_image_;
+  int jpeg_quality_ = 80;
+  rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr img_jpeg_pub_;
   std::chrono::duration<double> vis_release_{5.0};
   Clock::time_point t_vis_wanted_{};
   bool logged_memory_ = false;

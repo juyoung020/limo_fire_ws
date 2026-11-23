@@ -1,0 +1,18 @@
+<!-- 운용 화면 통합 뷰어 하나 (limo_fire_viewer): 창 하나·프로그램 하나·이 명령 하나로 지도·우리 회피 층·탐사 후보·물체·로봇·라이다·
+     YOLO·열화상·레이더·초음파와 순찰·탐사·발사·연기 패널을 다 본다. PC 에서 원격으로(테일스케일) 띄워도, 로봇에서 띄워도 같은 명령.
+     원격이면 robot:=<로봇 테일스케일 IP 또는 MagicDNS 이름> (README "PC 에서 로봇 보기" — 로봇 쪽은 fastdds.xml 로 띄워야 함).
+     ros2 launch limo_fire_viewer viewer.launch.xml [robot:=100.x.y.z] [use_sim_time:=true] [fixed_frame:=base_link] [config:=<다른 yaml>] -->
+<launch>
+  <arg name="robot" default="" description="원격 보기: 로봇 주소. 비우면 같은 망(멀티캐스트)·같은 컴퓨터"/>
+  <arg name="peer_range" default="32" description="원격 보기: 로봇 쪽 DDS 참가자(프로세스) 몇 개까지 찾을지"/>
+  <arg name="use_sim_time" default="false"/>
+  <set_env name="LIMO_VIEWER_PEER" value="$(var robot)"/>
+  <set_env name="LIMO_VIEWER_PEER_RANGE" value="$(var peer_range)"/>
+  <arg name="fixed_frame" default="" description="비우면 config 의 fixed_frame(map). 지도 없이 센서만 볼 때 base_link"/>
+  <arg name="config" default="$(find-pkg-share limo_fire_viewer)/config/viewer.yaml"/>
+  <node pkg="limo_fire_viewer" exec="limo_fire_viewer" name="limo_fire_viewer" output="screen">
+    <param name="config" value="$(var config)"/>
+    <param name="fixed_frame" value="$(var fixed_frame)"/>
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+</launch>

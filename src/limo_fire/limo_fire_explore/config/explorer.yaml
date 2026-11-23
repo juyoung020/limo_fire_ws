@@ -9,14 +9,24 @@
     # (그 클래스 물체만 물체 후보 칸에). 목록 = 인식 설정의 class_names (이름만 쓰면 limo_fire_perception 설치 config/, 여러 개면 합침).
     # app.launch.xml 은 explorer 에 perception_config 를 넣음
     class_files: ["yolo_coco.yaml"]
+    # 판단 모델 없이 "○○ 로 가" (object_pick.h — 탐사 노드 decider false · 저장 지도 object_goto): 글에 물체 이름(fire-1)이 있으면 그 물체,
+    # 아니면 아래 낱말(낱말=클래스) 또는 클래스 이름 그대로로 클래스를 찾아 로봇에서 가장 가까운 그 물체. 긴 낱말부터 봄
+    goal_class_words: ["불=fire", "화재=fire", "연기=smoke", "소화기=fire_extinguisher", "비상구=exit_sign", "출구=exit_sign",
+                       "사람=person", "문=door", "계단=stairs", "extinguisher=fire_extinguisher", "exit=exit_sign"]
+    # 설 자리: 물체 둘레 stand_dist ~ stand_dist + stand_band 고리에서 로봇 반경 안이 빈 칸이고 로봇에서 이어지는 칸 (물체를 봄)
+    stand_dist: 0.6        # m, 물체 가운데에서 설 자리까지 최소 거리 (로봇 반 길이 0.16 + 물체 반 너비 여유) — 잠정
+    stand_band: 0.6        # m, 설 자리 고리 폭
+    robot_radius: 0.25     # m, 설 자리 둘레 빈 칸 반경 (LIMO 외접 반경 0.21 + 여유) — 잠정
+    occupied_threshold: 50 # 지도 값이 이 이상이면 막힘 (nav2 map_server occupied_thresh 0.65 → 65 보다 낮게, 모름(-1)은 막힘)
 
 /explore/explorer:          # 노드 /explore/explorer (app.launch.xml 이 컨테이너 /app 에 이름공간 explore 로 올림)
   ros__parameters:
     debug: false              # true: RViz 표시 토픽(candidates · candidates_text · decider_image · goal_marker)과 cmd_debug 도 냄 (app.launch.xml 은 rviz:=true 면 켬)
     dry_run: true             # true: /cmd_vel 발행자를 안 만들고 명령을 /explore/cmd_debug 에만. 실제 주행은 false (README 점검표 뒤)
-    decider: true             # 위층 판단 모델을 씀. false = 규칙만(후보 0 번 — 시뮬 --upper cand 와 같은 길): 요청·지도 그림(decider_image)을 안 만들고 지시(/explore/goal)를 안 받음.
+    decider: true             # 위층 판단 모델을 씀. false = 규칙만(후보 0 번 — 시뮬 --upper cand 와 같은 길): 요청·지도 그림(decider_image)을 안 만들고, 지시(/explore/goal)는 규칙으로 물체를 골라 그 앞으로 감.
                               # 판단 모델 서버를 안 띄울 때는 false (app.launch.xml decider:=false). true 여도 decider_image 는 서버가 한 번 답한 뒤부터 냄
     enabled: false            # 늘 꺼진 채 뜸 → /explore/enable true (RViz 탐사 패널 "/explore") — 리모컨 오토일 때만 켜짐
+    rerun_idle_max_s: 3.0     # s — 끝난 뒤 다시 켜면 지금까지 만든 지도(/map)로 모르는 칸을 채우고, 이 안에 "후보 0 · 모두 구멍"이면 10 s 기다리지 않고 바로 "끝" (처음 켠 판은 시뮬과 같은 규칙)
     decider_max_cands: 6      # 요청에 넣는 후보 수 상한 (0 = 다) — 시뮬 위층 비교에서 6 이 가장 빠름 (upper_lora/README), 라벨 굴리기(dec_rollout)와 같은 값
     decider_hold_extra: 5     # 걸음 — 목표가 죽었는데 답이 오는 중이면 (걸음으로 잰 답 지연 + 이것)까지 기다림, 규칙이 대신 안 고름 (−1 = 바로 대신)
     decider_ask_lead_s: 1.0   # s — event: 남은 길 / 0.98 m/s ≤ 답 지연 + 이것 이면 미리 물음 (닿기 전에 답, −1 = 끔 — 남은 1 m 만)

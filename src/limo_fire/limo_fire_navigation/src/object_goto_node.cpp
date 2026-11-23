@@ -2,11 +2,11 @@
 //
 //   ros2 topic pub --once /explore/goal std_msgs/msg/String "{data: '소화기'}"     # 탐사 중(app.launch.xml)과 같은 토픽 — 둘을 같이 띄우지 않는다
 //
-// 찾기: 글 → 클래스는 explorer 와 같은 코드(limo_fire_explore/class_ask.h — 판단 모델에 탐지기 클래스 목록 중 하나 / none 을 한 번 물음)·
-//   같은 설정(limo_fire_explore config/explorer.yaml 의 /explore/** decider_url · class_files).
-//   같은 클래스가 여럿이면 로봇에서 가장 가까운 것. 지도에 없으면 물체 지도가 바뀔 때마다 다시 찾아 나타나는 즉시 그리로 간다.
-// 설 자리: 물체 둘레 stand_dist ~ stand_dist + stand_band 고리의 지도 칸 가운데, 로봇 반경(robot_radius) 안이 모두 빈 칸이고
-//   로봇에서 빈 칸으로 이어지는(BFS) 칸 중 로봇에서 길이 가장 짧은 칸. 방향은 물체를 봄.
+// 찾기: 먼저 규칙(limo_fire_explore/object_pick.h — 탐사 노드와 같은 코드: 물체 이름 · 클래스 낱말 goal_class_words → 가장 가까운 그 물체),
+//   못 알아보면 판단 모델에 탐지기 클래스를 한 번 물음(class_ask.h). 설정은 탐사 노드와 같은 것(explorer.yaml 의 /explore/**).
+//   지도에 없으면 물체 지도가 바뀔 때마다 다시 찾아 나타나는 즉시 그리로 간다.
+// 설 자리: object_pick.h stand_spot (탐사 노드와 같은 코드) — 방향은 물체를 봄.
+// 탐사 노드(app.launch.xml)를 같이 띄우면 그쪽이 /explore/goal 을 받으므로 이 노드는 안 띄운다 (navigation.launch.xml object_goto:=false)
 // 빈 글을 주면 지시를 지움. 상태: /explore/goal_status (std_msgs/String, 한글 한 줄)
 // (탐사 중 "○○ 로 가" 는 explorer 가 직접 받는다 — 2026-11-18 에 이 노드의 탐사 모드를 explorer 로 옮김)
 #include <algorithm>
@@ -31,6 +31,7 @@
 #include "ament_index_cpp/get_package_share_directory.hpp"
 #include "limo_fire_explore/class_ask.h"
 #include "limo_fire_explore/decider_client.h"
+#include "limo_fire_explore/object_pick.h"
 #include "vision_msgs/msg/detection3_d_array.hpp"
 
 namespace {
@@ -42,10 +43,11 @@ class ObjectGoto : public rclcpp::Node {
   ObjectGoto() : Node("object_goto") {
     map_frame_ = declare_parameter<std::string>("map_frame", "map");
     robot_frame_ = declare_parameter<std::string>("robot_frame", "base_link");
-    stand_dist_ = declare_parameter<double>("stand_dist", 0.6);
-    stand_band_ = declare_parameter<double>("stand_band", 0.6);
-    robot_radius_ = declare_parameter<double>("robot_radius", 0.25);
-    occ_threshold_ = declare_parameter<int>("occupied_threshold", 50);
+    stand_.stand_dist = declare_parameter<double>("stand_dist", stand_.stand_dist);
+    stand_.stand_band = declare_parameter<double>("stand_band", stand_.stand_band);
+    stand_.robot_radius = declare_parameter<double>("robot_radius", stand_.robot_radius);
+    stand_.occupied = static_cast<int>(declare_parameter<int>("occupied_threshold", stand_.occupied));
+    words_ = limo_fire_explore::parse_class_words(declare_parameter<std::vector<std::string>>("goal_class_words", std::vector<std::string>{}));
     {   // 지시 → 클래스 (판단 모델에 묻기 — explorer 와 같은 class_ask.h · 같은 설정 /explore/**)
       const std::string url = declare_parameter<std::string>("decider_url", "http://127.0.0.1:8171");
       const double timeout = declare_parameter<double>("decider_timeout", 8.0);
@@ -75,7 +77,7 @@ class ObjectGoto : public rclcpp::Node {
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
       "/map", rclcpp::QoS(1).transient_local().reliable(),
       [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr m) {map_ = m;});
-    nav_ = rclcpp_action::create_client<Nav>(this, "/navigate_to_pose");
+    nav_ = rclcpp_action::create_client<Nav>(this, declare_parameter<std::string>("nav_action", "/navigate_to_pose"));
     say("대기 — /explore/goal 에 지시를 주세요 (예: 소화기)");
   }
 
@@ -98,12 +100,46 @@ class ObjectGoto : public rclcpp::Node {
     goal_text_ = text;
     cls_.clear();
     searching_ = false;
-    ask_.ask(*cli_, text, ticks_);
-    if (text.empty()) {
-      say("지시 지움");
+    // 규칙으로 먼저 (물체 이름 · 클래스 낱말) — 판단 모델 없이 바로 감. 못 알아보면 판단 모델에 클래스를 물음
+    if (text.empty() || try_rule()) {
+      ask_.ask(*cli_, "", ticks_);   // 하던 물음은 버림
+      if (text.empty()) {say("지시 지움");}
       return;
     }
+    ask_.ask(*cli_, text, ticks_);
     say("'" + goal_text_ + "' — 판단 모델에 클래스를 묻는 중");
+  }
+
+  std::vector<limo_fire_explore::PickObj> pick_objs() const {
+    std::vector<limo_fire_explore::PickObj> v;
+    if (!objects_) {return v;}
+    for (const auto & d : objects_->detections) {
+      limo_fire_explore::PickObj o;
+      o.id = d.id;
+      if (!d.results.empty()) {o.cls = d.results[0].hypothesis.class_id;}
+      o.x = d.bbox.center.position.x;
+      o.y = d.bbox.center.position.y;
+      v.push_back(o);
+    }
+    return v;
+  }
+
+  // 규칙으로 물체를 찾아 가면 true. 클래스는 알았는데 지도에 없으면 그 클래스로 기다림
+  bool try_rule() {
+    const auto objs = pick_objs();
+    const auto pk = limo_fire_explore::pick_object(goal_text_, objs, ask_.classes(), words_, robot_xy());
+    if (pk.index >= 0) {
+      for (const auto & d : objects_->detections) {
+        if (d.id == objs[static_cast<size_t>(pk.index)].id) {go_to(d, pk.how); return true;}
+      }
+    }
+    if (pk.how.rfind("클래스 ", 0) == 0) {   // 클래스는 알아봄 — 지도에 나타나면 바로 감
+      cls_ = pk.how.substr(std::string("클래스 ").size());
+      searching_ = true;
+      say("'" + goal_text_ + "' → 클래스 " + cls_ + " — 지도에 없음. 물체 지도에 나타나면 바로 감");
+      return true;
+    }
+    return false;
   }
 
   // 클래스 답 (kAskPeriod 마다): 오면 그 클래스로 찾음
@@ -138,65 +174,13 @@ class ObjectGoto : public rclcpp::Node {
     return false;
   }
 
-  // 물체 둘레 고리에서 설 자리를 고른다 (로봇에서 빈 칸으로 이어지고 반경 안이 빈 칸). 못 찾으면 nullopt
+  // 물체 둘레 고리에서 설 자리 (object_pick.h — 탐사 노드와 같은 코드). 못 찾으면 nullopt
   std::optional<std::pair<double, double>> stand_spot(double ox, double oy) {
-    if (!map_) {return std::nullopt;}
-    const auto & info = map_->info;
-    const int W = static_cast<int>(info.width), H = static_cast<int>(info.height);
-    const double res = info.resolution, x0 = info.origin.position.x, y0 = info.origin.position.y;
-    auto free_cell = [&](int c) {const int8_t v = map_->data[static_cast<size_t>(c)]; return v >= 0 && v < occ_threshold_;};
-    const int rr = static_cast<int>(std::ceil(robot_radius_ / res));
-    auto clear = [&](int cx, int cy) {
-      for (int dy = -rr; dy <= rr; ++dy) {
-        for (int dx = -rr; dx <= rr; ++dx) {
-          if (dx * dx + dy * dy > rr * rr) {continue;}
-          const int x = cx + dx, y = cy + dy;
-          if (x < 0 || y < 0 || x >= W || y >= H || !free_cell(y * W + x)) {return false;}
-        }
-      }
-      return true;
-    };
     const auto r = robot_xy();
-    if (!r) {return std::nullopt;}
-    const int rx = static_cast<int>((r->first - x0) / res), ry = static_cast<int>((r->second - y0) / res);
-    if (rx < 0 || ry < 0 || rx >= W || ry >= H) {return std::nullopt;}
-    // 로봇에서 빈 칸 BFS (로봇 반경을 지킬 수 있는 칸만; 출발 칸은 예외)
-    std::vector<int> dist(static_cast<size_t>(W) * H, -1);
-    std::deque<int> q;
-    dist[static_cast<size_t>(ry * W + rx)] = 0;
-    q.push_back(ry * W + rx);
-    while (!q.empty()) {
-      const int c = q.front();
-      q.pop_front();
-      const int cx = c % W, cy = c / W;
-      static const int d4[4][2] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-      for (const auto & d : d4) {
-        const int x = cx + d[0], y = cy + d[1];
-        if (x < 0 || y < 0 || x >= W || y >= H) {continue;}
-        const int n = y * W + x;
-        if (dist[static_cast<size_t>(n)] >= 0 || !clear(x, y)) {continue;}
-        dist[static_cast<size_t>(n)] = dist[static_cast<size_t>(c)] + 1;
-        q.push_back(n);
-      }
-    }
-    int best = -1, bd = std::numeric_limits<int>::max();
-    const double r_in = stand_dist_, r_out = stand_dist_ + stand_band_;
-    const int ext = static_cast<int>(std::ceil(r_out / res));
-    const int ocx = static_cast<int>((ox - x0) / res), ocy = static_cast<int>((oy - y0) / res);
-    for (int dy = -ext; dy <= ext; ++dy) {
-      for (int dx = -ext; dx <= ext; ++dx) {
-        const double rd = std::hypot(dx, dy) * res;
-        if (rd < r_in || rd > r_out) {continue;}
-        const int x = ocx + dx, y = ocy + dy;
-        if (x < 0 || y < 0 || x >= W || y >= H) {continue;}
-        // 물체에 가까운 고리(0.1 m 띠)부터, 같은 띠면 로봇에서 길이 짧은 칸 — 갈 수 있으면 물체 바로 옆에 선다
-        const int dd = dist[static_cast<size_t>(y * W + x)];
-        const int key = static_cast<int>((rd - r_in) / 0.1) * 1000000 + dd;
-        if (dd >= 0 && key < bd) {bd = key; best = y * W + x;}
-      }
-    }
-    if (best < 0) {return std::nullopt;}
-    return std::make_pair(x0 + (best % W + 0.5) * res, y0 + (best / W + 0.5) * res);
+    if (!map_ || !r) {return std::nullopt;}
+    const auto & info = map_->info;
+    return limo_fire_explore::stand_spot(map_->data.data(), static_cast<int>(info.width), static_cast<int>(info.height), info.resolution,
+      info.origin.position.x, info.origin.position.y, r->first, r->second, ox, oy, stand_);
   }
 
   void go_to(const vision_msgs::msg::Detection3D & d, const std::string & how) {
@@ -231,8 +215,8 @@ class ObjectGoto : public rclcpp::Node {
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   std::string map_frame_, robot_frame_, goal_text_;
-  double stand_dist_, stand_band_, robot_radius_;
-  int occ_threshold_;
+  limo_fire_explore::StandCfg stand_;
+  std::vector<std::pair<std::string, std::string>> words_;   // 클래스 낱말 (goal_class_words)
   static constexpr double kAskPeriod = 0.05;   // s — 클래스 답 확인 주기 (ask_timer_)
   limo_fire_explore::ClassAsk ask_;
   std::unique_ptr<limo_fire_explore::DeciderClient> cli_;

@@ -1,0 +1,33 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>limo_fire_viewer</name>
+  <version>0.1.0</version>
+  <description>운용 화면 통합 뷰어 (Rust: r2r + egui) — 지도·우리 회피 층·탐사 후보·물체·로봇·라이다·영상·ESP32 센서와 순찰·탐사·발사·연기 패널을 창 하나로</description>
+  <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <!-- r2r 가 빌드 때 메시지 Rust 바인딩을 만든다 (.cargo/config.toml IDL_PACKAGE_FILTER 와 같은 목록) -->
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>vision_msgs</depend>
+  <depend>tf2_msgs</depend>
+  <depend>map_msgs</depend>
+  <depend>nav2_msgs</depend>
+  <depend>rviz_2d_overlay_msgs</depend>
+  <depend>rosgraph_msgs</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>limo_fire_msgs</depend>
+  <depend>rcl</depend>
+  <exec_depend>limo_fire_description</exec_depend>
+  <exec_depend>limo_fire_perception</exec_depend>  <!-- 지도 아이콘(icons/*.obj·png) -->
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

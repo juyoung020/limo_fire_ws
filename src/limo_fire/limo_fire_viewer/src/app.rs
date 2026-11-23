@@ -1,0 +1,1200 @@
+//! 화면 틀: 위 모드 띠(순찰·탐사·발사·연기 + 입력 상태 점 + 토픽 보기) · 왼쪽 영상 칸(카메라+YOLO 겹침, 열화상, 센서 값) ·
+//! 가운데 지도 · 오른쪽 고른 모드의 큰 단추와 물체 목록. 조작은 전부 단추로 (지도 위 동작도 단추로 켠 뒤 지도를 누름).
+use std::collections::HashMap;
+use std::sync::mpsc::Sender;
+use std::sync::{Arc, Mutex};
+use std::time::Instant;
+
+use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, TextureHandle, TextureOptions};
+
+use crate::config::{Config, DisplayKind};
+use crate::draw::{self, Layers, View};
+use crate::html;
+use crate::mapview::c32;
+use crate::ros::Cmd;
+use crate::scene::*;
+use crate::theme::{self, font};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum Mode {
+    Patrol,
+    Explore,
+    Launcher,
+    Smoke,
+}
+
+/// 지도를 눌렀을 때 할 일 (단추로 켬)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub(crate) enum MapAction {
+    None,
+    PatrolPoint,
+    Goal,
+    InitialPose,
+}
+
+pub struct App {
+    pub(crate) cfg: Config,
+    pub(crate) scene: Arc<Mutex<Scene>>,
+    pub(crate) tx: Sender<Cmd>,
+    pub(crate) follow: bool,
+    pub(crate) center: [f64; 2],
+    pub(crate) offset: [f64; 2],
+    pub(crate) scale: f32,
+    pub(crate) angle: f32,
+    pub(crate) mode: Mode,
+    pub(crate) action: MapAction,
+    pub(crate) drag_from: Option<[f64; 2]>,
+    pub(crate) map_tex: HashMap<usize, (TextureHandle, u64, u32, u32)>,
+    pub(crate) img_tex: HashMap<String, (TextureHandle, u64)>,
+    pub(crate) robot_tex: HashMap<(usize, usize), (TextureHandle, u64)>,
+    pub(crate) icon_tex: HashMap<String, Option<TextureHandle>>,
+    pub(crate) selected_obj: Option<String>,
+    browser_open: bool,
+    left_open: bool,
+    toast: Option<(String, Instant)>,
+    cpu: (u64, Instant, f32),
+}
+
+impl App {
+    pub fn new(cc: &eframe::CreationContext, cfg: Config, scene: Arc<Mutex<Scene>>, tx: Sender<Cmd>) -> Self {
+        theme::install_fonts(&cc.egui_ctx, &cfg.fonts, &cfg.fonts_bold);
+        theme::apply(&cc.egui_ctx);
+        App {
+            follow: !cfg.view.target_frame.is_empty(),
+            center: [0.0, 0.0],
+            offset: [0.0, 0.0],
+            scale: cfg.view.scale,
+            angle: cfg.view.angle,
+            mode: Mode::Explore,
+            action: MapAction::None,
+            drag_from: None,
+            map_tex: HashMap::new(),
+            img_tex: HashMap::new(),
+            robot_tex: HashMap::new(),
+            icon_tex: HashMap::new(),
+            selected_obj: None,
+            browser_open: false,
+            left_open: true,
+            toast: None,
+            cpu: (0, Instant::now(), 0.0),
+            cfg,
+            scene,
+            tx,
+        }
+    }
+
+    /// 표시를 켤지는 설정 파일(viewer.yaml)로만 정함 — 화면에는 켜고 끄는 목록을 두지 않음
+    pub(crate) fn effective(&self, i: usize) -> bool {
+        let d = &self.cfg.displays[i];
+        d.enabled && self.cfg.groups.iter().find(|g| g.name == d.group).map(|g| g.enabled).unwrap_or(true)
+    }
+
+    fn display_of(&self, kind: DisplayKind, label_contains: &str) -> Option<usize> {
+        self.cfg.displays.iter().position(|d| d.kind == kind && (label_contains.is_empty() || d.topic.contains(label_contains)))
+    }
+
+    fn say(&mut self, s: impl Into<String>) {
+        self.toast = Some((s.into(), Instant::now()));
+    }
+
+    /// 이 프로세스 CPU % (코어 하나 = 100) — /proc/self/stat, 1 s 마다
+    fn cpu_pct(&mut self) -> f32 {
+        if self.cpu.1.elapsed().as_secs_f32() >= 1.0 {
+            if let Ok(s) = std::fs::read_to_string("/proc/self/stat") {
+                let f: Vec<&str> = s.rsplit(')').next().unwrap_or("").split_whitespace().collect();
+                let t: u64 = f.get(11).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0) + f.get(12).and_then(|v| v.parse::<u64>().ok()).unwrap_or(0);
+                let dt = self.cpu.1.elapsed().as_secs_f32();
+                if self.cpu.0 > 0 {
+                    self.cpu.2 = (t.saturating_sub(self.cpu.0)) as f32 / 100.0 / dt * 100.0;
+                }
+                self.cpu = (t, Instant::now(), self.cpu.2);
+            }
+        }
+        self.cpu.2
+    }
+}
+
+/// 큰 둥근 단추 (fill = 뜻 색이면 흰 글)
+fn big(ui: &mut egui::Ui, text: &str, fill: Option<Color32>, enabled: bool) -> egui::Response {
+    let txt = RichText::new(text).font(font(18.0, true));
+    let mut b = egui::Button::new(if fill.is_some() { txt.color(Color32::WHITE) } else { txt }).min_size(egui::vec2(ui.available_width(), 48.0));
+    if let Some(c) = fill {
+        b = b.fill(c);
+    }
+    ui.add_enabled(enabled, b)
+}
+
+fn small_btn(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(font(14.0, true))).min_size(egui::vec2(0.0, 34.0)))
+}
+
+/// 늦음 정도 → (색, 글)
+fn lateness(age: Option<f32>, th: [f32; 2]) -> (Color32, String) {
+    match age {
+        None => (theme::FIRE, "없음".into()),
+        Some(a) if a > th[1] => (theme::FIRE, format!("{a:.1}s 끊김")),
+        Some(a) if a > th[0] => (theme::WARN, format!("{a:.1}s 늦음")),
+        Some(a) => (theme::OK, format!("{a:.1}s")),
+    }
+}
+
+impl eframe::App for App {
+    fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        let narrow = ctx.screen_rect().width() < self.cfg.narrow_px;
+        self.top_bar(ctx, narrow);
+        let w = ctx.screen_rect().width();
+        if !narrow || self.left_open {
+            egui::SidePanel::left("left")
+                .resizable(false)
+                .exact_width((w * self.cfg.left_frac).max(300.0) - 24.0) // 칸 안 여백(12 × 2)은 너비 밖에 붙음
+                .frame(egui::Frame::none().fill(theme::BG).inner_margin(egui::Margin::same(12.0)))
+                .show(ctx, |ui| self.left_panel(ui));
+        }
+        egui::SidePanel::right("right")
+            .resizable(false)
+            .exact_width((w * self.cfg.right_frac).max(300.0) - 24.0)
+            .frame(egui::Frame::none().fill(theme::BG).inner_margin(egui::Margin::same(12.0)))
+            .show(ctx, |ui| self.right_panel(ui));
+        egui::CentralPanel::default()
+            .frame(egui::Frame::none().fill(theme::BG).inner_margin(egui::Margin::symmetric(0.0, 12.0)))
+            .show(ctx, |ui| self.map_view(ui));
+        self.topic_window(ctx);
+    }
+}
+
+// ---------------------------------------------------------------- 위 모드 띠
+
+impl App {
+    fn mode_status(&self, m: Mode, sc: &Scene) -> (Color32, String) {
+        match m {
+            Mode::Patrol => {
+                let p = &sc.patrol;
+                if !p.ready {
+                    (theme::MUTED, "없음".into())
+                } else if p.known && p.active {
+                    (theme::OK, "순찰 중".into())
+                } else {
+                    (theme::MUTED, "꺼짐".into())
+                }
+            }
+            Mode::Explore => {
+                let e = &sc.explore;
+                if !e.ready {
+                    return (theme::MUTED, "없음".into());
+                }
+                match e.state.as_str() {
+                    "running" => (theme::OK, "프론티어 탐사 중".into()),
+                    "done" => (theme::PATH, "끝".into()),
+                    "paused" => (theme::WARN, "멈춤(리모컨)".into()),
+                    "navigating" => (theme::OK, "목표로 가는 중".into()),
+                    _ => (theme::MUTED, "멈춤".into()),
+                }
+            }
+            Mode::Launcher => {
+                let l = &sc.launcher;
+                match l.aim_state.as_str() {
+                    "" if l.lever_state.is_empty() => (theme::MUTED, "없음".into()),
+                    "" | "idle" | "cancelled" => (theme::MUTED, "대기".into()),
+                    "aim_ready" | "preview_ready" => (theme::OK, "조준 완료".into()),
+                    "wait_shot" | "shot_done" => (theme::FIRE, "발사".into()),
+                    "failed" | "shot_rejected" | "shot_unconfirmed" | "stop_unconfirmed" => (theme::WARN, "실패".into()),
+                    _ => (theme::ROBOT, "조준 중".into()),
+                }
+            }
+            Mode::Smoke => {
+                let s = &sc.smoke;
+                if !s.ready {
+                    (theme::MUTED, "없음".into())
+                } else if s.known && s.active {
+                    if s.fallback { (theme::WARN, "켜짐(벽 맞추기 쉼)".into()) } else { (theme::OK, "켜짐".into()) }
+                } else {
+                    (theme::MUTED, "꺼짐".into())
+                }
+            }
+        }
+    }
+
+    fn top_bar(&mut self, ctx: &egui::Context, narrow: bool) {
+        let modes = [(Mode::Patrol, "📍 순찰"), (Mode::Explore, "🗺 프론티어 탐사"), (Mode::Launcher, "🎯 발사"), (Mode::Smoke, "💨 연기")];
+        let (st, ages) = {
+            let sc = self.scene.lock().unwrap();
+            let st: Vec<(Color32, String)> = modes.iter().map(|(m, _)| self.mode_status(*m, &sc)).collect();
+            let scan = self.display_of(DisplayKind::LaserScan, "/scan").and_then(|i| sc.status[i].last.map(|t| t.elapsed().as_secs_f32()));
+            let pose = sc.tf.age_of("odom").map(|d| d.as_secs_f32());
+            let wheel = sc.tf.age_of(&self.cfg.view.target_frame).map(|d| d.as_secs_f32());
+            (st, [scan, pose, wheel])
+        };
+        let cpu = self.cpu_pct();
+        let flow = { let sc = self.scene.lock().unwrap(); self.flow(&sc) };
+        egui::TopBottomPanel::top("modes")
+            .frame(egui::Frame::none().fill(theme::BG).inner_margin(egui::Margin::symmetric(12.0, 10.0)))
+            .show(ctx, |ui| {
+                ui.horizontal(|ui| {
+                    for (k, (m, name)) in modes.iter().enumerate() {
+                        let sel = self.mode == *m;
+                        let (col, s) = &st[k];
+                        let mut job = egui::text::LayoutJob::default();
+                        job.append(name, 0.0, egui::TextFormat { font_id: font(18.0, true), color: theme::INK, ..Default::default() });
+                        job.append("   ● ", 0.0, egui::TextFormat { font_id: font(14.0, false), color: *col, ..Default::default() });
+                        job.append(s, 0.0, egui::TextFormat { font_id: font(14.0, false), color: theme::INK, ..Default::default() });
+                        let mut b = egui::Button::new(job).min_size(egui::vec2(0.0, 44.0));
+                        b = if sel { b.fill(theme::ROBOT.gamma_multiply(0.35)).stroke(Stroke::new(2.0, theme::ROBOT)) } else { b.fill(theme::CARD) };
+                        if ui.add(b).on_hover_text("이 모드의 단추를 오른쪽에").clicked() {
+                            self.mode = *m;
+                            self.action = MapAction::None;
+                        }
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        if ui.add(egui::Button::new(RichText::new("🔎 토픽 보기").font(font(14.0, true))).min_size(egui::vec2(0.0, 36.0))).clicked() {
+                            self.browser_open = !self.browser_open;
+                            let _ = self.tx.send(Cmd::BrowserOpen(self.browser_open));
+                        }
+                        if narrow && ui.add(egui::Button::new(RichText::new(if self.left_open { "◀ 영상 접기" } else { "▶ 영상 펴기" }).font(font(14.0, true))).min_size(egui::vec2(0.0, 36.0))).clicked() {
+                            self.left_open = !self.left_open;
+                        }
+                        ui.add_space(8.0);
+                        ui.label(RichText::new(format!("화면 CPU {cpu:.0}%")).font(font(12.0, false)).color(theme::MUTED))
+                            .on_hover_text("이 뷰어 프로세스가 쓰는 CPU (코어 하나 = 100 %)");
+                        for (name, age, tip) in [
+                            ("바퀴", ages[2], "odom → base_link (EKF) 를 마지막으로 받은 뒤"),
+                            ("위치", ages[1], "map → odom (SLAM·AMCL) 을 마지막으로 받은 뒤"),
+                            ("라이다", ages[0], "/scan 을 마지막으로 받은 뒤"),
+                        ] {
+                            let (c, t) = lateness(age, self.cfg.input_late_s);
+                            ui.label(RichText::new(format!("{name} {t}")).font(font(14.0, false))).on_hover_text(tip);
+                            ui.label(RichText::new("●").color(c).font(font(14.0, false)));
+                        }
+                    });
+                });
+                // 임무 흐름 한 줄: 순찰·탐사 → 불 발견 → 접근·조준 → 조준 완료 (임무 BT 가 있으면 그 단계 그대로)
+                ui.add_space(6.0);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new("지금 단계").font(font(13.0, true)).color(theme::MUTED));
+                    match &flow {
+                        Flow::Mission(stage) => {
+                            ui.label(RichText::new(format!("임무: {stage}")).font(font(14.0, true)).color(theme::INK));
+                        }
+                        Flow::Chain(steps, at) => {
+                            for (k, s) in steps.iter().enumerate() {
+                                if k > 0 {
+                                    ui.label(RichText::new("→").font(font(14.0, false)).color(theme::MUTED));
+                                }
+                                let (fg, bg) = if k == *at { (theme::INK, theme::ROBOT.gamma_multiply(0.45)) } else if k < *at { (theme::INK, theme::CARD) } else { (theme::MUTED, theme::BG) };
+                                egui::Frame::none().fill(bg).rounding(8.0).inner_margin(egui::Margin::symmetric(8.0, 3.0)).show(ui, |ui| {
+                                    ui.label(RichText::new(s).font(font(13.0, k == *at)).color(fg));
+                                });
+                            }
+                        }
+                    }
+                });
+            });
+    }
+
+    /// 위 흐름 띠: 임무 BT 현황판이 오면 그 단계, 아니면 모드 상태·물체 지도·조준 상태로 단계를 이어 보임
+    fn flow(&self, sc: &Scene) -> Flow {
+        if !sc.mission_stage.is_empty() {
+            return Flow::Mission(sc.mission_stage.clone());
+        }
+        let first = if sc.smoke.known && sc.smoke.active {
+            "연기 모드"
+        } else if sc.patrol.known && sc.patrol.active {
+            "순찰"
+        } else if matches!(sc.explore.state.as_str(), "running" | "navigating") {
+            "탐사"
+        } else {
+            "대기"
+        };
+        let fires = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Objects).map(|i| match &sc.data[i] {
+            Data::Objects(o) => o.objects.iter().filter(|e| e.class == "fire").count(),
+            _ => 0,
+        }).unwrap_or(0);
+        let a = sc.launcher.aim_state.as_str();
+        let aiming = !matches!(a, "" | "idle" | "cancelled" | "failed" | "aim_ready" | "preview_ready" | "wait_shot" | "shot_done" | "shot_rejected" | "shot_unconfirmed" | "stop_unconfirmed");
+        let at = if matches!(a, "aim_ready" | "preview_ready" | "wait_shot" | "shot_done") {
+            3
+        } else if aiming {
+            2
+        } else if fires > 0 {
+            1
+        } else {
+            0
+        };
+        let fire = if fires > 0 { format!("불 발견 {fires}곳") } else { "불 발견".into() };
+        let aim = if aiming { aim_ko(a) } else { "접근·조준".into() };
+        Flow::Chain(vec![first.into(), fire, aim, "조준 완료".into()], at)
+    }
+}
+
+enum Flow {
+    Mission(String),
+    Chain(Vec<String>, usize),
+}
+
+// ---------------------------------------------------------------- 왼쪽 영상·센서
+
+impl App {
+    fn texture(&mut self, ctx: &egui::Context, key: &str, img: &ImageData) -> egui::TextureId {
+        let need = self.img_tex.get(key).map(|t| t.1 != img.version).unwrap_or(true);
+        if need {
+            let ci = egui::ColorImage::from_rgba_unmultiplied([img.w, img.h], &img.rgba);
+            let opt = if img.w < 128 { TextureOptions::NEAREST } else { TextureOptions::LINEAR };
+            match self.img_tex.get_mut(key) {
+                Some((t, v)) => {
+                    t.set(ci, opt);
+                    *v = img.version;
+                }
+                None => {
+                    let t = ctx.load_texture(key.to_string(), ci, opt);
+                    self.img_tex.insert(key.to_string(), (t, img.version));
+                }
+            }
+        }
+        self.img_tex[key].0.id()
+    }
+
+    fn left_panel(&mut self, ui: &mut egui::Ui) {
+        // 작은 화면(1366×768)에서 아래가 잘리지 않게 세로로 굴림
+        egui::ScrollArea::vertical().show(ui, |ui| self.left_panel_inner(ui));
+    }
+
+    fn left_panel_inner(&mut self, ui: &mut egui::Ui) {
+        ui.set_max_width(ui.available_width());
+        // 칸(card) 안 너비 = 칸 밖 너비 − 안 여백 12 × 2 (egui Frame 은 안 너비를 스스로 줄이지 않음)
+        let cw = ui.available_width() - 24.0;
+        // 1) 카메라 + YOLO (가장 큰 영상)
+        let cam = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Image && !d.fallback_topic.is_empty());
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            ui.label(RichText::new("카메라").font(font(18.0, true)));
+            let Some(i) = cam else { return };
+            let (main, fb) = {
+                let sc = self.scene.lock().unwrap();
+                let main = match &sc.data[i] {
+                    Data::Image(Some(img)) if img.recv.elapsed().as_secs_f32() < 2.0 => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h)),
+                    _ => None,
+                };
+                let fb = sc.cam.get(&i).and_then(|c| c.image.as_ref().map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone())));
+                (main, fb)
+            };
+            let avail = ui.available_width();
+            if let Some((iw, ih, ver, rgba, ow, oh)) = main {
+                let id = self.texture(ui.ctx(), "cam_main", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot: None, recv: Instant::now() });
+                ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
+                ui.label(RichText::new("YOLO 결과 영상").font(font(12.0, false)).color(theme::MUTED));
+            } else if let Some((iw, ih, ver, rgba, ow, oh, dets, dets_recv, mask)) = fb {
+                let id = self.texture(ui.ctx(), "cam_fb", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot: None, recv: Instant::now() });
+                let size = egui::vec2(avail, avail * ih as f32 / iw as f32);
+                let resp = ui.image((id, size));
+                let r = resp.rect;
+                let fresh = dets_recv.map(|t| t.elapsed().as_secs_f32() < 1.0).unwrap_or(false);
+                if fresh {
+                    // 분할 겹침: 물체 번호 k → 그 탐지의 클래스 색, 반투명
+                    if let Some((mw, mh, px, mv)) = mask {
+                        let mut rgba = vec![0u8; mw * mh * 4];
+                        for (k, v) in px.iter().enumerate() {
+                            if *v > 0 {
+                                if let Some(d) = dets.get(*v as usize - 1) {
+                                    let c = class_color(&d.class);
+                                    rgba[k * 4..k * 4 + 4].copy_from_slice(&[c.r(), c.g(), c.b(), 110]);
+                                }
+                            }
+                        }
+                        let mid = self.texture(ui.ctx(), "cam_mask", &ImageData { w: mw, h: mh, rgba, version: mv, encoding: String::new(), orig_w: mw, orig_h: mh, hot: None, recv: Instant::now() });
+                        ui.painter().image(mid, r, Rect::from_min_max(Pos2::ZERO, Pos2::new(1.0, 1.0)), Color32::WHITE);
+                    }
+                    let (sx, sy) = (r.width() / ow.max(1) as f32, r.height() / oh.max(1) as f32);
+                    for d in &dets {
+                        let c = class_color(&d.class);
+                        let b = Rect::from_center_size(
+                            Pos2::new(r.left() + d.cx as f32 * sx, r.top() + d.cy as f32 * sy),
+                            egui::vec2(d.w as f32 * sx, d.h as f32 * sy),
+                        );
+                        ui.painter().rect_stroke(b, 4.0, Stroke::new(2.0, c));
+                        let t = format!("{} {:.0}%", theme::class_ko(&d.class), d.score * 100.0);
+                        let g = ui.painter().layout_no_wrap(t, font(12.0, true), Color32::WHITE);
+                        let lr = Rect::from_min_size(b.left_top() - egui::vec2(0.0, g.size().y + 4.0), g.size() + egui::vec2(8.0, 4.0));
+                        ui.painter().rect_filled(lr, 4.0, c);
+                        ui.painter().galley(lr.min + egui::vec2(4.0, 2.0), g, Color32::WHITE);
+                    }
+                }
+                ui.label(RichText::new(if fresh { "카메라 + 탐지 겹침" } else { "카메라 (탐지 없음)" }).font(font(12.0, false)).color(theme::MUTED));
+            } else {
+                ui.label(RichText::new("영상이 안 옴 — 카메라와 인식(perception)이 떠 있는지 보세요").color(theme::MUTED));
+            }
+        });
+        ui.add_space(10.0);
+        // 2) 열화상 (작게, 동시에)
+        let th = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Image && d.colormap == "heat");
+        let tmax = self.display_of(DisplayKind::Temperature, "").and_then(|i| match &self.scene.lock().unwrap().data[i] {
+            Data::Value(v) => Some(*v),
+            _ => None,
+        });
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            ui.horizontal(|ui| {
+                ui.label(RichText::new("열화상").font(font(18.0, true)));
+                if let Some(t) = tmax {
+                    let c = if t > 60.0 { theme::FIRE } else { theme::INK };
+                    ui.label(RichText::new(format!("최고 {t:.1} °C")).font(font(18.0, true)).color(c));
+                }
+            });
+            let Some(i) = th else { return };
+            let img = {
+                let sc = self.scene.lock().unwrap();
+                match &sc.data[i] {
+                    Data::Image(Some(img)) => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, img.hot)),
+                    _ => None,
+                }
+            };
+            let (mn, mx) = (self.cfg.displays[i].min_value, self.cfg.displays[i].max_value);
+            if let Some((iw, ih, ver, rgba, ow, oh, hot)) = img {
+                let id = self.texture(ui.ctx(), "thermal", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot, recv: Instant::now() });
+                let avail = (ui.available_width() * 0.75).min(260.0);
+                let resp = ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
+                if let Some([hx, hy, hv]) = hot {
+                    let r = resp.rect;
+                    let p = Pos2::new(r.left() + (hx + 0.5) * r.width() / ow as f32, r.top() + (hy + 0.5) * r.height() / oh as f32);
+                    ui.painter().circle_stroke(p, 7.0, Stroke::new(2.0, Color32::WHITE));
+                    ui.painter().circle_stroke(p, 9.0, Stroke::new(1.0, theme::INK));
+                    // 오른쪽 끝이면 글을 왼쪽에 (영상 밖으로 안 나가게)
+                    let (off, al) = if p.x > r.right() - 40.0 { (egui::vec2(-11.0, -11.0), egui::Align2::RIGHT_BOTTOM) } else { (egui::vec2(11.0, -11.0), egui::Align2::LEFT_BOTTOM) };
+                    ui.painter().text(p + off, al, format!("{hv:.0}°"), font(12.0, true), Color32::WHITE);
+                }
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(avail, 8.0), Sense::hover());
+                theme::heat_bar(ui.painter(), bar);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{mn:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
+                    ui.add_space(avail - 70.0);
+                    ui.label(RichText::new(format!("{mx:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
+                });
+            } else {
+                ui.label(RichText::new("열화상이 안 옴 — ESP32 다리(robot.launch.xml esp32:=true)").color(theme::MUTED));
+            }
+        });
+        ui.add_space(10.0);
+        // 3) 센서 값 (초음파 좌·우, 레이더) — 숫자는 여기 한 곳
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            ui.label(RichText::new("가까운 장애물").font(font(18.0, true)));
+            let rows = self.sensor_rows();
+            egui::Grid::new("sensors").num_columns(2).spacing(egui::vec2(16.0, 6.0)).show(ui, |ui| {
+                for (label, value, col) in rows {
+                    ui.label(RichText::new(label).font(font(14.0, false)).color(theme::MUTED));
+                    ui.label(RichText::new(value).font(font(18.0, true)).color(col));
+                    ui.end_row();
+                }
+            });
+        });
+    }
+
+    /// 초음파·레이더 값 (limo_fire_rviz sonar_overlay 와 같은 규칙: 1 s 끊김, 0.6 m 보다 가까우면 주황)
+    fn sensor_rows(&self) -> Vec<(String, String, Color32)> {
+        let sc = self.scene.lock().unwrap();
+        let near = self.cfg.panels.sensors.near_m;
+        let stale = self.cfg.panels.sensors.stale_s as f32;
+        let mut out = Vec::new();
+        for (i, d) in self.cfg.displays.iter().enumerate() {
+            if d.label.is_empty() || !self.effective(i) || d.kind == DisplayKind::Temperature {
+                continue;
+            }
+            let age = sc.status[i].last.map(|t| t.elapsed().as_secs_f32());
+            let (txt, col) = match age {
+                None => ("안 옴".to_string(), theme::MUTED),
+                Some(a) if a > stale => ("끊김".to_string(), theme::FIRE),
+                _ => match &sc.data[i] {
+                    Data::Range(r) if !r.range.is_finite() => ("멀리 없음".to_string(), theme::MUTED),
+                    Data::Range(r) if (r.range as f64) < near => (format!("{:.2} m  가까움", r.range), theme::WARN),
+                    Data::Range(r) => (format!("{:.2} m", r.range), theme::INK),
+                    Data::PoseArray(p) => (format!("사람·물체 {} 개", p.poses.len()), theme::INK),
+                    _ => ("—".to_string(), theme::MUTED),
+                },
+            };
+            out.push((d.label.clone(), txt, col));
+        }
+        out
+    }
+}
+
+/// 발사대(ESP32 다리 /launcher/state) 짧은 영문 상태 → 한국어
+fn lever_ko(s: &str) -> String {
+    match s {
+        "disconnected" => "연결 안 됨".into(),
+        "off" => "레버 꺼짐".into(),
+        "ready" => "준비".into(),
+        "fault" | "error" => "고장 — 발사대 터미널 x 로 풂".into(),
+        other => other.into(),
+    }
+}
+
+/// 조준 노드(/launcher/approach_aim/state) 상태 → 한국어 (limo_fire_hardware README 표)
+fn aim_ko(s: &str) -> String {
+    match s {
+        "idle" => "대기",
+        "planning" => "자리 찾는 중",
+        "approaching" => "다가가는 중",
+        "wait_stop" => "멈추기 기다림",
+        "reacquiring" | "aligning" | "yaw_aligning" | "distance_trim" => "맞추는 중",
+        "wait_shot" => "발사 기다림",
+        "preview_ready" => "미리보기 끝",
+        "aim_ready" => "조준 완료",
+        "shot_done" => "발사함",
+        "shot_rejected" => "발사 거절됨",
+        "shot_unconfirmed" => "발사 확인 못 함",
+        "failed" => "실패",
+        "cancelled" => "취소됨",
+        "stop_unconfirmed" => "정지 확인 못 함 — 로봇을 직접 보세요",
+        other => other,
+    }
+    .into()
+}
+
+pub(crate) fn class_color(class: &str) -> Color32 {
+    match class {
+        "fire" => theme::FIRE,
+        "fire_extinguisher" => theme::EXTINGUISHER,
+        "exit_sign" => theme::OK,
+        "person" => theme::PATH,
+        "smoke" => theme::QUIET,
+        _ => theme::MUTED,
+    }
+}
+
+// ---------------------------------------------------------------- 오른쪽 모드 조작·물체 목록
+
+impl App {
+    fn right_panel(&mut self, ui: &mut egui::Ui) {
+        ui.set_max_width(ui.available_width());
+        // 칸(card) 안 너비 = 칸 밖 너비 − 안 여백 12 × 2 (egui Frame 은 안 너비를 스스로 줄이지 않음)
+        // 오른쪽 칸: egui 가 칸 여백(12 × 2)을 정한 너비 밖에 더해 화면 오른쪽으로 24 px 넘침 → 그만큼 더 줄임
+        let cw = ui.available_width() - 48.0;
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            match self.mode {
+                Mode::Patrol => self.patrol_panel(ui),
+                Mode::Explore => self.explore_panel(ui),
+                Mode::Launcher => self.launcher_panel(ui),
+                Mode::Smoke => self.smoke_panel(ui),
+            }
+        });
+        ui.add_space(10.0);
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            self.objects_panel(ui);
+        });
+        if let Some((t, at)) = &self.toast {
+            if at.elapsed().as_secs_f32() < 6.0 {
+                ui.add_space(8.0);
+                ui.label(RichText::new(t.clone()).font(font(12.0, false)).color(theme::MUTED));
+            }
+        }
+    }
+
+    fn title(ui: &mut egui::Ui, t: &str) {
+        ui.label(RichText::new(t).font(font(18.0, true)));
+    }
+
+    fn missing(ui: &mut egui::Ui, t: &str) {
+        ui.label(RichText::new(t).color(theme::WARN));
+    }
+
+    fn explore_panel(&mut self, ui: &mut egui::Ui) {
+        let e = self.scene.lock().unwrap().explore.clone();
+        Self::title(ui, "프론티어 탐사");
+        if !e.ready {
+            Self::missing(ui, "프론티어 탐사 노드가 안 떠 있음 — app.launch.xml 을 띄우세요");
+            return;
+        }
+        let on = e.running();
+        let line = match e.state.as_str() {
+            "running" => "로봇이 새 곳을 찾아 다니는 중",
+            "done" => "다 돌았음 — 다시 누르면 남은 곳만 (없으면 바로 끝)",
+            "paused" => "멈춤 — 리모컨이 오토가 아니거나 닿음",
+            "navigating" if e.goal_status.starts_with("가는 중") => "찾은 물체로 가는 중 — 누르면 탐사로 바꿈",
+            "navigating" => "주행 목표로 가는 중 — 누르면 탐사로 바꿈",
+            _ => "서 있음",
+        };
+        ui.label(line).on_hover_text(if e.status.is_empty() { "-".into() } else { e.status.clone() });
+        if !e.error.is_empty() {
+            ui.label(RichText::new(&e.error).color(theme::WARN));
+        }
+        ui.add_space(6.0);
+        let (t, fill) = if on { ("■ 프론티어 탐사 멈춤", theme::MUTED) } else { ("▶ 프론티어 탐사 시작", theme::OK) };
+        if big(ui, t, Some(fill), e.pending.is_none()).clicked() {
+            let _ = self.tx.send(Cmd::ExploreToggle);
+        }
+    }
+
+    fn patrol_panel(&mut self, ui: &mut egui::Ui) {
+        let p = self.scene.lock().unwrap().patrol.clone();
+        Self::title(ui, "순찰");
+        if !p.ready {
+            Self::missing(ui, "임무 BT 가 안 떠 있음 — real.launch.xml bt:=true 로 띄우세요");
+        }
+        let on = p.known && p.active;
+        let pts = if p.points < 0 { "순찰점을 받는 노드(click_patrol)가 없음".to_string() } else { format!("순찰점 {} 개", p.points) };
+        ui.label(if on { format!("찍은 점을 차례로 도는 중  ({pts})") } else { pts });
+        if !p.error.is_empty() {
+            ui.label(RichText::new(&p.error).color(theme::WARN));
+        }
+        ui.add_space(6.0);
+        let (t, fill) = if on { ("■ 순찰 멈춤", theme::MUTED) } else { ("▶ 순찰 시작", theme::OK) };
+        if big(ui, t, Some(fill), p.ready && p.known && p.pending.is_none() && (on || p.points > 0)).on_disabled_hover_text("순찰점을 먼저 찍으세요").clicked() {
+            let _ = self.tx.send(Cmd::PatrolToggle);
+        }
+        ui.add_space(4.0);
+        let picking = self.action == MapAction::PatrolPoint;
+        let pick = big(ui, if picking { "✔ 점 찍기 끝" } else { "📍 순찰점 찍기" }, if picking { Some(theme::ROBOT) } else { None }, p.cp_ready || picking)
+            .on_disabled_hover_text("순찰점을 받는 노드(click_patrol)가 없음");
+        if p.click_at.map(|t| t.elapsed().as_secs_f32() > 3.0).unwrap_or(false) {
+            ui.label(RichText::new("찍은 점을 순찰 노드가 받지 않음 (click_patrol 확인)").color(theme::WARN));
+        }
+        if pick.clicked() {
+            self.action = if picking { MapAction::None } else { MapAction::PatrolPoint };
+        }
+        ui.horizontal(|ui| {
+            if small_btn(ui, "↩ 마지막 점 지우기", p.cp_ready && p.points > 0).clicked() {
+                let _ = self.tx.send(Cmd::PatrolUndo);
+            }
+            if small_btn(ui, "🗑 모두 지우기", p.cp_ready && p.points > 0).clicked() {
+                let _ = self.tx.send(Cmd::PatrolClear);
+            }
+        });
+    }
+
+    fn launcher_panel(&mut self, ui: &mut egui::Ui) {
+        let l = self.scene.lock().unwrap().launcher.clone();
+        Self::title(ui, "발사");
+        let lever = if l.lever_state.is_empty() { "발사대 소식 없음 — ESP32 다리(esp32:=true)".to_string() } else { format!("발사대: {}", lever_ko(&l.lever_state)) };
+        ui.label(lever).on_hover_text(if l.lever_status.is_empty() { "-".into() } else { l.lever_status.clone() });
+        let aim = if l.aim_state.is_empty() { "조준 노드가 안 떠 있음 — approach_aim.launch.xml".to_string() } else { format!("조준: {}", aim_ko(&l.aim_state)) };
+        ui.label(aim).on_hover_text(if l.aim_status.is_empty() { "-".into() } else { l.aim_status.clone() });
+        if ["wait_shot", "shot_done", "shot_rejected", "shot_unconfirmed"].contains(&l.aim_state.as_str()) {
+            ui.label(RichText::new("발사했을 수 있음 — 공을 다시 넣고 발사대 터미널에서 r").color(theme::WARN));
+        }
+        let msg = if l.error.is_empty() { l.message.clone() } else { l.error.clone() };
+        if !msg.is_empty() {
+            ui.label(RichText::new(msg).font(font(12.0, false)).color(theme::MUTED));
+        }
+        ui.add_space(6.0);
+        let can = l.start_ready && l.pending.is_none();
+        if big(ui, "🎯 조준 시작", Some(theme::ROBOT), can).on_disabled_hover_text("조준 노드가 없거나 답을 기다리는 중").on_hover_text("불 앞으로 다가가 좌우를 맞춤 (공은 쏘지 않음)").clicked() {
+            let _ = self.tx.send(Cmd::AimStart);
+        }
+        ui.add_space(4.0);
+        if big(ui, "■ 조준 취소", None, l.cancel_ready).clicked() {
+            let _ = self.tx.send(Cmd::AimCancel);
+        }
+    }
+
+    fn smoke_panel(&mut self, ui: &mut egui::Ui) {
+        let s = self.scene.lock().unwrap().smoke.clone();
+        Self::title(ui, "연기 모드");
+        if !s.ready {
+            Self::missing(ui, "연기 모드 노드가 안 떠 있음");
+            return;
+        }
+        let on = s.known && s.active;
+        if on {
+            let how = if s.fallback { format!("바퀴 + IMU 만 (벽 맞추기 쉼: {})", s.reason) } else if s.localization == "wall" { "바퀴 + IMU + 초음파 벽 맞추기".into() } else { "바퀴 + IMU 만".into() };
+            ui.label(RichText::new(how).color(if s.fallback { theme::WARN } else { theme::INK })).on_hover_text("라이다·카메라는 주행에 안 씀, 속도 한도 걸림");
+            if s.sigma_xy >= 0.0 {
+                ui.label(format!("위치 오차 약 {:.2} m, 방향 {:.0}°", s.sigma_xy, s.sigma_yaw.to_degrees()));
+            }
+        } else if s.pending.is_some() {
+            // 켜는 중: 연기 모드 노드가 내는 까닭 글(예: 지도 얼리는 중)을 그대로
+            ui.label(RichText::new(if s.reason.is_empty() { "연기 모드로 바꾸는 중…".to_string() } else { format!("{} …", s.reason) }).color(theme::ROBOT));
+        } else {
+            ui.label("평상시 — 라이다로 위치를 잡음");
+            if !s.reason.is_empty() {
+                ui.label(RichText::new(&s.reason).font(font(12.0, false)).color(theme::MUTED));
+            }
+        }
+        if !s.error.is_empty() {
+            ui.label(RichText::new(&s.error).color(theme::WARN));
+        }
+        ui.add_space(6.0);
+        let (t, fill) = if on { ("■ 연기 모드 끄기", theme::MUTED) } else { ("💨 연기 모드 켜기", theme::PATH) };
+        if big(ui, t, Some(fill), s.known && s.pending.is_none()).clicked() {
+            let _ = self.tx.send(Cmd::SmokeToggle);
+        }
+        // 저장은 연기 중 초음파로 더한 칸이 있고 지도 저장 서비스가 떠 있을 때만 보임 (누르고 거절당하지 않게)
+        if s.added_cells > 0 && s.save_ready && s.saver_ready {
+            ui.add_space(4.0);
+            if small_btn(ui, if s.saving.is_some() { "저장 중…" } else { "💾 연기 중 찾은 장애물 지도로 저장" }, s.known && s.saving.is_none())
+                .on_hover_text(format!("초음파로 더한 칸 {} 개를 넣은 지도를 원본과 다른 파일로", s.added_cells))
+                .clicked()
+            {
+                let _ = self.tx.send(Cmd::SmokeSave);
+            }
+        }
+        if !s.saved.is_empty() {
+            ui.label(RichText::new(format!("저장함: {}", s.saved)).font(font(12.0, false)).color(theme::MUTED));
+        }
+    }
+
+    fn objects_panel(&mut self, ui: &mut egui::Ui) {
+        Self::title(ui, "찾은 물체");
+        let Some(idx) = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Objects) else { return };
+        let (objs, frame, robot, goal_status) = {
+            let sc = self.scene.lock().unwrap();
+            let robot = sc.tf.lookup(&self.cfg.fixed_frame, &self.cfg.view.target_frame, 0).map(|f| [f.t[0], f.t[1]]);
+            let (o, fr) = match &sc.data[idx] {
+                Data::Objects(d) => (d.objects.clone(), d.frame.clone()),
+                _ => (Vec::new(), String::new()),
+            };
+            (o, fr, robot, sc.explore.goal_status.clone())
+        };
+        if objs.is_empty() {
+            ui.label(RichText::new("아직 없음 — 탐사하며 불·소화기·사람을 찾으면 여기와 지도에 나옴").color(theme::MUTED));
+            return;
+        }
+        let to_fixed = self.scene.lock().unwrap().tf.lookup(&self.cfg.fixed_frame, if frame.is_empty() { &self.cfg.fixed_frame } else { &frame }, 0);
+        let mut rows: Vec<(f64, ObjectEntry, [f64; 3])> = objs
+            .into_iter()
+            .map(|e| {
+                let p = to_fixed.map(|f| f.apply(e.pos)).unwrap_or(e.pos);
+                let d = robot.map(|r| ((p[0] - r[0]).powi(2) + (p[1] - r[1]).powi(2)).sqrt()).unwrap_or(f64::MAX);
+                (d, e, p)
+            })
+            .collect();
+        rows.sort_by(|a, b| (a.1.class != "fire").cmp(&(b.1.class != "fire")).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
+        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
+            for (d, e, p) in rows {
+                ui.horizontal(|ui| {
+                    let (icon, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+                    for s in theme::sign_shapes(&e.class, icon.center(), 20.0) {
+                        ui.painter().add(s);
+                    }
+                    let sel = self.selected_obj.as_deref() == Some(e.id.as_str());
+                    let name = theme::object_name(&e.id, &e.class);
+                    let dist = if d < f64::MAX { format!("{d:.1} m") } else { "—".into() };
+                    if ui.selectable_label(sel, RichText::new(format!("{name}   {dist}")).font(font(14.0, true))).on_hover_text(format!("{} · 신뢰도 {:.2} · {:.0} s 전에 봄", e.id, e.score, e.seen_ago_s)).clicked() {
+                        self.selected_obj = Some(e.id.clone());
+                        self.follow = false;
+                        self.center = [p[0], p[1]];
+                        self.offset = [0.0, 0.0];
+                    }
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let text = self.cfg.panels.objects.goal_text.replace("{label}", &e.id).replace("{class}", &e.class);
+                        if small_btn(ui, "가기", true).on_hover_text("그 물체 앞까지 감 (탐사가 꺼져 있어도 바로 출발, 닿으면 멈춤)").clicked() {
+                            self.selected_obj = Some(e.id.clone());
+                            let _ = self.tx.send(Cmd::ExploreGoal(text));
+                            self.say(format!("{name} 로 가라고 보냄"));
+                        }
+                    });
+                });
+            }
+        });
+        // 가기 진행 (/explore/goal_status): 가는 중 · 도착 · 못 감 까닭
+        if !goal_status.is_empty() {
+            let col = if goal_status.starts_with("도착") {
+                theme::OK
+            } else if goal_status.starts_with("못 감") {
+                theme::WARN
+            } else if goal_status.starts_with("가는 중") {
+                theme::INK
+            } else {
+                theme::MUTED
+            };
+            ui.add_space(4.0);
+            ui.label(RichText::new(&goal_status).font(font(13.0, true)).color(col));
+            if goal_status.starts_with("가는 중") && small_btn(ui, "■ 가기 멈춤", true).clicked() {
+                let _ = self.tx.send(Cmd::ExploreGoal(String::new()));
+            }
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 가운데 지도
+
+impl App {
+    fn map_view(&mut self, ui: &mut egui::Ui) {
+        let (resp, painter) = ui.allocate_painter(ui.available_size(), Sense::click_and_drag());
+        let rect = resp.rect;
+        painter.rect_filled(rect, theme::R_CARD, theme::CARD);
+        let fixed = self.cfg.fixed_frame.clone();
+        if self.follow {
+            if let Some(iso) = self.scene.lock().unwrap().tf.lookup(&fixed, &self.cfg.view.target_frame, 0) {
+                self.center = [iso.t[0], iso.t[1]];
+            }
+        }
+        let mut view = View { center: [self.center[0] + self.offset[0], self.center[1] + self.offset[1]], scale: self.scale, angle: self.angle, rect };
+        // 바퀴: 확대·축소 (마우스 자리 기준)
+        if let Some(hp) = resp.hover_pos() {
+            let scroll = ui.input(|i| i.raw_scroll_delta.y);
+            let factor = (scroll * 0.002).exp() * ui.input(|i| i.zoom_delta());
+            if (factor - 1.0).abs() > 1e-4 {
+                self.zoom_at(&mut view, hp, factor);
+            }
+        }
+        // 끌기: 옮기기 (지도 동작 단추가 꺼져 있을 때)
+        if self.action == MapAction::None && resp.dragged_by(egui::PointerButton::Primary) {
+            let d = resp.drag_delta();
+            let a = self.angle as f64;
+            let (dx, dy) = (-(d.x as f64) / self.scale as f64, d.y as f64 / self.scale as f64);
+            self.offset[0] += dx * a.cos() - dy * a.sin();
+            self.offset[1] += dx * a.sin() + dy * a.cos();
+            view.center = [self.center[0] + self.offset[0], self.center[1] + self.offset[1]];
+        }
+        self.map_input(&resp, &view);
+
+        let mut layers = Layers::default();
+        let mut overlays: Vec<(usize, r2r::rviz_2d_overlay_msgs::msg::OverlayText)> = Vec::new();
+        let painter = painter.with_clip_rect(rect.shrink(1.0));
+        {
+            let scene = self.scene.clone();
+            let sc = scene.lock().unwrap();
+            for i in 0..self.cfg.displays.len() {
+                if self.effective(i) {
+                    self.draw_display(ui.ctx(), &sc, i, &view, &mut layers, &mut overlays);
+                }
+            }
+        }
+        painter.extend(layers.finish());
+        if let (Some(a), Some(p)) = (self.drag_from, resp.interact_pointer_pos()) {
+            let b = view.to_world(p);
+            let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
+            let col = if self.action == MapAction::Goal { theme::PATH } else { theme::ROBOT };
+            let mut out = Vec::new();
+            draw::arrow(&view, a, [a[0] + 0.6 * yaw.cos(), a[1] + 0.6 * yaw.sin()], 0.06, 0.2, 0.2, col, &mut out);
+            painter.extend(out);
+        }
+        self.draw_overlays(&painter, rect, overlays);
+        self.map_buttons(ui, rect, &view);
+    }
+
+    fn zoom_at(&mut self, view: &mut View, at: Pos2, factor: f32) {
+        let before = view.to_world(at);
+        self.scale = (self.scale * factor).clamp(2.0, 3000.0);
+        view.scale = self.scale;
+        let after = view.to_world(at);
+        self.offset[0] += before[0] - after[0];
+        self.offset[1] += before[1] - after[1];
+        view.center = [self.center[0] + self.offset[0], self.center[1] + self.offset[1]];
+    }
+
+    /// 지도 위 단추: 왼쪽 위 불 감지 띠, 가운데 위 지금 할 일 안내, 오른쪽 위 확대·따라가기, 왼쪽 아래 여기로 가기·위치 다시 잡기
+    fn map_buttons(&mut self, ui: &mut egui::Ui, rect: Rect, view: &View) {
+        // 불 감지 띠 (불이 있을 때만)
+        let fire = {
+            let sc = self.scene.lock().unwrap();
+            let robot = sc.tf.lookup(&self.cfg.fixed_frame, &self.cfg.view.target_frame, 0).map(|f| [f.t[0], f.t[1]]);
+            self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Objects).and_then(|i| match &sc.data[i] {
+                Data::Objects(o) => {
+                    let to = sc.tf.lookup(&self.cfg.fixed_frame, &o.frame, 0);
+                    let fires: Vec<([f64; 3], String)> = o.objects.iter().filter(|e| e.class == "fire").map(|e| (to.map(|f| f.apply(e.pos)).unwrap_or(e.pos), e.id.clone())).collect();
+                    if fires.is_empty() {
+                        return None;
+                    }
+                    let near = fires
+                        .iter()
+                        .map(|(p, id)| (robot.map(|r| ((p[0] - r[0]).powi(2) + (p[1] - r[1]).powi(2)).sqrt()).unwrap_or(f64::NAN), *p, id.clone()))
+                        .min_by(|a, b| a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal));
+                    near.map(|n| (fires.len(), n))
+                }
+                _ => None,
+            })
+        };
+        if let Some((n, (d, p, id))) = fire {
+            let (aim_ok, aim_busy) = {
+                let sc = self.scene.lock().unwrap();
+                (sc.launcher.start_ready, sc.launcher.pending.is_some())
+            };
+            let r = Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), egui::vec2(if aim_ok { 470.0 } else { 330.0 }, 48.0));
+            ui.painter().rect_filled(r, theme::R_BUTTON, theme::FIRE);
+            let txt = if d.is_finite() { format!("🔥 불 {n}곳   가장 가까운 불 {d:.1} m") } else { format!("🔥 불 {n}곳") };
+            ui.painter().text(r.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, txt, font(14.0, true), Color32::WHITE);
+            let br = Rect::from_min_size(Pos2::new(r.right() - 76.0, r.top() + 7.0), egui::vec2(68.0, 34.0));
+            if ui.put(br, egui::Button::new(RichText::new("보기").font(font(14.0, true))).fill(Color32::WHITE)).clicked() {
+                self.follow = false;
+                self.center = [p[0], p[1]];
+                self.offset = [0.0, 0.0];
+                self.selected_obj = Some(id);
+            }
+            // 불을 찾으면 바로 조준 (조준 노드가 떠 있을 때만 — 조준 칸의 "조준 시작"과 같은 요청)
+            if aim_ok {
+                let ar = Rect::from_min_size(Pos2::new(br.left() - 144.0, br.top()), egui::vec2(136.0, 34.0));
+                if ui.put(ar, egui::Button::new(RichText::new("🎯 이 불로 조준").font(font(14.0, true))).fill(Color32::WHITE)).clicked() && !aim_busy {
+                    let _ = self.tx.send(Cmd::AimStart);
+                    self.say("조준 시작 보냄");
+                }
+            }
+        }
+        // 지도 동작 안내 (켜져 있을 때)
+        let hint = match self.action {
+            MapAction::PatrolPoint => Some("지도에서 순찰할 곳을 누르세요 (여러 번)"),
+            MapAction::Goal => Some("갈 곳을 누른 채 바라볼 쪽으로 끌었다 놓으세요"),
+            MapAction::InitialPose => Some("로봇이 실제로 있는 곳을 누른 채 앞쪽으로 끌었다 놓으세요"),
+            MapAction::None => None,
+        };
+        if let Some(h) = hint {
+            let g = ui.painter().layout_no_wrap(h.to_string(), font(14.0, true), theme::INK);
+            // 불 감지 띠(왼쪽 위 48 px) 아래에 — 겹치지 않게
+            let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 96.0), g.size() + egui::vec2(120.0, 20.0));
+            ui.painter().rect_filled(r, theme::R_BUTTON, theme::ROBOT);
+            ui.painter().galley(r.left_center() + egui::vec2(14.0, -g.size().y / 2.0), g, theme::INK);
+            let br = Rect::from_min_size(Pos2::new(r.right() - 70.0, r.top() + 6.0), egui::vec2(62.0, r.height() - 12.0));
+            if ui.put(br, egui::Button::new(RichText::new("끝").font(font(14.0, true))).fill(Color32::WHITE)).clicked() {
+                self.action = MapAction::None;
+                self.drag_from = None;
+            }
+        }
+        // 오른쪽 위: 확대·축소·로봇 따라가기
+        let bs = egui::vec2(44.0, 40.0);
+        let x = rect.right() - 12.0 - bs.x;
+        let mut y = rect.top() + 12.0;
+        let mut v2 = *view;
+        for (t, tip) in [("+", "확대"), ("−", "축소")] {
+            if ui.put(Rect::from_min_size(Pos2::new(x, y), bs), egui::Button::new(RichText::new(t).font(font(18.0, true))).fill(Color32::WHITE)).on_hover_text(tip).clicked() {
+                self.zoom_at(&mut v2, rect.center(), if t == "+" { 1.25 } else { 0.8 });
+            }
+            y += bs.y + 6.0;
+        }
+        let fr = Rect::from_min_size(Pos2::new(rect.right() - 12.0 - 140.0, y), egui::vec2(140.0, 40.0));
+        let fb = egui::Button::new(RichText::new(if self.follow { "⌖ 로봇 따라가는 중" } else { "⌖ 로봇으로" }).font(font(12.0, true))).fill(if self.follow { theme::ROBOT.gamma_multiply(0.35) } else { Color32::WHITE });
+        if ui.put(fr, fb).clicked() {
+            self.follow = true;
+            self.offset = [0.0, 0.0];
+        }
+        // 왼쪽 아래: 여기로 가기 · 위치 다시 잡기 (Nav2 목표·AMCL 위치)
+        let mut x = rect.left() + 12.0;
+        let yb = rect.bottom() - 12.0 - 44.0;
+        for (a, t, tip) in [
+            (MapAction::Goal, "🚩 2D Goal Pose", "Nav2 로 그 자리까지 (/goal_pose)"),
+            (MapAction::InitialPose, "📌 2D Pose Estimate", "지도에서 로봇 위치를 알려 줌 (/initialpose)"),
+        ] {
+            let on = self.action == a;
+            let w = 150.0;
+            let b = egui::Button::new(RichText::new(t).font(font(14.0, true))).fill(if on { theme::ROBOT } else { Color32::WHITE });
+            if ui.put(Rect::from_min_size(Pos2::new(x, yb), egui::vec2(w, 44.0)), b).on_hover_text(tip).clicked() {
+                self.action = if on { MapAction::None } else { a };
+                self.drag_from = None;
+            }
+            x += w + 8.0;
+        }
+    }
+
+    fn map_input(&mut self, resp: &egui::Response, view: &View) {
+        let p = resp.interact_pointer_pos().or(resp.hover_pos());
+        match self.action {
+            MapAction::Goal | MapAction::InitialPose => {
+                if resp.drag_started_by(egui::PointerButton::Primary) || (resp.is_pointer_button_down_on() && self.drag_from.is_none()) {
+                    if let Some(p) = p {
+                        self.drag_from = Some(view.to_world(p));
+                    }
+                }
+                if resp.drag_stopped() || resp.clicked() {
+                    if let (Some(a), Some(p)) = (self.drag_from.take(), p) {
+                        let b = view.to_world(p);
+                        let yaw = if ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() > 1e-3 { (b[1] - a[1]).atan2(b[0] - a[0]) } else { 0.0 };
+                        if self.action == MapAction::Goal {
+                            let _ = self.tx.send(Cmd::Goal([a[0], a[1], yaw]));
+                            self.say("그 자리로 가라고 보냄");
+                        } else {
+                            let _ = self.tx.send(Cmd::InitialPose([a[0], a[1], yaw]));
+                            self.say("로봇 위치를 다시 알려 줌");
+                        }
+                        self.action = MapAction::None;
+                    }
+                }
+            }
+            MapAction::PatrolPoint => {
+                if resp.clicked() {
+                    if let Some(p) = p {
+                        let w = view.to_world(p);
+                        let _ = self.tx.send(Cmd::PublishPoint([w[0], w[1], 0.0]));
+                        {
+                            // 순찰 노드가 새 목록을 낼 때까지 누른 자리에 임시 핀 (받으면 그 목록으로 바뀜)
+                            let mut sc = self.scene.lock().unwrap();
+                            sc.patrol.clicks.push([w[0], w[1]]);
+                            sc.patrol.click_at = Some(std::time::Instant::now());
+                        }
+                        self.say("순찰점 찍음");
+                    }
+                }
+            }
+            MapAction::None => {}
+        }
+    }
+
+    /// 화면 글(OverlayText) — 설정에서 켠 것만 (기본은 꺼 둠: 같은 정보가 패널에 있음)
+    fn draw_overlays(&self, painter: &egui::Painter, rect: Rect, overlays: Vec<(usize, r2r::rviz_2d_overlay_msgs::msg::OverlayText)>) {
+        let mut used: HashMap<(u8, u8), f32> = HashMap::new();
+        for (_, m) in overlays {
+            let fg = c32(&m.fg_color);
+            let size = if m.text_size > 0.0 { m.text_size * 1.33 } else { 14.0 };
+            let w = if m.width > 0 { m.width as f32 } else { 400.0 };
+            let galley = painter.layout_job(html::layout(&m.text, size, theme::INK, w - 12.0));
+            let _ = fg;
+            let h = (m.height as f32).max(galley.size().y + 12.0);
+            let key = (m.horizontal_alignment, m.vertical_alignment);
+            let stack = *used.get(&key).unwrap_or(&0.0);
+            let x = match m.horizontal_alignment {
+                1 => rect.right() - m.horizontal_distance as f32 - w,
+                2 => rect.center().x - w / 2.0 + m.horizontal_distance as f32,
+                _ => rect.left() + m.horizontal_distance as f32,
+            };
+            let vd = m.vertical_distance as f32 + stack;
+            let y = match m.vertical_alignment {
+                4 => rect.bottom() - vd - h - 60.0,
+                2 => rect.center().y - h / 2.0 + vd,
+                _ => rect.top() + vd + 60.0,
+            };
+            let r = Rect::from_min_size(Pos2::new(x, y), egui::vec2(w, h));
+            painter.rect_filled(r, theme::R_BUTTON, Color32::from_rgba_unmultiplied(255, 255, 255, 235));
+            painter.rect_stroke(r, theme::R_BUTTON, Stroke::new(1.0, theme::LINE));
+            painter.galley(r.min + egui::vec2(6.0, 6.0), galley, theme::INK);
+            used.insert(key, stack + h + 6.0);
+        }
+    }
+}
+
+// ---------------------------------------------------------------- 토픽 보기
+
+impl App {
+    fn topic_window(&mut self, ctx: &egui::Context) {
+        if !self.browser_open {
+            return;
+        }
+        let mut open = true;
+        let (topics, selected, json, img, times, series, err, status_by_topic) = {
+            let sc = self.scene.lock().unwrap();
+            let b = &sc.browser;
+            let st: HashMap<String, (f32, Option<f32>)> = self
+                .cfg
+                .displays
+                .iter()
+                .enumerate()
+                .filter(|(i, _)| self.effective(*i))
+                .map(|(i, d)| (d.topic.clone(), (sc.status[i].hz, sc.status[i].last.map(|t| t.elapsed().as_secs_f32()))))
+                .collect();
+            (
+                b.topics.clone(),
+                b.selected.clone(),
+                b.json.clone(),
+                b.image.as_ref().map(|i| (i.w, i.h, i.version, i.rgba.clone())),
+                b.times.iter().map(|t| t.elapsed().as_secs_f32()).collect::<Vec<f32>>(),
+                b.series.iter().cloned().collect::<Vec<(f64, f64)>>(),
+                b.error.clone(),
+                st,
+            )
+        };
+        egui::Window::new(RichText::new("토픽 보기").font(font(18.0, true)))
+            .open(&mut open)
+            .default_size(egui::vec2(900.0, 560.0))
+            .show(ctx, |ui| {
+                ui.horizontal_top(|ui| {
+                    ui.vertical(|ui| {
+                        ui.set_width(380.0);
+                        ui.label(RichText::new(format!("{} 개 — 누르면 그 토픽만 받음", topics.len())).font(font(12.0, false)).color(theme::MUTED));
+                        egui::ScrollArea::vertical().id_source("tl").max_height(480.0).show(ui, |ui| {
+                            for (name, typ, pubs) in &topics {
+                                let (hz, age) = status_by_topic.get(name).cloned().unwrap_or((0.0, None));
+                                let dead = *pubs == 0 || age.map(|a| a > 3.0).unwrap_or(false);
+                                let sel = selected.as_ref().map(|s| &s.0 == name).unwrap_or(false);
+                                let short = typ.rsplit('/').next().unwrap_or(typ);
+                                let rate = match age {
+                                    Some(a) if a <= 3.0 => format!("{hz:.1} Hz"),
+                                    Some(a) => format!("{a:.0} s 전"),
+                                    None => String::new(),
+                                };
+                                let txt = RichText::new(format!("{name}   {short}   {rate}")).font(font(12.0, false)).color(if dead { theme::FIRE } else { theme::INK });
+                                if ui.selectable_label(sel, txt).on_hover_text(format!("{typ} · 내는 쪽 {pubs}")).clicked() {
+                                    let _ = self.tx.send(Cmd::BrowseSelect(Some((name.clone(), typ.clone()))));
+                                }
+                            }
+                        });
+                    });
+                    ui.separator();
+                    ui.vertical(|ui| {
+                        let Some((name, typ)) = &selected else {
+                            ui.label(RichText::new("왼쪽에서 토픽을 고르세요").color(theme::MUTED));
+                            return;
+                        };
+                        ui.label(RichText::new(name).font(font(14.0, true)));
+                        // 받은 간격으로 Hz (최근 5 s)
+                        let recent: Vec<f32> = times.iter().cloned().filter(|a| *a < 5.0).collect();
+                        let hz = if recent.len() >= 2 { (recent.len() - 1) as f32 / (recent.first().unwrap() - recent.last().unwrap()).max(1e-3) } else { 0.0 };
+                        ui.label(format!("{typ}   {hz:.1} Hz   마지막 {}", times.last().map(|a| format!("{a:.1} s 전")).unwrap_or("—".into())));
+                        if !err.is_empty() {
+                            ui.label(RichText::new(&err).color(theme::WARN));
+                        }
+                        sparkline(ui, "받은 간격 (s)", &times.windows(2).map(|w| (w[0] - w[1]) as f64).collect::<Vec<f64>>());
+                        if !series.is_empty() {
+                            sparkline(ui, "값", &series.iter().map(|s| s.1).collect::<Vec<f64>>());
+                        }
+                        if let Some((w, h, ver, rgba)) = img {
+                            let id = self.texture(ui.ctx(), "browse", &ImageData { w, h, rgba, version: ver, encoding: String::new(), orig_w: w, orig_h: h, hot: None, recv: Instant::now() });
+                            let aw = ui.available_width().min(460.0);
+                            ui.image((id, egui::vec2(aw, aw * h as f32 / w as f32)));
+                        }
+                        if let Some(j) = &json {
+                            egui::ScrollArea::vertical().id_source("tj").max_height(300.0).show(ui, |ui| json_tree(ui, "msg", j, 0));
+                        }
+                    });
+                });
+            });
+        if !open {
+            self.browser_open = false;
+            let _ = self.tx.send(Cmd::BrowserOpen(false));
+            let _ = self.tx.send(Cmd::BrowseSelect(None));
+        }
+    }
+}
+
+fn sparkline(ui: &mut egui::Ui, label: &str, v: &[f64]) {
+    ui.label(RichText::new(label).font(font(12.0, false)).color(theme::MUTED));
+    let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width().min(460.0), 56.0), Sense::hover());
+    ui.painter().rect_filled(r, 6.0, theme::CARD);
+    if v.len() < 2 {
+        return;
+    }
+    let (lo, hi) = v.iter().fold((f64::MAX, f64::MIN), |(a, b), x| (a.min(*x), b.max(*x)));
+    let span = (hi - lo).max(1e-9);
+    let pts: Vec<Pos2> = v
+        .iter()
+        .enumerate()
+        .map(|(k, x)| Pos2::new(r.left() + r.width() * k as f32 / (v.len() - 1) as f32, r.bottom() - 4.0 - (r.height() - 8.0) * ((x - lo) / span) as f32))
+        .collect();
+    ui.painter().add(Shape::line(pts, Stroke::new(2.0, theme::PATH)));
+    ui.painter().text(r.right_top() + egui::vec2(-4.0, 2.0), egui::Align2::RIGHT_TOP, format!("{hi:.3}"), font(12.0, false), theme::MUTED);
+    ui.painter().text(r.right_bottom() + egui::vec2(-4.0, -2.0), egui::Align2::RIGHT_BOTTOM, format!("{lo:.3}"), font(12.0, false), theme::MUTED);
+}
+
+/// 메시지 내용 펼침 (긴 배열은 앞 16 개만)
+fn json_tree(ui: &mut egui::Ui, key: &str, v: &serde_json::Value, depth: usize) {
+    match v {
+        serde_json::Value::Object(m) => {
+            egui::CollapsingHeader::new(key).id_source((key, depth, ui.next_auto_id())).default_open(depth < 2).show(ui, |ui| {
+                for (k, x) in m {
+                    json_tree(ui, k, x, depth + 1);
+                }
+            });
+        }
+        serde_json::Value::Array(a) => {
+            if a.iter().all(|x| !x.is_object() && !x.is_array()) {
+                let shown: Vec<String> = a.iter().take(16).map(|x| x.to_string()).collect();
+                ui.label(format!("{key} [{}]: {}{}", a.len(), shown.join(", "), if a.len() > 16 { " …" } else { "" }));
+            } else {
+                egui::CollapsingHeader::new(format!("{key} [{}]", a.len())).id_source((key, depth, ui.next_auto_id())).show(ui, |ui| {
+                    for (k, x) in a.iter().take(16).enumerate() {
+                        json_tree(ui, &k.to_string(), x, depth + 1);
+                    }
+                });
+            }
+        }
+        other => {
+            ui.label(format!("{key}: {other}"));
+        }
+    }
+}

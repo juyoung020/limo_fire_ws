@@ -41,6 +41,9 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 ### (가) PC 에서 네트워크로
 
+> 새 통합 뷰어(RViz 대신, 가벼움): 로봇은 아래 2 처럼 `fastdds.xml` 로 `real.launch.xml rviz:=false`, PC 는
+> `ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 테일스케일 IP>` — 테일스케일도 그대로 찾는다([limo_fire_viewer README](../limo_fire_viewer/README.md)).
+
 1. **같은 네트워크**: 로봇과 PC 가 같은 Wi-Fi(같은 서브넷)에 있어야 한다. ROS 2 Humble 기본 DDS(Fast DDS)는 서로를 UDP 멀티캐스트로 찾는다.
    테일스케일(Tailscale)은 멀티캐스트를 넘기지 않아 그대로는 못 찾는다 — 테일스케일로만 이을 때는 Fast DDS 디스커버리 서버
    (`fastdds discovery -i 0 -p 11811` 를 로봇에서, 양쪽에 `export ROS_DISCOVERY_SERVER=<로봇 IP>:11811`)를 써야 한다(이 저장소에서 아직 안 해 봄 — **확인 필요**).

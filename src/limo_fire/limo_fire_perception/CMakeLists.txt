@@ -39,7 +39,7 @@ find_package(tf2_ros REQUIRED)
 find_package(tf2_geometry_msgs REQUIRED)
 find_package(std_srvs REQUIRED)
 find_package(rviz_2d_overlay_msgs REQUIRED)
-find_package(OpenCV REQUIRED COMPONENTS core imgproc)
+find_package(OpenCV REQUIRED COMPONENTS core imgproc imgcodecs)
 find_package(CUDAToolkit REQUIRED)
 
 # TensorRT (JetPack: /usr/include/aarch64-linux-gnu, /usr/lib/aarch64-linux-gnu). 없는 PC 에서는 물체 지도(object_map)만 빌드한다
@@ -56,7 +56,7 @@ if(TENSORRT_INCLUDE_DIR AND NVINFER_LIB)
   # 노드는 컴포넌트(공유 라이브러리)로 만든다: 서로·탐사 노드와 한 프로세스(app.launch.xml)에 올리면 탐지·마스크를 복사 없이 주고받는다.
   # 같은 이름의 실행 파일(object_detector, object_map)도 함께 만들어져 따로 띄울 수도 있다
   add_library(object_detector_component SHARED src/object_detector_node.cpp)
-  target_link_libraries(object_detector_component trt_yolo)
+  target_link_libraries(object_detector_component trt_yolo opencv_imgcodecs)
   ament_target_dependencies(object_detector_component rclcpp rclcpp_components sensor_msgs vision_msgs ament_index_cpp)
   rclcpp_components_register_node(object_detector_component
     PLUGIN "limo_fire_perception::ObjectDetectorNode" EXECUTABLE object_detector)

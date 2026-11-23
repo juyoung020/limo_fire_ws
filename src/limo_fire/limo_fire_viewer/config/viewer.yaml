@@ -1,0 +1,140 @@
+# limo_fire_viewer 운용 화면 설정 — limo_fire_description/rviz/limo_fire.rviz 의 표시·도구·보기를 그대로 옮김(이름·토픽·QoS·색·투명도).
+# 표시 하나 = displays 의 항목 하나. 새 표시는 항목만 더하면 된다(type 은 src/config.rs DisplayKind).
+# 차례가 Displays 목록 차례이고, 같은 높이(z)로 겹치면 뒤 항목이 위에 그려진다.
+fixed_frame: map            # 실행 때 fixed_frame:=base_link 로 바꿈 (센서 점검·로봇 모델만 볼 때)
+frame_rate: 10              # 초당 최대 장 (RViz Frame Rate 10). 새 메시지가 없으면 다시 그리지 않음
+view: {scale: 70, target_frame: base_link, angle: 0.0}   # RViz TopDownOrtho Scale 70 · Target Frame base_link
+fonts:                      # 글꼴 한 가족 (앞에서부터 처음 읽히는 것): Pretendard(OFL 1.1)를 ~/.local/share/fonts 에 두면 그것, 없으면 Ubuntu fonts-noto-cjk
+  - ~/.local/share/fonts/Pretendard-Regular.otf
+  - /usr/share/fonts/opentype/pretendard/Pretendard-Regular.otf
+  - /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc
+  - /usr/share/fonts/truetype/nanum/NanumGothic.ttf
+  - /usr/share/fonts/truetype/noto/NotoSansCJK-Regular.ttc
+fonts_bold:                 # 굵게(600): 단추·제목
+  - ~/.local/share/fonts/Pretendard-SemiBold.otf
+  - /usr/share/fonts/opentype/pretendard/Pretendard-SemiBold.otf
+  - /usr/share/fonts/opentype/noto/NotoSansCJK-Bold.ttc
+left_frac: 0.28             # 영상 칸 너비 (창 너비 비율)
+right_frac: 0.24            # 조작 칸 너비
+narrow_px: 1500             # 창이 이보다 좁으면 영상 칸을 접을 수 있게 (1366×768 노트북)
+input_late_s: [0.3, 1.0]    # 입력 상태 점: 0.3 s 넘으면 주황(늦음), 1 s 넘으면 빨강(끊김) — 2026-11-23 실물 머뭇거림이 0.3 s 끊김
+tf_history_s: 10
+service_poll_s: 0.5         # 패널 서비스가 떠 있는지 다시 보기 (limo_fire_rviz 패널 0.5 s 타이머)
+reply_timeout_s: 5.0
+
+tools:                      # RViz Tools 와 같은 토픽·공분산
+  publish_point_topic: /clicked_point     # Publish Point (Single click) → click_patrol 순찰점
+  initial_pose_topic: /initialpose        # 2D Pose Estimate
+  initial_pose_cov_x: 0.25
+  initial_pose_cov_y: 0.25
+  initial_pose_cov_yaw: 0.06853891909122467
+  goal_topic: /goal_pose                  # 2D Goal Pose
+  nav_cancel_service: /navigate_to_pose/_action/cancel_goal   # 다른 모드를 시작하면 Nav2 목표를 모두 취소 (바퀴를 모는 것은 한 번에 하나)
+
+panels:
+  explore:                  # limo_fire_rviz ExplorePanel
+    ns: /explore
+  smoke:                    # limo_fire_rviz SmokePanel (limo_fire_navigation smoke_mode 인터페이스 — 팀원 모듈, 부르기만)
+    set: /smoke_mode/set
+    status: /smoke_mode/status
+    pose: /smoke_mode/pose
+    save_map: /smoke_mode/save_map
+    map_saver: /map_saver/save_map   # 연기 모드 노드가 저장 때 부르는 곳 (Nav2 map_saver) — 떠 있고 더한 칸이 있을 때만 저장 단추
+  patrol:                   # limo_fire_rviz PatrolPanel (limo_fire_bt 임무 /mission · 찍어서 순찰 /click_patrol)
+    set_patrol: /mission/set_patrol
+    active: /mission/patrol_active
+    route: /patrol/route
+    undo: /click_patrol/undo
+    clear: /click_patrol/clear
+    stop: /click_patrol/stop
+    mission_overlay: /mission/overlay   # 임무 BT 현황판 — "단계" 줄을 위 흐름 띠에
+  launcher:                 # 발사 모드 (limo_fire_esp32_bridge /launcher/* · limo_fire_hardware approach_aim)
+    state: /launcher/state
+    status: /launcher/status
+    aim: /launcher/approach_aim
+  objects:                  # 물체 지도 칸 (limo_fire_perception object_map · limo_fire_explore 지시)
+    goal_topic: /explore/goal              # std_msgs/String 지시 글 — 탐사 노드가 그 물체 앞까지 감 (limo_fire_explore README)
+    goal_status_topic: /explore/goal_status
+    goal_text: "{label} 로 가"            # {label} = 물체 이름(fire-1), {class} = 클래스
+  sensors:                  # 센서 값 글 (limo_fire_rviz config/sonar_overlay.yaml 과 같은 값)
+    stale_s: 1.0
+    near_m: 0.6
+
+groups:                     # RViz Group (끈 묶음은 안의 표시가 다 꺼짐)
+  - {name: Nav2 Global, enabled: true}
+  - {name: Nav2 Local, enabled: true}
+  - {name: 우리 회피·탐사, enabled: true}
+  - {name: 센서 (ESP32), enabled: true}
+  - {name: "센서 점검 (뎁스 점구름 · TF)", enabled: false}
+
+displays:
+  # 화면에는 켜고 끄는 목록이 없다 — 표시를 켜거나 끄려면 enabled 를 고친다(개발 확인은 "토픽 보기" 칸이나 RViz).
+  # 색은 뜻이 있는 것만: 불 #D7263D · 로봇 노랑 #F2B705 · 우리 경로 파랑 #2F7DD1 · 경고 주황 #E07A1F · 장애물 층 청회 #7C8DA6
+  - {name: Grid, type: grid, enabled: false, frame: map, cell_size: 1.0, cell_count: 20, color: [201, 209, 217], alpha: 0.6}
+  - name: Map
+    type: map
+    topic: /map
+    qos: {depth: 5, transient_local: true}
+    update_topic: /map_updates
+    scheme: plan              # 피난 안내도 꼴: 빈 칸 #F3F5F7 · 벽 #2F3A46 · 모름 #C9D1D9
+    alpha: 1.0
+    draw_behind: true
+  - name: 연기 갱신 지도 (저장 지도 + 초음파로 찾은 장애물)
+    type: map
+    topic: /smoke_mode/map
+    qos: {depth: 1, transient_local: true}
+    update_topic: /smoke_mode/map_updates
+    scheme: occupied          # 막힌 칸만 청회로 (빈 칸은 아래 평면도가 보이게)
+    alpha: 0.6
+  # --- Nav2 Global ---
+  - {name: Global Costmap, group: Nav2 Global, type: map, enabled: false, topic: /global_costmap/costmap, qos: {depth: 1, transient_local: true},
+     update_topic: /global_costmap/costmap_updates, scheme: quiet, alpha: 0.5}
+  - {name: Path, group: Nav2 Global, type: path, topic: /plan, color: [47, 125, 209], line_width: 0.04}
+  - {name: Polygon, group: Nav2 Global, type: polygon, enabled: false, topic: /global_costmap/published_footprint, color: [242, 183, 5]}
+  # --- Nav2 Local ---
+  - {name: Local Costmap, group: Nav2 Local, type: map, enabled: false, topic: /local_costmap/costmap, qos: {depth: 1, transient_local: true},
+     update_topic: /local_costmap/costmap_updates, scheme: quiet, alpha: 0.5}
+  - {name: Local Plan, group: Nav2 Local, type: path, topic: /local_plan, color: [47, 125, 209], alpha: 0.6}
+  - {name: Polygon, group: Nav2 Local, type: polygon, topic: /local_costmap/published_footprint, color: [242, 183, 5]}
+  # --- 우리 회피·탐사 (limo_fire_explore explorer) ---
+  - {name: "계획 지도 (100 라이다 · 99 약한 막힘 · 90 깊이 낮은 층 · 70 깊이 높은 층 · 50 깊이 · 30 사람 예측)", group: 우리 회피·탐사, type: map,
+     topic: /explore/plan_map, qos: {depth: 1}, update_topic: /explore/plan_map_updates, scheme: quiet, alpha: 0.6}
+  - {name: A* 경로, group: 우리 회피·탐사, type: path, topic: /explore/plan_path, color: [47, 125, 209], line_width: 0.05}
+  - {name: 지역 계획기 궤적, group: 우리 회피·탐사, type: path, topic: /explore/lp_traj, color: [47, 125, 209], alpha: 0.5, line_width: 0.03}
+  - {name: 발자국 (탐사 노드), group: 우리 회피·탐사, type: polygon, topic: /explore/footprint, color: [242, 183, 5]}
+  - {name: 사람 추적·예측 (탐사 노드), group: 우리 회피·탐사, type: marker_array, topic: /explore/people}
+  # --- 위치 추정 ---
+  - {name: AMCL Particles, type: particle_cloud, topic: /particle_cloud, qos: {reliable: false}, color: [124, 141, 166], alpha: 0.7, length: 0.3, min_length: 0.02}
+  - {name: Smoke Pose, type: pose_cov, topic: /smoke_mode/pose, color: [124, 141, 166]}
+  # --- 센서·로봇 ---
+  - {name: LaserScan, type: laser_scan, topic: /scan, qos: {reliable: false}, color: [43, 52, 64], alpha: 0.8, point_px: 3}
+  - {name: 연기 가상 스캔 (장애물 지도로 가는 것), type: laser_scan, enabled: false, topic: /scan_obstacles, qos: {reliable: false},
+     color: [124, 141, 166], point_px: 3}
+  - {name: RobotModel, type: robot_model, topic: /robot_description, qos: {depth: 5, transient_local: true}}
+  - {name: Robot, type: axes, frame: base_link, length: 0.5, radius: 0.06, marker: true}   # 축 대신 노랑 로봇 화살
+  # --- 물체·순찰·탐사 표시 ---
+  # 물체 지도: 표지 꼴(소화기 빨간 네모·불꽃·초록 비상구·사람) + 겹치지 않는 이름표 — object_map 의 아이콘 마커(/perception/markers)는 끔
+  - {name: 물체 지도, type: objects, topic: /perception/objects, qos: {depth: 5, transient_local: true}}
+  - {name: Objects, type: marker_array, enabled: false, topic: /perception/markers, qos: {depth: 5, transient_local: true}}
+  # 순찰점: click_patrol 이 내는 순찰 목록(/patrol/route)을 번호 핀·순서 선으로, 지금 가는 점은 click_patrol 마커의 초록 점(임무 BT 순찰이면 Nav2 계획 끝)
+  - {name: 순찰점, type: patrol, topic: /patrol/route, qos: {depth: 1, transient_local: true}, markers_topic: /click_patrol/markers, plan_topic: /plan}
+  - {name: Goal, type: marker_array, topic: /explore/goal_marker}
+  # 탐사 후보: 점·프론티어만 (후보 번호·넓이 글·쉬는 덩어리·자취는 개발용이라 뺌)
+  - {name: Candidates, type: marker_array, topic: /explore/candidates, namespaces: [cand, cand_frontier, cand_link]}
+  # --- 화면 글 (OverlayText): 같은 정보가 패널에 있어 끔 ---
+  - {name: Candidates text, type: text_overlay, enabled: false, topic: /explore/candidates_text, qos: {depth: 1, transient_local: true}}
+  - {name: Summary, type: text_overlay, enabled: false, topic: /perception/summary, qos: {depth: 1, transient_local: true}}
+  - {name: Mission, type: text_overlay, enabled: false, topic: /mission/overlay, qos: {depth: 1, transient_local: true}}
+  # --- 영상 (왼쪽 칸) ---
+  # 카메라: YOLO 결과 영상(JPEG 판)이 오면 그것, 2 s 넘게 안 오면 카메라 원본 + 탐지 상자·분할을 뷰어가 겹침
+  - {name: YOLO, type: image, topic: /perception/detection_image/compressed, qos: {depth: 1, reliable: false}, max_width: 480, max_hz: 10,
+     fallback_topic: /camera/color/image_raw/compressed, overlay_detections: /perception/detections, overlay_mask: /perception/mask}
+  # --- 센서 (ESP32): 숫자는 영상 칸 아래 "가까운 장애물" 한 곳, 지도에는 부채꼴·점만 ---
+  - {name: 초음파 왼쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_left, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 왼쪽}
+  - {name: 초음파 오른쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_right, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 오른쪽}
+  - {name: 레이더 표적, group: 센서 (ESP32), type: pose_array, topic: /radar/targets, qos: {reliable: false}, color: [43, 52, 64], length: 0.3, label: 레이더}
+  - {name: "열화상 (15~40 °C)", group: 센서 (ESP32), type: image, topic: /thermal/image, qos: {depth: 1, reliable: false}, normalize: false, min_value: 15, max_value: 40, colormap: heat}
+  - {name: 열화상 최고 온도, group: 센서 (ESP32), type: temperature, topic: /thermal/max, qos: {reliable: false}}
+  # --- 센서 점검 (기본 꺼짐) ---
+  - {name: 뎁스 점구름, group: "센서 점검 (뎁스 점구름 · TF)", type: point_cloud2, topic: /camera/depth_registered/points, qos: {reliable: false}, point_px: 3, stride: 4}
+  - {name: TF, group: "센서 점검 (뎁스 점구름 · TF)", type: tf, length: 0.3}
