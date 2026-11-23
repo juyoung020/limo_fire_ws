@@ -218,6 +218,7 @@ class ExplorerNode : public rclcpp::Node {
       pub_cand_txt_ = create_publisher<rviz_2d_overlay_msgs::msg::OverlayText>("candidates_text", tl, latched);
     }
     rerun_idle_max_s_ = declare_parameter<double>("rerun_idle_max_s", 3.0);   // 다시 켠 판에서 갈 곳이 이만큼 안 생기면 끝 (s)
+    rerun_keep_margin_ = declare_parameter<double>("rerun_keep_margin_m", 2.0);   // 다시 켠 판: 로봇이 지도 창 가장자리에서 이만큼 안이면 지도를 이어 감 (음수 = 늘 새로)
     // 지시 "○○ 로 가" 진행 (rule_goto)
     pub_goal_status_ = create_publisher<std_msgs::msg::String>("goal_status", tl, latched);
     // 계획 지도 · 경로 · 궤적 · 발자국 (통합 뷰어 limo_fire.rviz "우리 회피·탐사"): 지역 계획기 · A* 가 실제로 쓰는 막힘을 층별 값으로 —
@@ -1390,7 +1391,17 @@ class ExplorerNode : public rclcpp::Node {
 
   // 판 시작 (시뮬 리셋 관측 — 장 없음): 관측·결정만
   void start_episode(const Scan& s, const Proprio& p) {
-    env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min);
+    // 다시 켠 판: 로봇이 지금 지도 창 안(가장자리에서 rerun_keep_margin_m 넘게)이면 지도 · 본 칸 · 깊이 층을 이어 감 (판 상태만 새로).
+    // 비우고 /map 으로만 채우면 앞 판이 '가까이서 봤는데 모름' 으로 닫아 둔 칸(유리 · 가구 밑 · 검은 물체)이 다시 프론티어가 되어 다 돈 집을 또 돌았음
+    // (Webots limo_fire_world 2026-11-24: 닫힘 성공 뒤 다시 켜자 후보 4 개 · 넓이 16 m² — reports/explore_spin.md 4 절). 창 밖이면 예전처럼 새 창 + /map 채움
+    bool keep = false;
+    if (rerun_ && rerun_keep_margin_ >= 0.0) {
+      const RobotEnv::Window w = env_->window();
+      const double res = env_->cfg().res, mx = s.x - w.ox, my = s.y - w.oy;
+      keep = mx >= rerun_keep_margin_ && my >= rerun_keep_margin_ && mx <= w.gw * res - rerun_keep_margin_ && my <= w.gh * res - rerun_keep_margin_;
+      if (keep) env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, &w, true);
+    }
+    if (!keep) env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min);
     // 걸음 수로 잰 표시는 판마다 0 부터 (RobotEnv::reset 이 걸음 수를 0 으로) — 안 되돌리면 앞 판 걸음 수만큼 계획 지도 발행 · 경로 미리 보기 · 다시 계획 차례가 꺼졌음
     // (8 차, 실물 bag 1103_M_drive3: 탐사가 56.6 s 에 끝나 다시 켠 뒤 79 s 까지 /explore/plan_map 이 안 나옴)
     viz_at_ = -1000000;
@@ -1402,11 +1413,15 @@ class ExplorerNode : public rclcpp::Node {
     trail_hist_.clear();
     const sim::MapDev& md = env_->map();
     world_.gw = md.gw; world_.gh = md.gh; world_.ox = md.ox; world_.oy = md.oy;
-    ctl_->restart();   // 새 판: 위층 피하는 칸·목표도 처음부터
+    // 새 판: 위층 피하는 칸·목표도 처음부터. 다시 켠 판은 실패 자리(같은 지도 틀의 세계 좌표)만 이어 받음 — 앞 판이 같은 자리 두 번 실패로 버린 덩어리가
+    // 새 판에서 다시 후보가 되어 '이미 다 돈' 지도를 또 돌지 않게 (Ctl::restart keep_fails)
+    ctl_->restart(rerun_);
+    rerun_log_ = rerun_ ? 5 : 0;
     ctl_->set_geom(md.gw, env_->cfg().res);
     if (rec_) rec_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, RobotEnv::Window{md.ox, md.oy, md.gw, md.gh});
     started_ = true;
     rerun_idle_ = 0;
+    if (keep) RCLCPP_INFO(get_logger(), "다시 켬: 앞 판 지도 · 본 칸 · 깊이 층을 이어 감 (판 상태만 새로)");
     if (rerun_ && map_) {   // 다시 켬: 지금까지 만든 지도(/map)로 로봇 지도의 모르는 칸을 채움 — 남은 프론티어가 없으면 제자리 회전을 길게 안 하고 끝냄
       // 빈 칸 문턱 64: 막힘(≥ 65)이 아닌 아는 칸은 모두 빈 칸 — 로봇 지도도 "건드렸는데 막힘 아님" 을 빈 칸으로 본다 (mdp/frontier.h). 저장 지도용 25 를 쓰면
       // Cartographer(miss 0.49 — 0.25 까지 빔 약 27 번)가 막 그린 빈 칸이 거의 다 빠져 이미 본 곳에 프론티어가 남음 (Webots 2026-11-23: 25 → 0 칸 · 64 → 5663 칸, reports explore_speed2)
@@ -1520,9 +1535,9 @@ class ExplorerNode : public rclcpp::Node {
     if (rerun_) {
       if (nav_gh_) {
         rerun_ = false;
-      } else if (ctl_->rough_since() >= 0) {   // 지도를 채운 뒤 첫 결정부터 "후보 0 · 모두 구멍" — 10 s 기다리지 않고 끝
+      } else if (ctl_->rough_since() >= 0 || e.map_closed) {   // 지도를 채운(이어 간) 뒤 "후보 0 · 모두 구멍" 이거나 이미 닫힘 — 10 s 기다리지 않고 끝
         rerun_ = false;
-        finish("끝: 다시 켰지만 갈 곳(프론티어)이 없음 — 이미 다 돎");
+        finish(e.map_closed ? "끝: 다시 켰지만 지도가 이미 닫힘 — 이미 다 돎" : "끝: 다시 켰지만 갈 곳(프론티어)이 없음 — 이미 다 돎");
         return false;
       } else if (++rerun_idle_ * dt() > rerun_idle_max_s_) {
         rerun_ = false;   // 그만큼 지나도 "후보 0" 이 아니면 갈 곳이 있음 — 보통 탐사 규칙
@@ -1530,7 +1545,9 @@ class ExplorerNode : public rclcpp::Node {
     }
     // 판 끝 (시뮬 finish_step 의 합친 탐사 규칙 — combine_run.cpp:1270)
     if (ctl_->rough_done(e.step)) {   // 후보 모드 "대충 다 앎" 끝 (Ctl::rough_done — low_explore_check 끝 코드 11 과 같은 판정)
-      finish("끝: 대충 다 앎 (후보 0 · 남은 덩어리는 대충 아는 곳 안 구멍뿐 10 s)");
+      char b[160];
+      std::snprintf(b, sizeof(b), "끝: 대충 다 앎 (후보 0 · 남은 덩어리는 대충 아는 곳 안 구멍뿐 %.1f s)", lp_.rough_steps * dt());
+      finish(b);
       return false;
     }
     const int dn = env_->done();
@@ -1590,6 +1607,15 @@ class ExplorerNode : public rclcpp::Node {
       env_->set_cmd(cmd);
       why_dec_ = why;
       publish_goal(cmd.target);
+      if (rerun_log_ > 0) {   // 다시 켠 판 첫 결정 몇 개: 왜 갈 곳이 남았나 (후보 · 쉬는 덩어리 까닭)
+        --rerun_log_;
+        const cand::Out& o = ctl_->cands();
+        float gx = NAN, gy = NAN;
+        if (!o.c.empty()) env_->cell_xy(o.c[0].vp, &gx, &gy);
+        RCLCPP_INFO(get_logger(), "다시 켠 판 결정: 후보 %zu (0 번 넓이 %.1f m² · %.1f s · (%.2f, %.2f)) · 덩어리 %d · 쉼 %d (구멍 %d · 버림 %d · 곁 %d) · 실패 자리 %zu",
+                    o.c.size(), o.c.empty() ? 0.f : o.c[0].gain_m2, o.c.empty() ? 0.f : o.c[0].t_s, gx, gy, o.n_clu, o.n_dormant, o.n_pocket, o.n_gaveup, o.n_near,
+                    ctl_->cand_mem().fails.size());
+      }
     }
     const double dec_ms = ms_since(t1);
     if (env_->state().step % lp_.decide_steps == 0) publish_cands();
@@ -1810,7 +1836,9 @@ class ExplorerNode : public rclcpp::Node {
   std::string env_yaml_, map_frame_, base_frame_, record_, state_, why_;
   bool rerun_ = false;          // 끝난 뒤 다시 켠 판 (갈 곳이 생기기 전)
   int rerun_idle_ = 0;
+  int rerun_log_ = 0;           // 다시 켠 판: 남은 결정 기록 수 (첫 결정 몇 개만 로그)
   double rerun_idle_max_s_ = 3.0;
+  double rerun_keep_margin_ = 2.0;
   bool dry_run_ = true, enabled_ = false, started_ = false, finished_ = false, stale_ = false, require_rc_ = true, rc_auto_ok_ = false;
   double tf_timeout_ = 0.2, depth_timeout_ = 0.5, input_timeout_ = 0.3, rc_timeout_ = 0.5, contact_resume_s_ = 0.0, max_speed_ = -1.0, contact_t_ = -1.0;
   double sum_step_ = 0, sum_obs_ = 0, sum_dec_ = 0, max_dec_ = 0;

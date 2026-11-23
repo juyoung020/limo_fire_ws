@@ -21,6 +21,8 @@
     dry_run: true             # true: /cmd_vel 발행자를 안 만들고 명령을 /explore/cmd_debug 에만. 실제 주행은 false (README 점검표 뒤)
     enabled: false            # 늘 꺼진 채 뜸 → /explore/enable true (RViz 탐사 패널 "/explore") — 리모컨 오토일 때만 켜짐
     rerun_idle_max_s: 3.0     # s — 끝난 뒤 다시 켜면 지금까지 만든 지도(/map)로 모르는 칸을 채우고, 이 안에 "후보 0 · 모두 구멍"이면 10 s 기다리지 않고 바로 "끝" (처음 켠 판은 시뮬과 같은 규칙)
+    rerun_keep_margin_m: 2.0  # m — 끝난 뒤 다시 켤 때 로봇이 지도 창(25.6 m) 가장자리에서 이만큼 안이면 앞 판 지도 · 본 칸 · 깊이 층을 이어 감(판 상태만 새로).
+                              #   비우면 앞 판이 닫아 둔 '가까이서 봤는데 모름' 칸이 다시 후보가 되어 다 돈 곳을 또 돎. 음수 = 늘 비우고 /map 으로 채움(옛 동작). 2 m = 잠정 (창 가장자리 가까이면 창 밖을 못 그리므로 새 창이 나음)
     map_frame: map
     # 자세 매끈하게 (8 차): 노드 자세 = (천천히 따라가는 map → odom 보정) ∘ odom → base_link. 지도 위치 추정의 장 사이 튐(실물 bag Cartographer yaw p95 7 ~ 9°)이
     # 깊이 표시 · 사람 추적 · 지역 계획기에 들어가 가짜 막힘 · 가짜 사람이 되던 것 — 짧게는 odom 처럼, 길게는 map 을 따라감 (Nav2 지역 지도 = odom 틀과 같은 뜻)

@@ -72,8 +72,9 @@ RobotEnv::RobotEnv(const sim::EnvHostCfg& hc) {
   b_.scratch = nullptr;
 }
 
-void RobotEnv::reset(float x0, float y0, float th0, const Proprio& p0, float fov, const Window* win) {
+void RobotEnv::reset(float x0, float y0, float th0, const Proprio& p0, float fov, const Window* win, bool keep_map) {
   const sim::EnvCfg& c = b_.cfg;
+  if (keep_map && !win) throw std::runtime_error("RobotEnv::reset: keep_map 은 지금 창(win)과 같이");
   // 지도 창: 시작점 가운데 (시뮬은 맵 격자가 창 안 어디든 — 창 크기 같음)
   if (win) {
     if (win->gw > c.size || win->gh > c.size) throw std::runtime_error("RobotEnv::reset: 창이 지도 크기보다 큼");
@@ -86,7 +87,15 @@ void RobotEnv::reset(float x0, float y0, float th0, const Proprio& p0, float fov
     m_.oy = y0 - 0.5f * (float)c.size * c.res;
     m_.gw = m_.gh = c.size;
   }
-  for (int tid = 0; tid < sim::kThreads; ++tid) sim::reset_map(b_, 0, tid);
+  const int kb[4] = {e_.kb_x0, e_.kb_y0, e_.kb_x1, e_.kb_y1};   // keep_map: 건드린 범위 (계획 · 프론티어 요약이 이 안만 봄)
+  if (!keep_map) {
+    for (int tid = 0; tid < sim::kThreads; ++tid) sim::reset_map(b_, 0, tid);
+  } else {   // 칸 판정 기억(프론티어)은 판 상태와 함께 처음부터 다시 셈 (값은 같음)
+    keep_.valid = false;
+    const int every = keep_.cache.check_every;
+    keep_.cache = mdp::FrontierCache{};
+    keep_.cache.check_every = every;
+  }
   // 상태: 시뮬 reset_state 중 관측·판 끝에 쓰는 칸만 (무작위 뽑기 — 맵·바닥·오차·사람 — 는 실물에 없음)
   std::memset(&e_, 0, sizeof(e_));
   e_.map = 0;
@@ -95,6 +104,7 @@ void RobotEnv::reset(float x0, float y0, float th0, const Proprio& p0, float fov
   e_.th = e_.th0 = th0;
   e_.kb_x0 = e_.kb_y0 = 1 << 30;
   e_.kb_x1 = e_.kb_y1 = -1;
+  if (keep_map) { e_.kb_x0 = kb[0]; e_.kb_y0 = kb[1]; e_.kb_x1 = kb[2]; e_.kb_y1 = kb[3]; }
   e_.t95_step = -1;
   e_.goal_cell = -1;
   e_.p_slot = -1;

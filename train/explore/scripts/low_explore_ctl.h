@@ -229,7 +229,17 @@ class Ctl {
   // 판을 새로 (실물: 노드를 다시 켤 때) — 피하는 칸·기억·명령을 비움
   // 위층 밖에서 정한 목표 칸을 그대로 (시험 도구 room_run --follow — 실물 궤적 따라가기). LowCmd{칸, 1} 이면 규칙 추종기 목표 칸 길(fuel 과 같음), 아니면 목표 없음
   void force_cmd(const sim::LowCmd& c) { cmd_ = c; slot_ = c.target >= 0 ? 0 : -1; }
-  void restart() { fu::Diag* d = diag_; *this = Ctl(p_); diag_ = d; }
+  // keep_fails: 실패 자리(세계 좌표)는 이어 받음 — 끝난 판을 같은 지도에서 다시 켤 때 (실물 노드 rerun). 같은 자리 실패 give_up 번으로 버린 덩어리가
+  //   새 판에서 다시 후보가 되지 않게. 걸음 번호는 새 판에서 0 부터라 옛 걸음은 −1 로 (최근 실패로는 안 봄 — 버림 셈에만)
+  void restart(bool keep_fails = false) {
+    std::vector<cand::Mem::Fail> f;
+    if (keep_fails) f.swap(cmem_.fails);
+    fu::Diag* d = diag_;
+    *this = Ctl(p_);
+    diag_ = d;
+    for (cand::Mem::Fail& x : f) x.step = -1;
+    cmem_.fails.swap(f);
+  }
   void force_redo() { redo_ = true; }   // 실물: 다시 켤 때 바로 결정 (시뮬에는 없음 — 판 중간에 멈추지 않으므로)
   const sim::LowCmd& cmd() const { return cmd_; }
   int slot() const { return slot_; }   // 준비 단계 행동 칸 (고른 후보 번호 · fuel 이면 0 · 없으면 −1)

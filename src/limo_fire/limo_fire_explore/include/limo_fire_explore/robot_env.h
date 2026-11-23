@@ -51,7 +51,10 @@ class RobotEnv {
   };
   // 새 판: 시작 지도 자세·그때 감각(바퀴·IMU — 리셋 관측의 숫자 칸)·라이다 시야(rad, −2·angle_min — 닫힘 규칙의 본 칸).
   // 리셋 관측(장 없음 — 프론티어 요약·후보)까지 만든다. win = nullptr 이면 시작점 가운데 창
-  void reset(float x0, float y0, float th0, const Proprio& p0, float fov, const Window* win = nullptr);
+  // keep_map: 지도 · 지나간 칸(닫힘 규칙의 본 칸) · 깊이 카메라 층 · 건드린 범위를 그대로 두고 판 상태만 새로 (끝난 판을 같은 창에서 다시 켤 때 — win 은 지금 창).
+  //   지도를 비우면 '이미 가까이서 봤는데 모름' 칸(본 칸 표시로 닫혀 있던 곳)이 다시 프론티어가 되어 다 돈 집을 또 돎 (reports explore_spin 4 절)
+  void reset(float x0, float y0, float th0, const Proprio& p0, float fov, const Window* win = nullptr, bool keep_map = false);
+  const Window window() const { return Window{m_.ox, m_.oy, m_.gw, m_.gh}; }
   // 0.1 s 걸음 하나 (라이다 장 하나). 끝에 프론티어 요약·후보를 다시 낸다 (깊이 칸은 set_depth 가 넣은 값 그대로)
   void step(const Proprio& p, const Scan& s);
   // 관측 깊이 칸 (mdp::obs::DEPTH_SIZE 바이트, observations.h depth_u8 값)
