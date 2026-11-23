@@ -1,5 +1,6 @@
-// "○○ 로 가" 를 판단 모델 없이 규칙으로: 지시 글 → 물체 지도의 물체 하나 → 그 앞 설 자리.
-// 탐사 노드(/explore/explorer, 판단 모델이 꺼져 있을 때)와 저장 지도 object_goto 가 같은 코드로 쓴다. ROS 없음.
+// "○○ 로 가" 를 규칙으로: 지시 글 → 물체 지도의 물체 하나 → 그 앞 설 자리.
+// 탐사 노드(/explore/explorer)와 저장 지도 object_goto 가 같은 코드로 쓴다. ROS 없음.
+//   0) 클래스 이름 목록은 인식 설정(limo_fire_perception config/yolo_*.yaml)의 class_names (load_class_files)
 //   1) 글에 물체 이름(fire-1 · fire_extinguisher-2 — /perception/objects 의 id)이 있으면 그 물체
 //   2) 아니면 클래스 낱말(설정 goal_class_words "불=fire" 꼴 + 클래스 이름 그대로, 긴 낱말부터)로 클래스 → 로봇에서 가장 가까운 그 클래스 물체
 //   설 자리: 물체 둘레 stand_dist ~ stand_dist + stand_band 고리 칸 가운데 로봇 반경 안이 모두 빈 칸이고 로봇에서 빈 칸으로 이어지는(BFS) 칸,
@@ -16,7 +17,32 @@
 #include <utility>
 #include <vector>
 
+#include <yaml-cpp/yaml.h>
+
 namespace limo_fire_explore {
+
+// 인식 설정 파일(limo_fire_perception config/yolo_*.yaml)의 class_names — 노드 칸 아무 데나 있는 첫 목록
+inline std::vector<std::string> load_class_names(const std::string& file) {
+  for (const auto& kv : YAML::LoadFile(file)) {
+    const YAML::Node p = kv.second["ros__parameters"];
+    if (p && p["class_names"]) return p["class_names"].as<std::vector<std::string>>();
+  }
+  return {};
+}
+// 여러 설정의 class_names 를 차례대로 합침 (겹치면 처음 것만)
+inline std::vector<std::string> merge_class_names(const std::vector<std::vector<std::string>>& lists) {
+  std::vector<std::string> out;
+  for (const auto& l : lists)
+    for (const auto& c : l)
+      if (std::find(out.begin(), out.end(), c) == out.end()) out.push_back(c);
+  return out;
+}
+// 설정 파일 이름들 → 합친 class_names. '/' 가 없는 이름은 base_dir 안 (노드: limo_fire_perception 설치 config/)
+inline std::vector<std::string> load_class_files(const std::vector<std::string>& files, const std::string& base_dir) {
+  std::vector<std::vector<std::string>> ls;
+  for (const auto& f : files) ls.push_back(load_class_names(f.find('/') == std::string::npos ? base_dir + "/" + f : f));
+  return merge_class_names(ls);
+}
 
 struct PickObj {   // 물체 지도 물체 하나 (지도 틀)
   std::string id, cls;

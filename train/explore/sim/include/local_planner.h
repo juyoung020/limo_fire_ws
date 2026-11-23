@@ -380,7 +380,7 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     const float gx = gex - px, gy = gey - py;
     if (sqrtf(gx * gx + gy * gy) <= gtol) return false;   // 도착: 추종기의 도착 회전
   }
-  const float pv = path_vmax(b, env);
+  const float pv = b.cfg.path_v;
   const float dt = (float)c.substeps * c.dt;
   const int N = L.n_steps;
   // 지금 자세 투영 (구간은 앞으로만 — path_follow 의 p_i 와 같은 뜻)

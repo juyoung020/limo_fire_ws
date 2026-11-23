@@ -1,6 +1,7 @@
 #VRML_SIM R2025a utf8
-# limo_fire_obstacles_ext: limo_fire_obstacles 에 매달린 책상 · 바닥 전선 둘을 더한 장면 (2026-11-21, 우리 회피 7 차 — 정답·순찰점은 limo_fire_obstacles_ext.yaml,
-#   저장 지도는 limo_fire_obstacles 그대로 — 더한 셋은 지도에 없음). 아래는 원래 장면 설명
+# limo_fire_obstacles_ext: limo_fire_obstacles 에 매달린 책상 · 바닥 전선 둘을 더한 장면 (2026-11-21 — 우리 회피 시험과 Nav2 깊이 장애물 층 시험이 같이 씀,
+#   2026-11-23 에 거의 같던 limo_fire_obstacles_nav2depth 를 이것으로 합침. 정답·순찰점은 limo_fire_obstacles_ext.yaml,
+#   저장 지도는 limo_fire_obstacles 그대로(maps/sim/limo_fire_obstacles_ext.yaml 이 그 그림을 가리킴) — 더한 셋은 지도에 없음). 아래는 원래 장면 설명
 #   desk_hang  (0.15, 1.7) 상판 0.8 × 0.5, 높이 0.20~0.24 m + 다리 0.03 × 0.03 넷 — 라이다(0.111 m)는 다리만, 상판은 깊이 카메라(Webots 0.175 m)보다 위.
 #              몸통(0.251 m)이 상판 아래로 못 들어감. 순찰 8 → 9 (0.3, 3.4) → (0, 0) 곧은 길 위
 #   cable_30   x 1.0, y −0.15 ~ 0.65, 지름 3 cm — LIMO Pro 바닥 틈 24 mm 보다 굵음 → 피해야 함. 순찰 0 → 1 곧은 길 위

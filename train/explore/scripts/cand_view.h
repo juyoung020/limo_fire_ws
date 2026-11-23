@@ -1,4 +1,4 @@
-// 위층 목표 후보 (판단 모델 · slot0 가 고르는 ≤ 8 곳) — 로봇 지도에서 호스트(CPU) 한 벌로 만든다. 시뮬(combine_run · low_explore_check)과 실물 노드가 같은 함수.
+// 위층 목표 후보 (규칙 Ctl::cand_pick 이 고르는 ≤ 8 곳) — 로봇 지도에서 호스트(CPU) 한 벌로 만든다. 시뮬(combine_run · low_explore_check)과 실물 노드가 같은 함수.
 // 환경 안 hier 후보(mdp/frontier.h cand_pick — 프론티어 칸 자체, 가까운 순)는 그대로 두고, 위층은 이것을 쓴다 (아래층 규칙 추종기에는 목표 칸을 그대로 넘김).
 //
 // 후보 = 덩어리마다 고른 "서는 자리"(시점). 근거:
@@ -14,7 +14,7 @@
 //   4. 거르기          갈 수 있음 · 피하는 칸 아님 · 로봇에서 vp_min 밖 · 막힘에서 몸통 + margin 밖 · 덩어리 칸이 보임. 하나도 없으면 margin_min 으로 한 번 더, 그래도 없으면 쉼
 //   5. 점수            예상 새 넓이(굵은 칸 "대충 앎" 으로 넘어가는 수) / (가는 시간 + t0) — 덩어리마다 가장 큰 시점 하나
 //   6. 번호 잇기       지난 결정의 덩어리와 대표 칸 match_m 안 → 같은 번호 (지난 시점이 아직 좋으면 그 칸 그대로). 7 의 같은 점수 가르기에 번호를 쓰므로 고르기보다 먼저
-//   7. 고르기 · 기억   ≤ K 개를 덮음 겹침을 빼며 차례로 (0 번 = slot0) → 판단 모델 값 · 실패 기억 · 다음 결정용 기억
+//   7. 고르기 · 기억   ≤ K 개를 덮음 겹침을 빼며 차례로 (0 번 = 규칙 1 순위) → 실패 기억 · 다음 결정용 기억
 // 정수 · 순서가 정해진 차례만 쓰므로 같은 지도면 같은 결과 (시뮬 == 실물 — low_explore_check). 실수 셈도 같은 차례라 비트 같음.
 #pragma once
 #include <algorithm>
@@ -42,7 +42,7 @@ enum Algo : int {
 
 // 상수 (단위 · 출처). "잠정" = 재지 않고 정한 값, "잰 값" = 시험·실물 장면에서 비교해 고른 값
 struct Opt {
-  int k = mdp::hier::K;       // 후보 상한 (판단 모델 슬롯 수)
+  int k = mdp::hier::K;       // 후보 상한
   int algo = kView;           // 후보 만드는 법 (Algo)
   float one_m = 1.0f;         // m — kCenter · kNearest: 기준 칸에서 이 거리 안 가장 가까운 설 자리 (잠정)
   int tour_n = 10;            // kTour: 순회에 넣는 후보 상한 (정확한 동적 계획법 — 넘는 것은 넓이 ÷ 시간 차례로 뒤에)
@@ -74,41 +74,26 @@ struct Opt {
   // 6. 번호 잇기
   float match_m = 1.0f;       // m — 지난 후보와 같은 덩어리로 보는 거리 (대표 칸 사이, 잠정)
   float keep = 0.8f;          // 지난 시점 점수가 새 최선의 이 배 이상이면 그 칸 그대로 (잠정)
-  // 7. 기억 (방 수)
-  float door_m = 0.45f;       // m — 막힘까지 이 거리 미만 칸에서 방을 끊음 (fuel_upper.h Opt::door_m)
   // 뺀 잣대 (재 보고 나빠서 끔 — README "후보 뽑기"): 시점 둘레 모름 간격 0.21 m (FUEL), 광선 모름 깊이 1 m, 길 위 모름 간격, 빔 사이 가는 모름 줄 빼기
 };
 
-// 후보 하나 (판단 모델에 주는 값 — 로봇이 아는 것만)
+// 후보 하나 (로봇이 아는 것만)
 struct Cand {
   int id = -1;            // 안정 번호 (판 안에서 같은 덩어리면 같은 번호)
   int age = 0;            // 이 번호가 이어진 결정 수 (0 = 이번에 새로)
   int vp = -1, anc = -1;  // 목표 칸(시점) · 덩어리 대표 칸 (로봇에서 BFS 가장 가까운 프론티어 칸)
-  float len_m = 0;        // 로봇 → 시점 길 (모따기, m)
-  float turn_rad = 0;     // 첫 걸음 방향과 머리 방향 차
-  float t_s = 0;          // 가는 시간 = len / v_eff + turn / ω_eff
-  float bearing = 0;      // 시점 방향 (머리 기준, 왼쪽 +)
+  float t_s = 0;          // 가는 시간 = 길 / v_eff + 첫 회전 / ω_eff
   float gain_m2 = 0;      // 예상 새로 보이는 모름 넓이 (m², 광선 gain_m 안)
-  float marg_m2 = 0;      // 그중 앞 후보들이 안 덮은 몫 (고른 차례의 값)
-  float score = 0;        // marg / (t + t0) — 고른 차례
-  float open_m = 0;       // 덩어리 폭 = 프론티어 칸 수 × 칸 (m)
-  float clear_m = 0;      // 시점에서 막힘까지 (m)
-  float path_clear_m = 0; // 길 위 가장 좁은 곳 (막힘까지, m)
-  int same_room = 0;      // 로봇과 같은 방 (좁은 곳에서 끊은 갈 수 있는 칸)
-  int room_left = 0;      // 같은 방의 다른 후보 수
-  int cur = 0;            // 지금 목표 칸이 이 덩어리 · 시점
+  float score = 0;        // 앞 후보들이 안 덮은 몫 / (t + t0) — 고른 차례
   int kept = 0;           // 지난 결정의 시점 칸을 그대로 씀
   // 기억 (Mem 이 결정 사이에 들고 감 — 부르는 쪽이 note_* 로 알림)
   int chosen = 0;         // 이 번호를 목표로 보낸 수
   int aborts = 0;         // 이 번호 목표가 실패로 끝난 수
-  int last_fail = 0;      // 마지막 실패 까닭 (Why: 0 없음 · 1 경로 없음 · 2 막힘·정체 · 3 닿음 · 4 시간 넘김 · 5 경로 끝 밖 · 6 닿았는데 새로 본 것 없음)
-  float since_fail_s = -1;   // 마지막 실패 뒤 시간 (s, 없으면 −1) — 이 번호 또는 시점 1 m 안 실패 자리
   int fail_near = 0;      // 시점에서 fail_m 안에 남은 실패 자리 수 (번호가 바뀌어도 자리로 이어 받음)
   int in_avoid = 0;       // 지금 피하는 칸 둘레 (Ctl 피하기 반경) 안
-  int visited = 0;        // 로봇이 이 시점 visit_m 안에 들어간 적 있음 (판 안 자취)
   int recent_fail = 0;    // 최근 실패: 이 번호 또는 시점 fail_m 안 실패 자리가 avoid_s 안에 있었음 — 목록 맨 뒤로 (글자는 남김), 규칙(대신 고르기)은 안 고름
 };
-// 목표 끝 까닭 (Cand::last_fail · Mem::note_end)
+// 목표 끝 까닭 (Mem::note_end)
 enum Why : int { kNone = 0, kNoPath = 1, kStall = 2, kContact = 3, kTimeout = 4, kOffPath = 5, kNoGain = 6, kReached = 7, kSwitched = 8 };
 
 struct Out {
@@ -123,15 +108,11 @@ struct Out {
   int n_gaveup = 0;       // 그중 버림: 시점 곁 실패가 Opt::give_up 번 이상 (구멍과 따로 셈)
   int rotate = 0;         // 후보 0 개인데 쉬는 덩어리가 모두 로봇 곁 → 제자리 회전으로 봄
   int reused = 0;         // 프론티어 찾기를 같은 걸음 관측 것으로 (In::reach)
-  // 이 결정의 갈 수 있는 칸 (프론티어 찾기 BFS — 계획 몸통 반경·깊이 층 그대로): 칸 i 는 (reach_flag[i] & 1) && reach_dist[i] >= 0.
-  // 다음 build 까지만 유효 (Ctl 버퍼 또는 RobotEnv::reach_keep). 물체 후보 설 자리가 같은 판정을 씀 (low_decider object_spots)
-  const uint8_t* reach_flag = nullptr;
-  const int32_t* reach_dist = nullptr;
   double ms = 0;          // 이 결정에 걸린 시간 (ms)
   double ms_part[6] = {0, 0, 0, 0, 0, 0};   // 찾기 · 거리 지도·방 · 덩어리 · 로봇 거리 · 시점 · 고르기
 };
 
-// 결정 사이 기억 (판마다 새로 — 판단 모델 그림·글에도 그대로 씀)
+// 결정 사이 기억 (판마다 새로 — 실물 노드 후보 그림의 자취도 여기서)
 struct Mem {
   struct Prev { int id, anc, vp, age; float score; };
   std::vector<Prev> prev;       // 지난 결정의 쉬지 않은 모든 덩어리
@@ -144,16 +125,12 @@ struct Mem {
   std::vector<Goal> goals;
   struct Pose { float x, y, th; int step; };    // 로봇 자취 (pose_every 걸음마다, 최근 trail_n 개)
   std::vector<Pose> trail;
-  std::vector<std::pair<float, float>> visits;  // 지나간 자리 (세계 m, visit_m 격자로 줄인 것)
   int pose_every = 10, trail_n = 60, goal_n = 20;
   long n_end[9] = {0, 0, 0, 0, 0, 0, 0, 0, 0};   // 목표 끝 까닭별 수 (Why — 판 동안, 재기용)
-  float visit_m = 0.5f;
   Hist& h(int id) { if ((int)hist.size() <= id) hist.resize(id + 1); return hist[id]; }
   // 걸음마다 (지도 자세)
   void note_pose(int step, float x, float y, float th) {
     if (step % pose_every == 0) { trail.push_back(Pose{x, y, th, step}); if ((int)trail.size() > trail_n) trail.erase(trail.begin()); }
-    for (const auto& v : visits) if (std::hypot(v.first - x, v.second - y) < 0.5f * visit_m) return;
-    visits.emplace_back(x, y);
   }
   // 목표로 보냄 (같은 번호를 이어 보내면 새 기록 안 함)
   void note_target(int id, int step, float x, float y) {
@@ -180,7 +157,6 @@ struct Mem {
 struct Work {
   fu::Work fw;                       // frontier_search · 모따기 버퍼 (fuel 과 같은 것)
   std::vector<int32_t> dto;          // 막힘까지 3·4 모따기 거리 (칸 × 3)
-  std::vector<int32_t> room;         // 방 번호
   std::vector<uint32_t> stamp;       // 덮음 표시 (번호가 cov_id 이면 덮임) · 한 후보 안 겹침 막기
   uint32_t cov_id = 1, seen_id = 1;
   std::vector<uint32_t> seen;
@@ -190,7 +166,7 @@ struct Work {
   std::vector<int32_t> lab_n, lab_at;    // 덩어리 묶기 (라벨별 칸 수 · 노드 번호)
   void fit(int n) {
     fw.fit(n);
-    if ((int)dto.size() < n) { dto.assign(n, 0); room.assign(n, -1); stamp.assign(n, 0); seen.assign(n, 0); }
+    if ((int)dto.size() < n) { dto.assign(n, 0); stamp.assign(n, 0); seen.assign(n, 0); }
   }
 };
 
@@ -202,7 +178,6 @@ struct In {
   const uint8_t* cam;        // 깊이 카메라 층 (없으면 nullptr)
   const sim::EnvState* s;
   std::function<bool(int)> avoided;   // 피하는 칸 둘레 (low_explore_ctl.h Ctl::avoided)
-  int cur_target = -1;                // 지금 목표 칸 (없으면 −1)
   float fail_m = 1.0f;                // m — 실패 자리 이어 받기 반경
   float avoid_s = 10.f;               // s — 실패 뒤 이 시간 동안 recent_fail (Ctl 피하기 시간과 같게 — 부르는 쪽이 줌)
   const sim::ReachKeep* reach = nullptr;   // 같은 걸음 관측의 프론티어 찾기 (RobotEnv::reach_keep — 입력이 같을 때만 씀, 없으면 직접 찾음)
@@ -265,7 +240,6 @@ struct Run {
   const double ray_k, area_k, dmin;  // 광선 무게 → 칸 수 · 이득 → m² · 로봇 곁 반경 (m)
   int nr0 = 0, start = -1;           // 번진 칸 수 · 시작 칸
   int bx0 = 0, by0 = 0, bx1 = -1, by1 = -1;   // 번진 칸 둘레 상자 (+ 광선 길이)
-  int rroom = -1;                    // 로봇 방
   std::chrono::steady_clock::time_point t_start, t_mark;
 
   Run(const In& in_, const Opt& o_, Mem& m_, Work& w_, Out& out_)
@@ -320,19 +294,6 @@ struct Run {
     }
     return true;
   }
-  // 좁은 칸의 방: 둘레(차례 고정) 가장 가까운 방 칸
-  int room_of(int idx) const {
-    if (w.room[idx] >= 0) return w.room[idx];
-    const int x = idx % gw, y = idx / gw, Rd = (int)std::ceil(o.door_m * c.inv_res) + 2;
-    for (int rr = 1; rr <= Rd; ++rr)
-      for (int dy = -rr; dy <= rr; ++dy)
-        for (int dx = -rr; dx <= rr; ++dx) {
-          const int u = x + dx, v = y + dy;
-          if (u < 0 || v < 0 || u >= gw || v >= gh) continue;
-          if (pass(v * gw + u) && w.room[v * gw + u] >= 0) return w.room[v * gw + u];
-        }
-    return -1;
-  }
 
   // ---- 1. 프론티어 칸 — 로봇에서 BFS 로 갈 수 있는 칸을 번지며 프론티어 칸에 라벨. 거짓 = 로봇이 설 칸이 없음
   bool frontier() {
@@ -360,15 +321,13 @@ struct Run {
     }
     out.start_free = r.start_free;
     out.reused = reused;
-    out.reach_flag = FL;
-    out.reach_dist = DI;
     nr0 = r.n_reach0;
     start = r.start;
     return r.start_free;
   }
   int n_out = 0;   // 프론티어 라벨 수
 
-  // ---- 1'. 거리 지도 · 방 — 번진 칸 둘레 상자 안만 (FALCON: 바뀐 곳만). 4 거르기의 간격 · 7 의 같은 방 수에 씀
+  // ---- 1'. 거리 지도 — 번진 칸 둘레 상자 안만 (FALCON: 바뀐 곳만). 4 거르기의 간격에 씀
   void dist_maps() {
     bx0 = gw; by0 = gh; bx1 = -1; by1 = -1;
     for (int q = 0; q < nr0; ++q) {
@@ -378,33 +337,6 @@ struct Run {
     bx0 = std::max(0, bx0 - Rg); by0 = std::max(0, by0 - Rg); bx1 = std::min(gw - 1, bx1 + Rg); by1 = std::min(gh - 1, by1 + Rg);
     // 막힘(지도 막힘 + 깊이 층)까지 3·4 모따기 거리
     chamfer34(gw, bx0, by0, bx1, by1, [&](int x, int y) { return mdp::cls_at(mv, x, y) == mdp::kOcc || (in.cam && in.cam[y * c.size + x]); }, w.dto);
-    // 방: 막힘에서 door_m 이상인 갈 수 있는 칸을 4 이웃으로 (좁은 칸은 room_of)
-    const int32_t door3 = (int32_t)std::lround(o.door_m * c.inv_res * 3.0);
-    for (int q = 0; q < nr0; ++q) w.room[(*QA)[q]] = -1;
-    int nroom = 0;
-    for (int q = 0; q < nr0; ++q) {
-      const int s0 = (*QA)[q];
-      if (w.dto[s0] < door3 || w.room[s0] >= 0) continue;
-      int h = 0, t = 0;
-      fw.qb[t++] = s0;
-      w.room[s0] = nroom;
-      while (h < t) {
-        const int idx = fw.qb[h++], x = idx % gw, y = idx / gw;
-        for (int k = 0; k < 4; ++k) {
-          int dx, dy;
-          mdp::nb4(k, &dx, &dy);
-          const int u = x + dx, v = y + dy;
-          if (u < 0 || v < 0 || u >= gw || v >= gh) continue;
-          const int j = v * gw + u;
-          if (!pass(j) || w.dto[j] < door3 || w.room[j] >= 0) continue;
-          w.room[j] = nroom;
-          fw.qb[t++] = j;
-        }
-      }
-      ++nroom;
-    }
-    rroom = -1;
-    for (int q = 0; q < nr0 && rroom < 0; ++q) if (w.room[(*QA)[q]] >= 0) rroom = w.room[(*QA)[q]];
   }
 
   // ---- 2. 덩어리 — 자격 프론티어 칸(BFS 거리 · 덩어리 크기 · 아직 안 본 칸)을 라벨별로 묶고 합침·나눔 (fuel 전역 노드와 같은 규칙). 로봇에서 가까운 차례
@@ -726,46 +658,27 @@ struct Run {
     return order;
   }
 
-  // ---- 7b. 판단 모델 값 · 기억 (번호마다 보낸 수 · 실패 수, 시점 fail_m 안 실패 자리, 지나간 자리)
+  // ---- 7b. 후보 값 · 기억 (번호마다 보낸 수 · 실패 수, 시점 fail_m 안 실패 자리)
   Cand describe(const Live& L, const fu::Node& nd, const Pick& p) const {
     Cand cd;
     cd.id = L.id; cd.age = L.age; cd.vp = L.vp; cd.anc = nd.anc; cd.kept = L.kept;
-    cd.len_m = (float)len_m(L.vp);
-    cd.turn_rad = (float)fu::detail::wrap(first_dir(L.vp) - th);
     cd.t_s = (float)L.t;
-    const double b = std::atan2(L.vp / gw + 0.5 - ryf, L.vp % gw + 0.5 - rxf) - th;
-    cd.bearing = (float)std::atan2(std::sin(b), std::cos(b));
     cd.gain_m2 = (float)(L.g * area_k);
-    cd.marg_m2 = (float)(p.m * area_k);
     cd.score = (float)p.sc;
-    cd.open_m = (float)(nd.cells.size() * res);
-    cd.clear_m = (float)dto_m(L.vp);
-    double pc = cd.clear_m;
-    descend(L.vp, [&](int a) { pc = std::min(pc, dto_m(a)); return true; });
-    cd.path_clear_m = (float)pc;
-    const int rm = room_of(L.vp);
-    cd.same_room = rroom >= 0 && rm == rroom;
-    cd.cur = in.cur_target >= 0 && (in.cur_target == L.vp || std::find(nd.cells.begin(), nd.cells.end(), in.cur_target) != nd.cells.end());
     const double wx = W.ox + (L.vp % gw + 0.5) * res, wy = W.oy + (L.vp / gw + 0.5) * res, dt = (double)c.substeps * c.dt;
-    int fs = -1, fw_ = 0;
-    if (L.id < (int)mem.hist.size()) { const Mem::Hist& q = mem.hist[L.id]; cd.chosen = q.chosen; cd.aborts = q.aborts; cd.last_fail = q.last_fail; fs = q.fail_step; fw_ = q.last_fail; }
+    int fs = -1;
+    if (L.id < (int)mem.hist.size()) { const Mem::Hist& q = mem.hist[L.id]; cd.chosen = q.chosen; cd.aborts = q.aborts; fs = q.fail_step; }
     for (const Mem::Fail& f : mem.fails)
       if (std::hypot(f.x - wx, f.y - wy) < in.fail_m) {
         cd.fail_near += 1;
-        if (f.step > fs) { fs = f.step; fw_ = f.why; }
+        fs = std::max(fs, f.step);
       }
-    if (fs >= 0) { cd.since_fail_s = (float)((s.step - fs) * dt); cd.last_fail = fw_; }
-    cd.recent_fail = fs >= 0 && cd.since_fail_s < in.avoid_s;
+    cd.recent_fail = fs >= 0 && (float)((s.step - fs) * dt) < in.avoid_s;   // 마지막 실패(이 번호 또는 시점 fail_m 안) 뒤 시간
     cd.in_avoid = in.avoided(L.vp) || in.avoided(nd.anc) ? 1 : 0;   // 시점은 피하는 칸을 안 고르므로 덩어리 대표 칸까지
-    for (const auto& v : mem.visits) if (std::hypot(v.first - wx, v.second - wy) < mem.visit_m) { cd.visited = 1; break; }
     return cd;
   }
-  // 같은 방의 다른 후보 수 · 최근 실패한 후보는 목록 맨 뒤로 (차례는 유지 — 판단 모델은 실패 값과 함께 보지만 0 번·규칙으로는 안 감)
+  // 최근 실패한 후보는 목록 맨 뒤로 (차례는 유지 — 0 번·규칙으로는 안 감)
   void finish_list() {
-    for (Cand& a : out.c) {
-      const int ra = room_of(a.vp);
-      for (const Cand& b : out.c) a.room_left += &a != &b && ra >= 0 && room_of(b.vp) == ra;
-    }
     if (std::none_of(out.c.begin(), out.c.end(), [](const Cand& a) { return a.recent_fail != 0; })) return;   // 대개 — 차례 그대로
     std::vector<size_t> ord;
     for (size_t i = 0; i < out.c.size(); ++i) if (!out.c[i].recent_fail) ord.push_back(i);

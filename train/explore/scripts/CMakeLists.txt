@@ -24,7 +24,7 @@ target_include_directories(frontier_explorer_h PUBLIC ${FRONTIER_DIR}/include ${
 target_link_libraries(frontier_explorer_h PUBLIC limo_sim)
 target_compile_definitions(frontier_explorer_h PUBLIC FRONTIER_CONFIG="${FRONTIER_DIR}/config/frontier.yaml")
 
-# 두 층 합친 탐사 측정(combine_run): 위층(slot0 · fuel) + 아래층 규칙 추종기로 탐사를 끝까지 — 평가 전용. 판단 모델 위층은 sim/tools/low_explore_check · upper_lora/rollout/dec_rollout (decider.cpp 를 그쪽이 직접 빌드)
+# 두 층 합친 탐사 측정(combine_run): 위층(slot0 · fuel) + 아래층 규칙 추종기로 탐사를 끝까지 — 평가 전용. 실물 노드 위층(규칙 cand)은 sim/tools/low_explore_check --upper cand
 add_executable(combine_run combine_run.cpp)
 set_source_files_properties(combine_run.cpp PROPERTIES LANGUAGE CUDA)   # 예전 빌드와 같은 번역(nvcc 호스트 경로) — 결과 비트 같게
 target_link_libraries(combine_run frontier_explorer_h)

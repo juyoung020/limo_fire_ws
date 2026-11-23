@@ -4,9 +4,8 @@
 |---|---|
 | `frontier_run.cpp` | 프론티어 탐사 기준선(nav2 · fast)을 장면 × 판으로 돌려 뷰어 실행 폴더(`run.json kind: baseline`)로 쓴다. 빌드·옵션은 [baselines/frontier](../baselines/frontier/README.md) |
 | `combine_run.cpp` | 두 층을 한 판에서 합쳐 탐사를 끝까지: 위층(slot0 · fuel) + 아래층 규칙 추종기(A* + 경로 추종 — 실물 노드 `explorer` 과 같은 길). 막힘 신호(`LowRl::stall`)를 받아 그 칸을 한동안 피하고 다시 고른다. 빌드는 이 폴더 `CMakeLists.txt`, 옵션은 아래 "combine_run — 돌리기 · 옵션" |
-| `fuel_upper.h` · `low_explore_ctl.h` · `low_decider.h` | 위층 규칙(fuel · slot0 · 판단 모델)과 목표 넘기기 — 시뮬 도구와 실물 노드가 같이 씀 |
+| `cand_view.h` · `low_explore_ctl.h` · `fuel_upper.h` | 위층 규칙(후보 0 번 규칙 cand — 실물 노드 · 기준선 fuel · slot0)과 목표 넘기기 — 시뮬 도구와 실물 노드가 같이 씀 |
 | `cand_rules.h` | 정답 지도를 다 아는 순회(`combine_run --gt-bound` — 시뮬 전용 진단) |
-| `decider.h` · `decider.cpp` | 판단 모델 요청에 넣는 로봇 지도 사진(PNG · 후보 꼬리표 · 지나온 길 · 지난 목표)과 data URI — `low_decider.h` 가 씀 (요청 본문 · 보내기는 `low_decider.h` 와 노드 쪽) |
 
 탐사 강화학습 실행기(학습기 `train.cpp` · 아래층 정책 측정 `low_policy_run`/`low_run.cpp` · `hybrid_eval.cpp` · 판정 `tools/judge_low.py`)는 2026-11-16 에 그만두고
 [archive/rl](../../../archive/rl/README.md) 로 옮겼다. 그때의 이 README(학습기 옵션·아래층 판정 포함)는 `archive/rl/train/explore/scripts/README.md`.
@@ -57,8 +56,6 @@
 - 미리 정한 통과 기준 4 개 중 성공(fuel 0.812 대 slot0 0.667)·충돌(8 대 13)은 넘고, "장면 평균 끝 시간이 cand_tsp 보다 짧음"(117.8 대 116.6)·"4 장면 중 3 장면 이상 slot0 보다 짧음"(2 장면)은
   **못 넘었다**. 낮은 상자판 두 곳에서 fuel 이 더 많이 끝내는데, 더 끝낸 판이 긴 판이라 성공 판 평균이 올라간 몫이 섞여 있다(짝 비교로는 짧음).
 - 사람 2 (씨앗 4): 성공 0.646 대 slot0 0.604, 충돌 판 9 대 12, 짝 끝 시간 −2.3 % (21 판).
-- 판단 모델 (그때의 `--upper decider --decider-mode choice --decider-input all` — 2026-11-18 지움, d1-3B Q8_0, 같은 조건): 117.8 s (115.8 · 119.8) · 성공 0.667 · 충돌 판 13 · 짝 끝 시간 −1.5 % (47 판) ·
-  요청 지연(16 개 동시) 중앙값 3.4 s · p95 5.9 s (시뮬 시계에 안 들어감).
 - 최종 아래층(넓은 지도 + GRU, w2 반복 7702, `SIM_LOW_WIDE=1 SIM_LOW_GOALONLY=1 SIM_LOW_OBS_MOV=1`)으로 다시: slot0 148.0 s · 성공 0.500 · 충돌 판 18, fuel 151.3 s · 0.583 · 15,
   짝 끝 시간 −3.8 % (38 판, −5.3 ± 5.3 s — 잡음 안).
 - 정답 지도를 다 아는 순회(`--gt-bound --gt-tile 0.5`, 시뮬 전용, v 0.98 · ω 3.23): 시험 장면 70.5 · 53.8 · 77.8 · 79.7 s — fuel 의 처음 닫힌 시각은 그 1.37~1.69 배(평균 1.53, slot0 1.56),
@@ -115,8 +112,6 @@
 | slot0 | 0.938 · 153.0 s · 끝 90 · 5 · 1 · 29.2 / 분 | **같음 (판 tsv 그대로)** | 0.719 · 165.8 s · 69 · 1 · 26 · 짝 +12.6 ± 3.2 s |
 | fuel | 0.969 · 153.1 s · 93 · 3 · 0 · 25.8 / 분 | 0.875 · 153.5 s · 84 · 9 · 3 · 14.1 / 분 · 짝 −1.0 ± 2.4 s (81) | — |
 
-- `upper:=decider` + 아래층 규칙(현장 구성): fuel 을 안 부르므로 이 고침과 무관 — 그때 `low_explore_check --upper decider`(가짜 응답기, 지연 2.6 s)·`--upper slot0` 를 4 장면 × 씨앗 4 · 5,
-  6000 걸음씩 돌린 표준출력·판 끝 기록(`--ep-log`)이 531e7fc 빌드와 16 / 16 바이트까지 같음. 진짜 서버(`--dec-url`)로 한 판 짝 비교는 판당 수 분이라 15 판에서 멈춤.
 - 아래층 규칙 + fuel 은 새 기본(붙들기 · 시점 자격)에서 성공이 떨어지고 벽 충돌 판이 3 → 9 — 그 조합을 쓰면 `fuel_hyst:=0.0 fuel_vp_min:=0.0 fuel_vp_clear:=0.0` 이 시뮬에서 낫다.
 
 - 옛 닫힘에서 노드 기본은 성공 0.708 → 0.792(진척 없음 끝 23 → 17), 짝 끝 시간 +7.0 ± 5.0 s(1.4 표준오차), 목표 바뀜은 절반.
@@ -125,14 +120,14 @@
   `1116_slot0_1` 9 s 통과 15 → 0(fuel 기본) · 0(slot0 + 시점). 그때 설정(`--fuel-hyst 0 --fuel-vp-min 0 --fuel-vp-clear 0`)으로는 두 녹화 다 관측 비트 같음(659 / 659 · 86 / 86, 531e7fc 위).
   27 s 뒤(깊이 층에 갇힘)는 옛 닫힘이라 여전히 목표 없음 → 닫힘 성공으로 끝난다. `close_lidar` 를 켜면 닫힘으로 안 끝나지만 fuel 이 slot0 차례로 떨어져 라이다 지도로만 닿는 후보에서
   "경로 없음" → 피하기가 되풀이된다(25 결정에 경로 없음 12). 깊이 층 표시가 실물에서 왜 쌓이는지는 따로 봐야 한다.
-- `low_explore_check` (시뮬 == RobotEnv 비트): fuel · slot0 · slot0 + 시점 · 판단 모델 · 아래층 규칙 · `--close-lidar` × bookstore · small-house × 씨앗 1~3 모두 같음
+- `low_explore_check` (시뮬 == RobotEnv 비트): fuel · slot0 · slot0 + 시점 · 아래층 규칙 · `--close-lidar` × bookstore · small-house × 씨앗 1~3 모두 같음
   (`LOW_CHECK_VERBOSE=1` 이면 갈린 걸음의 명령·속도 다듬기 상태·지도·깊이 층을 찍음).
 - 위 시뮬 수치와 녹화 다시 돌리기는 531e7fc 위에서 잼. 1116 녹화(녹화 판 1)는 지금 `low_explore_replay` 로도 읽히지만 그 뒤 위층·깊이 층이 바뀌어
   명령이 녹화와 다르다 — 위 숫자를 그대로 다시 내려면 531e7fc 판으로.
 
-## 후보 뽑기 (`cand_view.h`, 위층 cand · 판단 모델이 고르는 ≤ 8 곳)
+## 후보 뽑기 (`cand_view.h`, 위층 규칙 cand 가 고르는 ≤ 8 곳)
 
-로봇 지도 한 장 → 목표 후보 ≤ 8 개 (판단 모델 요청에는 앞 6 개 — `lxd::Params::max_cands`). 시뮬(`combine_run` · `low_explore_check`)과 실물 노드(`explorer_node.cpp`)가 같은 함수
+로봇 지도 한 장 → 목표 후보 ≤ 8 개. 시뮬(`combine_run` · `low_explore_check`)과 실물 노드(`explorer_node.cpp`)가 같은 함수
 `cand::build` 를 부르고, 정수 · 정해진 차례만 써서 같은 지도면 비트까지 같은 결과다. `build` 는 아래 일곱 단계를 차례로
 부르는 짧은 함수이고, 각 단계는 `detail::Run` 의 함수 하나다. 상수는 `cand::Opt` 한 곳에 단위 · 출처(FUEL · TARE 논문,
 잰 값, 잠정)와 함께 있다.
@@ -144,13 +139,13 @@
 
 | 단계 | 하는 일 | 왜 |
 |---|---|---|
-| 1. 프론티어 칸 | `frontier_search` — 로봇에서 BFS 로 번진 갈 수 있는 칸 · 거리 · 모름과 닿은 칸 라벨 (fuel 과 같은 버퍼·닫힘 규칙). 번진 칸 둘레 상자 안만 막힘까지 거리 지도 · 방 | 갈 수 없는 곳의 프론티어는 후보가 될 수 없음. 상자 밖은 안 봄 (FALCON: 바뀐 곳만) |
+| 1. 프론티어 칸 | `frontier_search` — 로봇에서 BFS 로 번진 갈 수 있는 칸 · 거리 · 모름과 닿은 칸 라벨 (fuel 과 같은 버퍼·닫힘 규칙). 번진 칸 둘레 상자 안만 막힘까지 거리 지도 | 갈 수 없는 곳의 프론티어는 후보가 될 수 없음. 상자 밖은 안 봄 (FALCON: 바뀐 곳만) |
 | 2. 덩어리 | 자격 칸(거리 · 크기 · 아직 안 본 칸)을 라벨별로 묶고 1 m 합침 · 1.5 m 나눔, 로봇에서 가까운 차례 | 칸 하나하나가 아니라 "가 볼 곳" 단위로 (FUEL 프론티어 덩어리) |
 | 3. 시점 뽑기 | 덩어리마다 가장 가까운 칸 + 가운데 둘레 0.6 · 1.2 · 1.8 m 고리 12 칸씩 | 프론티어 칸 자체가 아니라 그것이 잘 보이는 "서는 자리" (FUEL 고리 시점) |
 | 4. 거르기 | 갈 수 있음 · 피하는 칸 아님 · 로봇에서 0.75 m 밖 · 막힘에서 몸통 + 0.25 m 밖 · 덩어리 대표 칸이 막힘에 안 가림. 없으면 0.05 m 로 한 번 더, 그래도 없으면 쉼 | 로봇 지도에 없는 낮은 물체 곁에는 못 섬 (0.25 m 로 정답 격자 갈 수 있음 0.72~0.79 → 0.88~0.91). 로봇 곁은 몸 · 뒤 사각 (FUEL min_candidate_dist) |
 | 5. 점수 | 새로 "대충 앎"(0.5 m 칸의 아는 몫 ≥ 0.5)이 될 칸 수 ÷ (가는 시간 + 0.1 s), 덩어리마다 최선 하나. 이미 대충 아는 칸 안의 작은 구멍은 0 → 쉼 | 목표는 공간을 대충 빨리 앎. 가는 시간 = 길 / 0.98 m/s + 첫 회전 / 3.23 rad/s (실물 맞춤) |
-| 6. 번호 잇기 | 지난 결정 덩어리와 대표 칸 1 m 안 → 같은 번호, 지난 시점이 아직 0.8 배 이상 좋으면 같은 칸 | 판단 모델 · 기억(실패 수 · 보낸 수)이 결정 사이 같은 곳을 가리킴 (TASG-Explore). 7 의 같은 점수 가르기에 번호를 쓰므로 고르기보다 먼저 |
-| 7. 고르기 · 기억 | 앞 후보가 덮은 모름을 빼고 다시 셈하며 차례로 ≤ 8 개 (0 번 = slot0) → 판단 모델 값 · 실패 기억, 최근 실패한 후보는 맨 뒤 | 덮음은 겹치므로 한 방향에 몰리지 않게 (TARE) |
+| 6. 번호 잇기 | 지난 결정 덩어리와 대표 칸 1 m 안 → 같은 번호, 지난 시점이 아직 0.8 배 이상 좋으면 같은 칸 | 규칙의 붙들기 · 기억(실패 수 · 보낸 수)이 결정 사이 같은 곳을 가리킴 (TASG-Explore). 7 의 같은 점수 가르기에 번호를 쓰므로 고르기보다 먼저 |
+| 7. 고르기 · 기억 | 앞 후보가 덮은 모름을 빼고 다시 셈하며 차례로 ≤ 8 개 (0 번 = 규칙 1 순위) → 실패 기억, 최근 실패한 후보는 맨 뒤 | 덮음은 겹치므로 한 방향에 몰리지 않게 (TARE) |
 
 | | |
 |---|---|
@@ -166,7 +161,7 @@
 ## combine_run — 돌리기 · 옵션 (위층 slot0 · fuel)
 
 GPU 시뮬로 장면마다 판을 많이 돌려 두 층 합친 탐사를 잰다. 위층은 slot0(기준선)과 fuel 두 가지, 아래층은 늘 규칙 추종기(실물 노드 `explorer` 과 같은 길).
-판단 모델 위층은 여기서 안 돈다 — 실물 노드와 같은 코드(`low_decider.h`)로 `sim/tools/low_explore_check --upper decider` 와 `upper_lora/rollout/dec_rollout` 이 돌린다.
+실물 노드의 위층(후보 규칙 cand)은 여기서 안 돈다 — 실물 노드와 같은 코드로 `sim/tools/low_explore_check --upper cand` 가 돌린다.
 
 ```bash
 cmake -S train/explore/scripts -B <빌드> -DCMAKE_CUDA_COMPILER=/usr/local/cuda-13.0/bin/nvcc -DCMAKE_CUDA_ARCHITECTURES=86
@@ -197,64 +192,7 @@ T=train/explore/scenes
 | `--rule-cell` | 끔 | 규칙 추종기에 후보 번호 대신 목표 칸을 줌 — fuel 규칙 추종기 판과 같은 길로 slot0 을 견줄 때 |
 | `--gt-bound` · `--gt-tile <m>` | 끔 · 1.5 | **시뮬 전용 진단 — 정답 지도를 씀.** 장면마다 정답 지도를 다 아는 순회(`cand_rules.h gt_tour`: 타일 닻 탐욕 덮기 + 최근접 이웃·2-opt, 360°)의 길이·회전·시간(`--fuel-v`·`--fuel-w`)을 찍음. 판에는 안 씀. 엄밀한 하한 아님 |
 
-`--upper fuel` 의 요약 줄 가운데 "위층 고르기 … 몇 째 · 번호 분포" 세 줄은 옛 비교 출력 꼴을 그대로 둔 것이다(fuel 판의 후보 번호는 늘 slot0 차례라 0 째 1.000).
+## 시험 장면: 라이다에 안 보이는 낮은 장애물 (`scene_lowobs`)
 
-## combine_run 판단 모델 실험 길 — 기록 (2026-11-18 지움)
-
-2026-11-14 ~ 11-17 에 `combine_run` 안에서 위층을 바깥 판단 모델 서버(llama.cpp `llama-server` `/v1/systemone`)에 묻던 실험 길이다.
-여러 환경을 한꺼번에 묻고 판단 지연은 시뮬 시계에 넣지 않았으며, 실물 노드와 다른 요청 꼴(카메라 자리 장면 그림 · fuel 후보 표 · prune/score 질문)이었다.
-**2026-11-18 에 지웠다** — 이제 판단 모델 위층은 실물 노드와 같은 코드(`low_decider.h` — 사건 때만 묻기 · 후보 최대 6 · 지연 걸음)로만 돌고,
-시뮬 확인은 `sim/tools/low_explore_check --upper decider`, 학습 라벨은 `upper_lora/rollout/dec_rollout` 이 만든다 ([upper_lora/README](../upper_lora/README.md)).
-그때 판을 다시 내려면 `6c85897`(지우기 바로 앞) 판으로. 아래 옵션 이름은 그 판 기준이다.
-
-같이 지운 것 (2026-11-18 지움): `--upper decider`(`--decider-mode choice|prune|score` · `--decider-input text|image|both|all` 카메라 자리 장면 그림 ·
-`--decider-finish` 끝 선언 · `--decider-config`/`scripts/config/decider.yaml` 임무·점수 문장 · `--decider-prompt` · `--decider-shuffle` · `--decider-dump` · `--decider-compact` ·
-`--decider-timeout-ms` · `--decider-parallel` · `--decider-px` · `--decider-cam-*`), fuel 후보 행동 복제 기록(`--decider-cand fuel` · `--decider-log` · `--decider-url none` ·
-`--decider-orders` · `--cand-cap` · `--cand-big`), `--upper random` · `--upper cand_tsp`(`--rule-stick` · `--rule-turn`) · `--upper rich`(`--rich-w`),
-옛 선호 쌍 갈래 굴리기(`--branch-dec` · `--branch-k` · `--branch-reseed`), 녹화(`--video` · `--video-env` · `--end-hold`), 정답 격자 "막힌 후보" 셈(`--gt` · `--gt-base`),
-그리고 그것들만 쓰던 `decider.h` 의 요청 본문 · libcurl 동시 요청(`Client`) · 장면 카메라 그림 · 녹화(`Video`) · 점유 격자 끝 선언 채점(`grid_open_frontier`),
-`cand_rules.h` 의 후보 고르기 규칙(`choose` — `gt_tour` 만 남김).
-
-모델 · 서버 준비(진짜 서버로 `low_explore_check --dec-url` 등을 돌릴 때 — 실물 로봇 쪽은 [limo_fire_explore README](../../../src/limo_fire/limo_fire_explore/README.md) "판단 모델"):
-- **모델 가중치는 저장소에 넣지 않는다.** LiquidAI d1-3B 의 GGUF 두 파일을 각자 받는다: <https://huggingface.co/LiquidAI/d1-3B-GGUF> 의
-  `d1-3B-Q8_0.gguf`(2.9 GB) · `mmproj-d1-3B-Q8_0.gguf`(0.6 GB, 사진 입력용). 이 PC 는 `~/models/decision/d1-3b/` 에 뒀다.
-- **라이선스**: LFM Open License v1.0 (받은 폴더의 `LICENSE`). 쓰기 전에 본문을 직접 읽는다 — 조건을 여기 옮겨 적지 않는다.
-- **서버**: llama.cpp(<https://github.com/ggml-org/llama.cpp>) 의 `llama-server`. `/v1/systemone` 길이 있는 판이어야 한다(이 PC 는 커밋 `31953bc`, CUDA 빌드).
-
-### 결과 (2026-11-14, 제로샷 — 미세조정 없음, 그때 기록)
-
-조건(그때 기록): 아래층은 같은 RL 체크포인트(지금은 규칙 추종기), 사람 0, 시험 맵 bookstore · small-house 와 그 낮은 장애물 변형, 씨앗 1 · 2 · 3, 씨앗마다 24 판, d1-3B Q8, RTX 3060.
-"돕는다"의 기준은 측정 전에 정해 두었고(변형 장면마다 실패 판이 규칙보다 적고 닫힘 시간이 규칙의 씨앗 범위 안, 원본 장면마다 성공률 · 닫힘 시간이 규칙의 씨앗 범위 안 — 넷 다),
-결과를 본 뒤 바꾸지 않았다. **두 방식 모두 기준을 못 채웠다 — 규칙(slot0)보다 낫다고 할 수 없다.**
-
-세 씨앗 합 · 평균 (실패 판 = 벽 충돌 판 + 진행 없음 판, 72 판 가운데 / 닫힘까지 시간은 성공 판 평균의 세 씨앗 평균, 판단 지연 0 가정):
-
-| 장면 | slot0 규칙 | choice | prune (앞 2 후보) |
-|---|---|---|---|
-| bookstore | 실패 2 · 127.7 s | 실패 2 · 124.8 s | 실패 3 · 128.0 s |
-| small-house | 실패 3 · 95.4 s | 실패 2 · 100.8 s | 실패 0 · 99.9 s |
-| bookstore-lowobs | 실패 16 · 141.0 s | 실패 12 · 137.3 s | 실패 8 · 143.3 s |
-| small-house-lowobs | 실패 2 · 121.2 s | 실패 12 · 119.8 s | 실패 7 · 120.6 s |
-
-- choice 는 small-house-lowobs 에서 실패가 규칙보다 많고(12 대 2), 원본 small-house 에서 닫힘 시간이 규칙의 씨앗 범위를 넘었다(100.8 s 대 한도 100.0 s).
-- prune 은 small-house-lowobs 에서 실패가 규칙보다 많다(7 대 2). "막혔다"는 답은 잡음에 가깝다: 낮은 장애물이 없는 원본에서도 장면 · 씨앗마다 800 ~ 1000 번 막혔다 했고(정답 막힘 0),
-  변형에서 "막혔다 한 것 가운데 정답 막힘"(0.030 ~ 0.083)은 물은 후보 전체의 정답 막힘 비율(0.026 ~ 0.081)과 거의 같고, small-house-lowobs 두 씨앗에서는 오히려 낮다.
-- 프롬프트 판 2 는 씨앗 1 · 변형 두 장면에서만 돌렸다: choice 2 는 성공 0.750 · 0.917(판 1 은 0.708 · 0.750), prune 2 는 거의 모든 후보를 막혔다 해 성공 0.458 · 0.458 로 떨어졌다.
-- 지연: 요청을 하나씩 보내면 choice 283 ms, prune(질문 2 개) 322 ms (중앙값). 측정에서는 환경 16 개를 한꺼번에 물어 요청마다 2.3 ~ 3.7 s 였다. 서버가 못 답해 규칙으로 떨어진 결정은 0.
-  판단 시간은 시뮬 시계에 안 넣었다 — 실물에서는 그만큼 늦은 결정이 된다.
-- 시험 장면의 한계: 낮은 상자 자리는 손으로 고른 값(잠정)이고, 아래층 RL 이 낮은 상자에 더 자주 부딪혀 위층 고르기와 무관한 실패가 섞인다. 판 수 24 는 씨앗 사이 흔들림이 크다.
-
-**끝 선언 (2026-11-14, 제로샷)** — choice + "남은 탐사" score(주 설계)를 씨앗 1 의 두 판(small-house-lowobs: 47.1 s 에 벽 충돌 · 원본 small-house: 95.0 s 에 규칙으로 성공)과
-씨앗 4 의 세 장면 × 12 판(성공 bookstore 0.917 · small-house 1.000 · small-house-lowobs 0.917)에서 돌렸다.
-
-- **모델 끝 선언은 한 번도 없었다** — 모든 판을 규칙(또는 충돌)이 끝냈다. 물은 결정 4492 개 모두에서 가장 그럴듯한 단계가 2 또는 3 이었고 0("더 없음")은 0 번,
-  기대 점수는 2.4 ~ 2.6 에서 거의 안 움직였다. 지도가 다 차 판 끝까지 몇 칸밖에 안 느는 마지막 결정들에서도 2.4 안팎이다.
-- 결정마다 점수와 "그때부터 판 끝까지 로봇 지도가 는 칸 수"의 상관: 씨앗 4 세 장면 0.07 · 0.16 · 0.18, 씨앗 1 두 판 −0.04 · −0.40.
-  그 꼴로는 끝 판단에 쓸 수 없었다(`_left.tsv` 기록을 정답으로 가르치는 것은 길을 지워 하지 않음). 문턱은 시험 장면을 보고 바꾸지 않았다.
-- 요청 하나의 지연(환경 1 개, 하나씩): choice 만 283 ms, choice + score 질문 하나 367 ms.
-- 씨앗 4 의 대조(slot0 · choice 만 · 후보마다 점수 방식 · `--upper cand_tsp`)는 GPU 를 아래층 학습에 먼저 쓰느라 멈췄고, 이 길을 지워(2026-11-18) 재지 않았다.
-
-### 시험 장면: 라이다에 안 보이는 낮은 장애물 (`scene_lowobs`)
-
-판단 모델이 도울 수 있는 경우(지도에는 길이 뚫려 보이는데 실제로는 막힌 곳)를 만들려고, 시험 맵에 높이 0.09 m 턱·상자를 더한 변형 장면을 쓴다.
+지도에는 길이 뚫려 보이는데 실제로는 막힌 곳(깊이 카메라 층 · 몸통 충돌 감시가 맡는 경우)을 만들려고, 시험 맵에 높이 0.09 m 턱·상자를 더한 변형 장면을 쓴다.
 라이다 평면(0.111 m) 아래라 로봇 지도에 안 찍히지만 몸통과는 부딪히고 카메라에는 보인다. 만드는 법은 [scenes/README](../scenes/README.md) "낮은 장애물 변형".

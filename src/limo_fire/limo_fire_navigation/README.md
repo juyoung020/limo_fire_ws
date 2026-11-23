@@ -146,7 +146,8 @@ Nav2 장애물 지도(전역·지역 costmap)가 라이다(바닥 위 0.111 m �
 - 방법: Nav2 내장 VoxelLayer (추가 설치 없음). 시간으로 지우는 STVL(spatio_temporal_voxel_layer)은 로봇에 따로 설치해야 하고(`ros-humble-spatio-temporal-voxel-layer`)
   범퍼 앞 사각 기억과 맞지 않아(시간이 지나면 지움) 쓰지 않음 — VoxelLayer 의 약점(자취·번짐)은 라이다로 본 점 빼기로 줄임.
   depthimage_to_laserscan 은 영상 가운데 몇 줄만 한 면으로 접어 높이로 거를 수 없어(숙인 카메라에서는 바닥이 찍힘) 쓰지 않음.
-- 시뮬 시험 (Webots `limo_fire_obstacles_nav2depth` — 다리 사이로 라이다가 지나가는 뜬 책상 · 3 cm · 1 cm 전선, `nav_benchmark`, 2026-11-22, 시뮬 여럿이 같이 돌아 부하가 큼):
+- 시뮬 시험 (Webots `limo_fire_obstacles_nav2depth` — 다리 사이로 라이다가 지나가는 뜬 책상 · 3 cm · 1 cm 전선, `nav_benchmark`, 2026-11-22, 시뮬 여럿이 같이 돌아 부하가 큼.
+  그 월드는 2026-11-23 거의 같은 `limo_fire_obstacles_ext`(책상·전선 자리만 조금 다름)로 합쳤다 — 다시 잴 때는 `world:=limo_fire_obstacles_ext`):
   넣기 전 → 후 10 판씩: 뜬 책상 닿음 7 → **0**, 낮은 상자 2 → **0**, 3 cm 전선 5 → 5, 도착 43 → 48 / 90 (두 조건 모두 문에서 자주 막힘).
   동쪽 방만 도는 5 판씩: 낮은 상자 11 → **0**, 3 cm 전선 16 → 10, 도착 35 → 29 / 35.
   남은 문제: 전선을 꺾으면서 가까이서야 보면(범퍼 앞 사각 0.39 m) 못 피함, 전선을 본 뒤 그 곁에서 "출발점이 막힘" 으로 서는 일, Nav2 회복 동작이 지도를 비워 본 것을 잊음.
@@ -195,10 +196,10 @@ ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '소화기'}"   # �
 ros2 topic echo /explore/goal_status
 ```
 
-- 설정은 explorer 와 같은 것(`limo_fire_explore/config/explorer.yaml` 의 `/explore/**` 칸 — 클래스 낱말 `goal_class_words` · 설 자리 `stand_*` · `robot_radius` · 판단 모델 `decider_url` · `class_files`, `navigation.launch.xml` 이 같이 읽음), `config/object_goto.yaml` 은 Nav2 액션 이름만. 물체 고르기 · 설 자리 코드도 같은 것(`limo_fire_explore/object_pick.h`), 글 → 클래스 묻기는 `class_ask.h`.
+- 설정은 explorer 와 같은 것(`limo_fire_explore/config/explorer.yaml` 의 `/explore/**` 칸 — 클래스 낱말 `goal_class_words` · 설 자리 `stand_*` · `robot_radius` · 탐지기 클래스 목록 `class_files`, `navigation.launch.xml` 이 같이 읽음), `config/object_goto.yaml` 은 Nav2 액션 이름만. 물체 고르기 · 설 자리 코드도 같은 것(`limo_fire_explore/object_pick.h`).
 - `sim.launch.xml` · `real.launch.xml` 은 탐사 노드를 띄우면(`explore:=true`, 기본) 이 노드를 안 띄운다(`object_goto:=false`) — 둘이 같은 지시를 받으면 둘 다 몬다.
 - 물체 지도는 `perception.launch.xml objects_file:=<지도이름>_objects.txt` 로 읽는다 (`save_map.launch.xml` 이 지도 옆에 저장).
-- 지시 글 → 먼저 규칙(물체 이름 · 클래스 낱말 — 판단 모델 없이), 못 알아보면 판단 모델에 탐지기 클래스를 한 번 물음(목록 중 하나 / none — 없으면 찾지 않음) → 같은 클래스 중 로봇에서 가장 가까운 것. 설 자리: 물체 둘레 `stand_dist`~`stand_dist + stand_band` 고리에서 `robot_radius` 안이 빈 칸이고 로봇에서 빈 칸으로 이어지는(BFS) 칸 중 길이 가장 짧은 칸, 물체를 바라봄.
+- 지시 글 → 규칙(물체 이름 · 클래스 낱말 `goal_class_words` · 탐지기 클래스 이름), 못 알아보면 상태에 "못 알아봄" 을 냄 → 같은 클래스 중 로봇에서 가장 가까운 것. 설 자리: 물체 둘레 `stand_dist`~`stand_dist + stand_band` 고리에서 `robot_radius` 안이 빈 칸이고 로봇에서 빈 칸으로 이어지는(BFS) 칸 중 길이 가장 짧은 칸, 물체를 바라봄.
   지도에 없으면 상태에 "지도에 없음" 을 내고 물체 지도가 바뀔 때마다 다시 찾는다.
 - 2026-11-18: 탐사 모드(`mode: explore` — 지시를 `/explore/instruction` · `/explore/target_class` 로 넘기던 것)를 explorer 안으로 옮기고 이 노드는 저장 지도만 남김. `~/goal` · `~/status` · `~/target` · `~/overlay` → `/explore/goal` · `/explore/goal_status`.
-- 확인 (2026-11-17, PC): 저장 지도 lab_1116b + 가짜 물체 지도(의자 (1.5, 0.5)) → "의자" 에 설 자리 (0.43, 0.02)(물체에서 1.17 m). 탐사 중 설 자리를 `/explore/goto` 로 바로 주던 `direct` 모드는 2026-11-17 지움(판단 모델 물체 후보가 대신).
+- 확인 (2026-11-17, PC): 저장 지도 lab_1116b + 가짜 물체 지도(의자 (1.5, 0.5)) → "의자" 에 설 자리 (0.43, 0.02)(물체에서 1.17 m). 탐사 중 설 자리를 `/explore/goto` 로 바로 주던 `direct` 모드는 2026-11-17 지움.

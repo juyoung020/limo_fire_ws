@@ -1,5 +1,5 @@
 // 운용 화면 탐사 패널: "Auto explore ON/OFF" 버튼 하나로 탐사 노드를 켜고 끈다.
-//   버튼 → /explore/enable (std_srvs/SetBool) — 합친 탐사 limo_fire_explore explorer (위층 판단 모델 + 아래층 A*)
+//   버튼 → /explore/enable (std_srvs/SetBool) — 합친 탐사 limo_fire_explore explorer (위층 규칙 + 아래층 A*)
 //   상태 ← /explore/state (idle · running · paused · done) · /explore/done (Bool) · /explore/status (한 줄)
 #pragma once
 #include <memory>

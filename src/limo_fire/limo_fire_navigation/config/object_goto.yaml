@@ -1,5 +1,5 @@
 # "○○ 로 가" 저장 지도 주행 (object_goto — navigation.launch.xml, 탐사 노드를 안 띄울 때만): 설 자리로 Nav2 NavigateToPose.
-# 클래스 낱말 · 설 자리 값 · 판단 모델 주소 · 지시 클래스 목록(goal_class_words · stand_* · decider_url · class_files)은 탐사 노드와 같은 것 —
+# 클래스 낱말 · 설 자리 값 · 탐지기 클래스 목록(goal_class_words · stand_* · class_files)은 탐사 노드와 같은 것 —
 # limo_fire_explore config/explorer.yaml 의 /explore/** 칸을 같이 읽음
 /explore/object_goto:   # 노드 /explore/object_goto (navigation.launch.xml 이 이름공간 explore 로 띄움)
   ros__parameters:

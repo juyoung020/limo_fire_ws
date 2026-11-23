@@ -1,7 +1,7 @@
 // 실물 방 재현: 실물 합친 탐사 노드(limo_fire_explore explorer — 위층 fuel/slot0 + 아래층 규칙 추종기)를 시뮬(CPU 참조판, 환경 하나) 안에서 노드와 같은 차례로 돌리고
 // 노드와 같은 꼴(lowrec — 실물 노드 explorer 의 record:=)로 녹화한다. 실물 녹화와 같은 도구(node_stats)로 견주려고.
 //   --follow 걸음.csv th tx ty [--follow-ahead 3]: 위층 대신 실물 궤적을 따라감 — node_stats --csv 의 (t, x, y)를 장면 좌표로 (회전 th · 이동 tx ty) 옮겨
-//     결정마다 실물이 ahead 초 뒤 있던 자리를 목표로 (규칙 추종기 · 목표 칸 그대로, fuel 과 같은 길). 판단 모델처럼 다시 못 내는 위층의 실물 주행과 아래층·센서·지도를 견줄 때.
+//     결정마다 실물이 ahead 초 뒤 있던 자리를 목표로 (규칙 추종기 · 목표 칸 그대로, fuel 과 같은 길). 녹화만으로 다시 못 내는 위층의 실물 주행과 아래층·센서·지도를 견줄 때.
 //     실물 시작 자세도 그 표 첫 줄에서 (--start 가 없으면)
 //   room_run <장면.scene> [--start x y θ (없으면 장면 출발점·방향 0)] [--upper fuel|slot0] [--seed 1] [--max-s 300] [--rec 녹화.bin] [--exact] [--env env.yaml] [--model sensor_model.yaml]
 // 장면 좌표 = 실물 지도 좌표 (map2scene 로 만든 장면이면 --start 는 그 실물 지도에서 로봇이 판을 시작한 자세 — node_stats 의 R 사건 / 노드 로그 "시작 자세").

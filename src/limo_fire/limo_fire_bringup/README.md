@@ -29,7 +29,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 | # | 어디서 | 명령 (모두 `source ~/limo_fire_ws/env.sh` 뒤) | 무엇 |
 |---|---|---|---|
 | 1 | 로봇 | `ros2 launch limo_fire_bringup robot.launch.xml` | 센서·섀시·EKF (항상 먼저) |
-| 2 | 로봇 | `ros2 launch limo_fire_explore app.launch.xml stack:=true dry_run:=false decider:=false` | Cartographer + 탐사 `/explore/explorer`(멈춘 채, Nav2 안 씀). 판단 모델 서버를 띄웠으면 `decider:=false` 를 뺀다 |
+| 2 | 로봇 | `ros2 launch limo_fire_explore app.launch.xml stack:=true dry_run:=false` | Cartographer + 탐사 `/explore/explorer`(멈춘 채, Nav2 안 씀) |
 | 3 | PC 또는 로봇 | `ros2 launch limo_fire_description viewer.launch.xml` | 운용 화면 + 탐사 패널 |
 | 4 | — | 패널 버튼 **Auto explore OFF (누르면 시작)** | 탐사 시작. 다시 누르면 멈춤 |
 

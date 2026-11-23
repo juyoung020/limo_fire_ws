@@ -22,14 +22,14 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_navigation/    Nav2 파라미터·지도·연기 모드
 │       ├── limo_fire_sim/           Webots 우리 판: 드라이버 설정, 인식 벤치마크 정답 카메라 플러그인(C++)
 │       ├── limo_fire_bt/            BT 플러그인 + 트리 XML
-│       ├── limo_fire_explore/       탐사 노드: 합친 탐사(판단 모델 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
+│       ├── limo_fire_explore/       탐사 노드: 합친 탐사(규칙 위층 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
 │       ├── limo_fire_rviz/          운용 화면: RViz 패널 플러그인(탐사·연기·순찰 버튼)·화면 글 노드(초음파 거리) — limo_fire_viewer 검증이 끝나면 지울 차례
 │       ├── limo_fire_viewer/        운용 화면 통합 뷰어(Rust: r2r + egui) — RViz 화면·패널·발사 상태를 창 하나로, PC 에서 원격으로도
 │       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]
 │   ├── maps/                  맵 변환기 — 탐사·조준 공용
-│   ├── explore/               탐사: sim/ mdp/ scripts/ baselines/ upper_lora/ viewer/ runs/(git 제외) — 강화학습은 archive/rl
+│   ├── explore/               탐사: sim/ mdp/ scripts/ baselines/ viewer/ runs/(git 제외) — 강화학습은 archive/rl
 │   └── detect/                YOLO 탐지: trainer/ tools/ data/(git 제외)
 ├── firmware/                  ESP32 코드
 ├── hardware/wiring/           추가 장치 회로도(KiCad)·배선(WireViz)·배선판 납땜 그림 [COLCON_IGNORE]
@@ -63,7 +63,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 
 | 모듈 (패키지) | 노드 | 주요 입출력 | launch |
 |---|---|---|---|
-| 탐사 (`limo_fire_explore`) | `/explore/explorer` | `/explore/status` `/explore/state` `/explore/done` `/explore/goal` `/explore/goal_status`, 서비스 `/explore/enable`, 액션 `/explore/navigate_to_pose` (nav2_msgs/NavigateToPose — 주행 목표 서버, 상태 `navigating`) (debug: `/explore/goal_marker` `/explore/candidates` `/explore/candidates_text` `/explore/decider_image` `/explore/cmd_debug`) | `app.launch.xml` (컨테이너 `/app`)
+| 탐사 (`limo_fire_explore`) | `/explore/explorer` | `/explore/status` `/explore/state` `/explore/done` `/explore/goal` `/explore/goal_status`, 서비스 `/explore/enable`, 액션 `/explore/navigate_to_pose` (nav2_msgs/NavigateToPose — 주행 목표 서버, 상태 `navigating`) (debug: `/explore/goal_marker` `/explore/candidates` `/explore/candidates_text` `/explore/cmd_debug`) | `app.launch.xml` (컨테이너 `/app`)
 | 주행 (`limo_fire_navigation`) | `/explore/object_goto` (저장 지도만) | `/explore/goal` `/explore/goal_status` | `navigation.launch.xml` |
 | 인식 (`limo_fire_perception`) | `/perception/object_detector` | `/perception/detections` `/perception/mask` `/perception/detection_image` | `app.launch.xml perception:=true` · `perception.launch.xml`(시뮬) |
 | ESP32 (`limo_fire_esp32_bridge`) | `/esp32_bridge` | `/ultrasonic/*` `/thermal/image` `/thermal/max` `/radar/*` `/diagnostics`, 발사대: 액션 `/launcher/launch`, 서비스 `/launcher/enable`, `/launcher/state` `/launcher/status` `/launcher/joint_states` | `robot.launch.xml esp32:=true` |
@@ -77,7 +77,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 |---|---|
 | 패키지 `limo_fire_rl` | `limo_fire_explore` |
 | 노드 `/low_rl` (실행 파일 `low_rl`) | `/explore/explorer` (`explorer`) |
-| 토픽·서비스 `/low_rl/<이름>` | `/explore/<이름>` (같은 끝 이름: status · state · done · enable · goal_marker · candidates · candidates_text · decider_image · instruction · target_class · goto_status · cmd_debug) |
+| 토픽·서비스 `/low_rl/<이름>` | `/explore/<이름>` (같은 끝 이름: status · state · done · enable · goal_marker · candidates · candidates_text · instruction · target_class · goto_status · cmd_debug) |
 | 노드 `/explore_frontier` | `/explore/frontier_explorer` (토픽·서비스 `/explore_frontier/x` → `/explore/frontier_explorer/x`) — 2026-11-20 노드째 지움, 탐사는 `/explore/explorer` 하나 |
 | 노드 `/object_goto` | `/explore/object_goto` (`/object_goto/x` → `/explore/object_goto/x`) |
 | 노드 `/yolo_detector` | `/perception/object_detector` |

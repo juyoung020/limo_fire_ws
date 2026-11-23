@@ -22,7 +22,7 @@ struct Row {
   float x, y, th, wv, ww, gyro, cmd_v, cmd_w;
   int goal, follow, dec, why;
   float gdist, gx, gy;
-  float rgx = NAN, rgy = NAN;   // 녹화에 남은 노드의 아래층 목적지 (세계) — 판단 모델 위층처럼 다시 못 내는 위층의 목표
+  float rgx = NAN, rgy = NAN;   // 녹화에 남은 노드의 아래층 목적지 (세계) — 녹화만으로 다시 못 내는 위층의 목표
   int known, freec, occ, front, front_near, cand_n, ep;
   int scan_n, scan_ok, ok_front, n_front, ok_side, n_side;
   float rmin;

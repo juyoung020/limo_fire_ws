@@ -7,7 +7,7 @@
 //   fuel 기본 = 지금 실물 노드 기본(config/explorer.yaml). 옛 설정으로 녹화한 것을 비트로 다시 내려면 그때 값을 준다 (2026-11-16 앞: --fuel-hyst 0 --fuel-vp-min 0 --fuel-vp-clear 0)
 //   (RL 을 빼기 전 판으로 1116_fuel_rl_1 659 / 659 · 1116_slot0_1 --upper slot0 86 / 86 비트 같음). 노드가 close_lidar 로 돌았으면 녹화 머리 hc 의 low_explore 2 를 그대로 이어받는다.
 //   --pgm: 결정마다(--pgm-every N 째마다) 로봇 지도 그림 PPM (모름 회색 · 막힘 검정 · 닫힘 쪽 번진 칸 연두 · 깊이 층 주황 · 번진 곳 프론티어 빨강 · 밖 파랑 · 목표 초록)
-//   --upper cand: 지금 실물 노드의 위층 후보(scripts/cand_view.h) + 판단 모델이 없을 때 대신 고르는 규칙(Ctl::cand_pick) — 판단 모델이 안 돈 녹화는 이것이 노드와 같은 길.
+//   --upper cand: 지금 실물 노드의 위층 — 후보(scripts/cand_view.h) + 규칙(Ctl::cand_pick). 지금 노드 녹화는 이것이 노드와 같은 길.
 //     '대충 다 앎' 끝(Ctl::rough_done)이 난 걸음도 적는다 (노드는 거기서 끝).
 //   --cam-pitch rad · --cam-z m: 녹화 머리의 깊이 카메라 숙임·높이를 바꿔 다시 돌림 (궤적·라이다 지도는 녹화 그대로, 깊이 층·후보만 바뀜 — 맞춤 확인용)
 //   --depth-stat: 깊이 카메라 층이 표시하는 점의 (거리, 높이) 표 — 바닥이 장애물로 찍히는지
@@ -111,7 +111,7 @@ void write_pgm8(const std::string& path, const uint8_t* g) {
 
 int main(int argc, char** argv) {
   if (argc < 2) {
-    std::fprintf(stderr, "low_explore_replay 녹화.bin [--upper fuel|slot0] [--fuel-v 0.981 --fuel-w 3.232 --fuel-t0 0.10 --fuel-hyst 0 …] [--log 결정.tsv] [--pgm 접두사 --pgm-every N]\n");
+    std::fprintf(stderr, "low_explore_replay 녹화.bin [--upper fuel|slot0|cand] [--fuel-v 0.981 --fuel-w 3.232 --fuel-t0 0.10 --fuel-hyst 0 …] [--log 결정.tsv] [--pgm 접두사 --pgm-every N]\n");
     return 2;
   }
   std::string logp, pgm;
@@ -307,7 +307,7 @@ int main(int argc, char** argv) {
         int why = 0;
         dg = fu::Diag();
         if (cand_on) {
-          const cand::In ci{&c, &wd, robot.lmap(), robot.trail(), robot.cam_layer(), &s, [&](int cell) { return ctl.avoided(cell, s.step); }, ctl.cmd().target};
+          const cand::In ci{&c, &wd, robot.lmap(), robot.trail(), robot.cam_layer(), &s, [&](int cell) { return ctl.avoided(cell, s.step); }};
           const bool stage_now = stage_step >= 0 && s.step >= stage_step;
           if (stage_now) { candq::dump_stages(stage_pre, ci, copt, cmem); stage_step = -1; }
           const cand::Out co_ = cand::build(ci, copt, cmem, cwork);

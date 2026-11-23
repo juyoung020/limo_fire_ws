@@ -17,7 +17,6 @@
   <arg name="nav" default="true" description="Nav2 를 띄운다"/>
   <arg name="map" default="$(find-pkg-share limo_fire_navigation)/maps/sim/$(var world).yaml" description="slam:=false 일 때 쓰는 지도"/>
   <arg name="explore" default="$(var slam)" description="합친 탐사(limo_fire_explore app.launch.xml, 실물과 같은 코드)를 멈춘 채(idle) 띄운다 — RViz 탐사 패널 버튼·/explore/enable 로 켬. 기본은 slam 과 같음"/>
-  <arg name="decider" default="false" description="true: 탐사 위층 판단 모델(llama-server 를 먼저 띄움 — limo_fire_explore README) · false: 규칙으로 후보 고름"/>
   <arg name="perception" default="false" description="YOLO 탐지 + 물체 지도 (limo_fire_perception perception.launch.xml)"/>
   <arg name="bt" default="false" description="임무 BT(limo_fire_bt bt.launch.xml sim:=true)를 같이 띄운다. 순찰점은 월드 데이터 파일 world_dir/world.yaml"/>
   <arg name="rviz" default="true"/>
@@ -73,7 +72,6 @@
       <arg name="debug" value="true"/>
       <arg name="perception" value="false"/>
       <arg name="dry_run" value="false"/>
-      <arg name="decider" value="$(var decider)"/>
       <arg name="require_rc" value="false"/>
       <arg name="params_override" value="$(find-pkg-share limo_fire_explore)/config/explorer_sim.yaml"/>
     </include>

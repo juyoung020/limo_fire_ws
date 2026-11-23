@@ -6,8 +6,7 @@
 //               [--upper slot0|fuel] [--fuel-* …] [--rule-cell] [--leg-log <접두사>] [--gt-bound] [--gt-tile <m>]
 //   아래층은 규칙 추종기: 후보 번호를 그대로(follow 0), fuel · --rule-cell 이면 목표 칸을 그대로(follow 1).
 //   판·씨앗·판 길이 상한은 frontier_run --modes slot0 와 같다 (장면 i 의 씨앗 seed · 1000003 + i · 7919, --eval-seed 면 seed · 7919 + 17 + i).
-//   옛 판단 모델 실험 길(--upper decider · random · cand_tsp · rich, --decider-* · --cand-* · --branch-* · --video · --gt/--gt-base)은 2026-11-18 지움 —
-//   판단 모델 라벨은 upper_lora/rollout/dec_rollout, 실물과 같은 판단 모델 위층의 시뮬 확인은 sim/tools/low_explore_check --upper decider.
+//   실물 노드와 같은 위층(후보 규칙 cand)의 시뮬 확인은 sim/tools/low_explore_check --upper cand.
 //
 // 위층 규칙 (환경마다, 결정 = 10 걸음마다 · 아래 "바로 다시 고름" 때):
 //   · 후보 0 번부터 차례로, 피하는 칸(아래) 둘레가 아닌 첫 후보. 없으면 목표 없음(규칙 추종기의 제자리 회전 — 지도 닫힘을 기다림)
@@ -89,7 +88,7 @@ int run(const Args& a) {
   const double dt = (double)c.substeps * c.dt;
   const int upper = a.upper == "slot0" ? kSlot0 : a.upper == "fuel" ? kFuel : -1;
   const int n_thr = std::max(1u, std::min(12u, std::thread::hardware_concurrency()));
-  if (upper < 0) throw std::runtime_error("--upper 는 slot0 · fuel (decider · random · cand_tsp · rich 는 2026-11-18 지움)");
+  if (upper < 0) throw std::runtime_error("--upper 는 slot0 · fuel");
   if (upper == kFuel && (!(a.fuel.v_eff > 0.f) || !(a.fuel.w_eff > 0.f) || a.fuel.max_nodes < 1)) throw std::runtime_error("--fuel-v · --fuel-w > 0, --fuel-nodes ≥ 1");
   const float bl_r = c.rec_bl_r > 0.f ? c.rec_bl_r : 0.5f;
   const int bl_steps = c.rec_bl_steps > 0 ? c.rec_bl_steps : (int)std::lround(10.0 / dt);
@@ -160,7 +159,7 @@ int run(const Args& a) {
       av[i].n += 1;
     };
     // 위층 고르기 (--upper): 걸음마다 결정할 환경의 유효 후보를 모으고(need · vslot · nv), slot0 차례를 pick 에 둔다. fuel 은 목표 칸을 tcell 에
-    std::vector<int> need(N, 0), nv(N, 0), vslot((size_t)N * K, 0), pick(N, -1), ask, n_asked(N, 0);
+    std::vector<int> need(N, 0), nv(N, 0), vslot((size_t)N * K, 0), pick(N, -1);
     std::vector<int16_t> r_map; std::vector<uint32_t> r_trail; std::vector<uint8_t> r_cam; std::vector<float> r_pts;   // fuel 만
     std::vector<fu::Mem> fmem(N); std::vector<fu::Work> f_works(n_thr); std::vector<int> tcell(N, -1); long f_fall = 0;   // fuel 만
     std::vector<int> lg_tgt(N, -1), lg_step(N, 0);   // --leg-log: 지금 구간 목표 · 시작 걸음 · 첫 회전각 · 시작 직선 거리
@@ -171,12 +170,9 @@ int run(const Args& a) {
       if (!flg) throw std::runtime_error("--leg-log 파일을 못 엶");
       std::fputs("env\tstep0\tsteps\tt_s\tplan_len_m\tturn0_rad\tstraight_m\n", flg);
     }
-    long u_ask = 0, u_first = 0;
-    long u_rank[mdp::hier::K] = {0}, u_slot[mdp::hier::K] = {0}, u_nv = 0;
     int left = N;
     for (long t = 0; left > 0 && t < (long)c.max_steps + 10 * DS; ++t) {
       env.get_cand(cand);
-      ask.clear();
       for (int i = 0; i < N; ++i) {   // 결정할 환경과 유효 후보
         need[i] = 0;
         if (fin[i]) continue;
@@ -191,7 +187,6 @@ int run(const Args& a) {
           vslot[(size_t)i * K + nv[i]++] = j;
         }
         pick[i] = nv[i] > 0 ? vslot[(size_t)i * K] : -1;
-        if (upper != kSlot0 && nv[i] >= 2) ask.push_back(i);
       }
       if (upper == kFuel) {   // fuel (scripts/fuel_upper.h): 결정하는 모든 환경 (후보 수와 무관 — 전역 순회는 후보 밖 덩어리도 봄)
         bool any = false;
@@ -212,16 +207,6 @@ int run(const Args& a) {
           });
         for (auto& x : th) x.join();
         for (int i = 0; i < N; ++i) if (need[i] && tcell[i] < 0) f_fall += 1;
-      }
-      for (int i : ask) {   // 고른 후보의 자리 (유효 후보 가운데 몇 째 · 후보 번호)
-        int rank = 0;
-        while (rank < nv[i] && vslot[(size_t)i * K + rank] != pick[i]) ++rank;
-        u_ask += 1;
-        n_asked[i] += 1;
-        u_nv += nv[i];
-        u_rank[std::min(rank, K - 1)] += 1;
-        u_slot[pick[i]] += 1;
-        u_first += rank == 0;
       }
       for (int i = 0; i < N; ++i) {
         if (fin[i]) { cmd[i] = sim::LowCmd{-1, 0}; act[(size_t)AW * i] = 0.f; continue; }   // 끝난 환경: 규칙 탐사로 흘려 둠 (안 셈)
@@ -409,16 +394,6 @@ int run(const Args& a) {
     std::printf("[%s %s] 더: 지도가 처음 닫힌 시각 %.1f s (성공 판 평균) · 뒤로 걸음 비율 %.4f · 60° 이상 전환 판당 %.1f 번 · 평균 %.2f s (목표 쪽 방위 30° 안까지; 그 전에 목표가 바뀐 것은 뺌)\n",
                 tag, W.name.c_str(), succ > 0 ? fc_s / succ : 0.0, s_back / nst, s_tn / n, s_tn > 0 ? s_tsum * dt / s_tn : 0.0);
     std::printf("[%s %s] 벽 충돌 %.2f 건 / 100 m (벽 충돌 판 %.0f · 모든 판 이동 거리 합 %.0f m)\n", tag, W.name.c_str(), d_all > 0 ? cw / d_all * 100.0 : 0.0, cw, d_all);
-    if (upper != kSlot0) {
-      const double na = std::max(1L, u_ask);
-      // 고른 결정 · 몇 째 · 번호 분포: 옛 비교 줄 꼴 그대로 (fuel 판의 pick 은 slot0 차례라 늘 0 째 — 판단 모델 쪽 셈은 2026-11-18 지워 0)
-      std::printf("[%s %s] 위층 고르기 %s: 고른 결정(유효 후보 2 개 이상) %ld 개 (모든 결정의 %.3f, 유효 후보 평균 %.2f 개) · slot0 로 떨어짐 0 (연결·시간 끝 0 · HTTP 0 · 답 꼴 0) · 특징 어긋남 0\n", tag, W.name.c_str(),
-                  a.upper.c_str(), u_ask, u_ask / nd, u_nv / na);
-      std::printf("[%s %s] 고른 후보가 유효 후보 가운데 몇 째인가 (0 = slot0 규칙과 같은 것): ", tag, W.name.c_str());
-      for (int k = 0; k < K; ++k) std::printf("%d: %.3f%s", k, u_rank[k] / na, k + 1 < K ? " · " : "\n");
-      std::printf("[%s %s] 고른 후보 번호 분포: ", tag, W.name.c_str());
-      for (int k = 0; k < K; ++k) std::printf("%d: %.3f%s", k, u_slot[k] / na, k + 1 < K ? " · " : "\n");
-    }
     if (upper == kFuel) {
       fu::Stat F;
       for (fu::Work& fw : f_works) { F.add(fw.st); fw.st = fu::Stat(); }
@@ -428,19 +403,13 @@ int run(const Args& a) {
       if (F.g_dec > 0) {
         const double gd = (double)F.g_dec;
         std::printf("[%s %s] fuel 후보 모음 (전역 결정 %ld 개): 원래 덩어리 평균 %.1f (최대 %ld) → 합침·나눔 뒤 %.1f (최대 %ld) | 상한 %d 에 걸린 결정 %.3f · 빠진 덩어리 %ld 개 — 길 평균 %.1f m (최대 %.1f) · 크기 평균 %.2f m (최대 %.2f)"
-                    " | 후보 상한 %d 에 걸린 결정 %.3f · 빠진 후보 %ld 개 — 길 평균 %.1f m (최대 %.1f) · 틈 평균 %.2f m (최대 %.2f)\n", tag, W.name.c_str(), F.g_dec, F.g_raw / gd, F.g_rawmax, F.g_mid / gd, F.g_midmax,
-                    a.fuel.max_nodes, F.cap_dec / gd, F.cap_drop, F.cap_drop ? F.cap_d / F.cap_drop : 0.0, F.cap_dmax, F.cap_drop ? F.cap_s / F.cap_drop : 0.0, F.cap_smax,
-                    fu::In{}.cand_cap, F.cc_dec / gd, F.cc_drop, F.cc_drop ? F.cc_d / F.cc_drop : 0.0, F.cc_dmax, F.cc_drop ? F.cc_s / F.cc_drop : 0.0, F.cc_smax);
+                    "\n", tag, W.name.c_str(), F.g_dec, F.g_raw / gd, F.g_rawmax, F.g_mid / gd, F.g_midmax,
+                    a.fuel.max_nodes, F.cap_dec / gd, F.cap_drop, F.cap_drop ? F.cap_d / F.cap_drop : 0.0, F.cap_dmax, F.cap_drop ? F.cap_s / F.cap_drop : 0.0, F.cap_smax);
       }
       std::printf("[%s %s] fuel 목표를 후보 칸으로 나타낼 수 있나 (시뮬 후보가 있는 결정 %ld 개): 고른 덩어리가 후보 %d 개 안 %.3f · 그 후보 칸 0.5 m 안이 목표 %.3f · 목표–후보 칸 평균 거리 %.2f m\n", tag, W.name.c_str(),
                   F.slot_n, K, F.slot_n ? (double)F.slot_in / F.slot_n : 0.0, F.slot_n ? (double)F.slot_vp / F.slot_n : 0.0, F.slot_in ? F.slot_d / F.slot_in : 0.0);
     }
     if (flg) std::fclose(flg);
-    {
-      double qa = 0, qs = 0;
-      for (int i = 0; i < N; ++i) { qa += n_asked[i]; if (fin[i] && first[i].done == mdp::cur::kDeclareOk) qs += n_asked[i]; }
-      if (upper != kSlot0) std::printf("[%s %s] 판당 물은 결정 %.1f 개 (성공 판 평균 %.1f 개)\n", tag, W.name.c_str(), qa / n, succ > 0 ? qs / succ : 0.0);
-    }
     std::fflush(stdout);
   }
   cudaFree(d_act);

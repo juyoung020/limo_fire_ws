@@ -23,7 +23,6 @@ LIMO Webots 시뮬(`webots_ros2_limo`)은 쓰는 코드라 `src/external/` 에 �
 | `FARE_2601.14681.pdf` | FARE (Liao et al., 2026): HEADER 위에 LLM 상위 판단 | `curl -L -o refs/papers/FARE_2601.14681.pdf https://arxiv.org/pdf/2601.14681` |
 
 두 논문과 우리 탐사 RL(2026-11-16 그만둠)의 차이는 [archive/refs/papers/header_fare_diff.md](../archive/refs/papers/header_fare_diff.md) 에 정리했다.
-판단 모델로 프론티어를 고르는 구상과 가까운 선행연구는 [papers/decision_explore_prior.md](papers/decision_explore_prior.md) 에 정리했다.
 
 ### 주제별 선행 연구 (2026-11-04 받음)
 
@@ -36,9 +35,6 @@ PDF 는 git 에 넣지 않는다. `refs/papers/fetch.sh` 가 `sources.tsv` 의 �
 | [`papers/launcher`](papers/launcher/README.md) | 탁구공 발사로 불 모양 표적 맞추기 — 조준·탄도(항력)·탄착 피드백·학습 보정·RL |
 | [`papers/exploration`](papers/exploration/README.md) | 실내 프론티어 탐사 — 고전 프론티어·NBV·계층 플래너·RL 탐사·지표 |
 | [`papers/smoke`](papers/smoke/README.md) | 연기 모드 — 연기 속 센서 실측·라이다 연기 거르기·저시정 융합·초음파 MCL·열화 주입 |
-
-## 판단 전용 모델
-로봇의 상위 판단만 맡는 시각·언어 모델(API 전용 · 가중치 공개)을 [decision_models.md](decision_models.md) 에 정리했다.
 
 ## datasheets/
 부품 데이터시트(MLX90640, HLK-LD2450, HC-SR04 …).

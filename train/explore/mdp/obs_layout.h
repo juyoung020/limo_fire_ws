@@ -1,6 +1,6 @@
 // 탐사 시뮬 관측·행동 크기 — sim(깊이 관측·라이다 칸)·실물 노드(RobotEnv)가 같이 쓰는 유일한 크기 정의.
 // 2026-11-18: 강화학습 정책 관측(가까운·먼 지도 그림, 라이다 4 장 1D, 숫자 64 칸, 후보 특징 칸)과 행동의 끝 선언 칸을 지움 —
-// 그만둔 RL(archive/rl) 몫이고 판단 모델 + A* 탐사는 안 쓴다. 남은 것: 깊이 관측(깊이 카메라 장애물 층·충돌 감시의 입력), 라이다 각도 칸(링 — 규칙 추종기),
+// 그만둔 RL(archive/rl) 몫이고 지금 규칙 위층 + A* 탐사는 안 쓴다. 남은 것: 깊이 관측(깊이 카메라 장애물 층·충돌 감시의 입력), 라이다 각도 칸(링 — 규칙 추종기),
 // 계층형 후보 8 칸(시뮬 기준선 위층 fuel · slot0), 행동 3 칸.
 #pragma once
 
@@ -18,7 +18,7 @@ constexpr float kLidarBin = 3.83972435f / 248.f;
 }  // namespace mdp::obs
 
 // ---- 계층형 행동 모드 (2026-11-08): 1 s 마다 프론티어 후보 K 개 중 하나를 고르고, 경로 계획 + 추종기가 몬다.
-// 후보 칸은 EnvBatch::cand (시뮬 기준선 위층 slot0 · fuel — scripts/low_explore_ctl.h). 판단 모델 후보는 따로 (scripts/cand_view.h)
+// 후보 칸은 EnvBatch::cand (시뮬 기준선 위층 slot0 · fuel — scripts/low_explore_ctl.h). 실물 노드 위층(규칙 cand)의 후보는 따로 (scripts/cand_view.h)
 namespace mdp::hier {
 constexpr int K = 8;                 // 후보 수 (ARiADNE 류의 이웃 후보 k — 잠정)
 constexpr int kCandMinCells = 1;     // 후보 덩어리 크기 문턱 (칸) — 0.75 m 미만 조각도 후보 (정체 판의 36 % 가 그런 조각만 남아 실패, 2026-11-08 조사)

@@ -2,9 +2,9 @@
 //
 //   ros2 topic pub --once /explore/goal std_msgs/msg/String "{data: '소화기'}"     # 탐사 중(app.launch.xml)과 같은 토픽 — 둘을 같이 띄우지 않는다
 //
-// 찾기: 먼저 규칙(limo_fire_explore/object_pick.h — 탐사 노드와 같은 코드: 물체 이름 · 클래스 낱말 goal_class_words → 가장 가까운 그 물체),
-//   못 알아보면 판단 모델에 탐지기 클래스를 한 번 물음(class_ask.h). 설정은 탐사 노드와 같은 것(explorer.yaml 의 /explore/**).
-//   지도에 없으면 물체 지도가 바뀔 때마다 다시 찾아 나타나는 즉시 그리로 간다.
+// 찾기: 규칙(limo_fire_explore/object_pick.h — 탐사 노드와 같은 코드: 물체 이름 · 클래스 낱말 goal_class_words · 탐지기 클래스 이름 → 가장 가까운 그 물체),
+//   못 알아보면 "못 알아봄" 을 알림. 설정은 탐사 노드와 같은 것(explorer.yaml 의 /explore/**).
+//   클래스는 알아봤는데 지도에 없으면 물체 지도가 바뀔 때마다 다시 찾아 나타나는 즉시 그리로 간다.
 // 설 자리: object_pick.h stand_spot (탐사 노드와 같은 코드) — 방향은 물체를 봄.
 // 탐사 노드(app.launch.xml)를 같이 띄우면 그쪽이 /explore/goal 을 받으므로 이 노드는 안 띄운다 (navigation.launch.xml object_goto:=false)
 // 빈 글을 주면 지시를 지움. 상태: /explore/goal_status (std_msgs/String, 한글 한 줄)
@@ -29,8 +29,6 @@
 #include "tf2_ros/buffer.h"
 #include "tf2_ros/transform_listener.h"
 #include "ament_index_cpp/get_package_share_directory.hpp"
-#include "limo_fire_explore/class_ask.h"
-#include "limo_fire_explore/decider_client.h"
 #include "limo_fire_explore/object_pick.h"
 #include "vision_msgs/msg/detection3_d_array.hpp"
 
@@ -48,19 +46,13 @@ class ObjectGoto : public rclcpp::Node {
     stand_.robot_radius = declare_parameter<double>("robot_radius", stand_.robot_radius);
     stand_.occupied = static_cast<int>(declare_parameter<int>("occupied_threshold", stand_.occupied));
     words_ = limo_fire_explore::parse_class_words(declare_parameter<std::vector<std::string>>("goal_class_words", std::vector<std::string>{}));
-    {   // 지시 → 클래스 (판단 모델에 묻기 — explorer 와 같은 class_ask.h · 같은 설정 /explore/**)
-      const std::string url = declare_parameter<std::string>("decider_url", "http://127.0.0.1:8171");
-      const double timeout = declare_parameter<double>("decider_timeout", 8.0);
+    {   // 탐지기 클래스 목록 (explorer 와 같은 설정 /explore/** — object_pick.h load_class_files)
       const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_coco.yaml"});
       try {
-        ask_ = limo_fire_explore::ClassAsk(limo_fire_explore::load_class_files(files,
-          ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config"));
+        classes_ = limo_fire_explore::load_class_files(files, ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config");
       } catch (const std::exception & e) {
-        RCLCPP_ERROR(get_logger(), "class_files 를 못 읽음 (%s) — 지시 클래스를 못 풂", e.what());
+        RCLCPP_ERROR(get_logger(), "class_files 를 못 읽음 (%s) — 지시는 물체 이름 · goal_class_words 로만", e.what());
       }
-      cli_ = std::make_unique<limo_fire_explore::DeciderClient>(url, static_cast<int>(std::lround(timeout * 1000.0)));
-      ask_timeout_ = static_cast<int>(std::lround(timeout / kAskPeriod)) + 1;
-      ask_timer_ = create_wall_timer(std::chrono::milliseconds(50), [this] {poll_class();});
     }
     status_pub_ = create_publisher<std_msgs::msg::String>("/explore/goal_status", rclcpp::QoS(1).transient_local());
     objects_sub_ = create_subscription<vision_msgs::msg::Detection3DArray>(
@@ -100,14 +92,8 @@ class ObjectGoto : public rclcpp::Node {
     goal_text_ = text;
     cls_.clear();
     searching_ = false;
-    // 규칙으로 먼저 (물체 이름 · 클래스 낱말) — 판단 모델 없이 바로 감. 못 알아보면 판단 모델에 클래스를 물음
-    if (text.empty() || try_rule()) {
-      ask_.ask(*cli_, "", ticks_);   // 하던 물음은 버림
-      if (text.empty()) {say("지시 지움");}
-      return;
-    }
-    ask_.ask(*cli_, text, ticks_);
-    say("'" + goal_text_ + "' — 판단 모델에 클래스를 묻는 중");
+    if (text.empty()) {say("지시 지움"); return;}
+    try_rule();   // 규칙 (물체 이름 · 클래스 낱말) — 못 알아보면 그 까닭을 알림
   }
 
   std::vector<limo_fire_explore::PickObj> pick_objs() const {
@@ -124,40 +110,25 @@ class ObjectGoto : public rclcpp::Node {
     return v;
   }
 
-  // 규칙으로 물체를 찾아 가면 true. 클래스는 알았는데 지도에 없으면 그 클래스로 기다림
-  bool try_rule() {
+  // 규칙으로 물체를 찾아 감. 클래스는 알았는데 지도에 없으면 그 클래스로 기다림, 못 알아보면 "못 알아봄" 을 알림
+  void try_rule() {
     const auto objs = pick_objs();
-    const auto pk = limo_fire_explore::pick_object(goal_text_, objs, ask_.classes(), words_, robot_xy());
+    const auto pk = limo_fire_explore::pick_object(goal_text_, objs, classes_, words_, robot_xy());
     if (pk.index >= 0) {
       for (const auto & d : objects_->detections) {
-        if (d.id == objs[static_cast<size_t>(pk.index)].id) {go_to(d, pk.how); return true;}
+        if (d.id == objs[static_cast<size_t>(pk.index)].id) {go_to(d, pk.how); return;}
       }
     }
     if (pk.how.rfind("클래스 ", 0) == 0) {   // 클래스는 알아봄 — 지도에 나타나면 바로 감
       cls_ = pk.how.substr(std::string("클래스 ").size());
       searching_ = true;
       say("'" + goal_text_ + "' → 클래스 " + cls_ + " — 지도에 없음. 물체 지도에 나타나면 바로 감");
-      return true;
-    }
-    return false;
-  }
-
-  // 클래스 답 (kAskPeriod 마다): 오면 그 클래스로 찾음
-  void poll_class() {
-    ++ticks_;
-    if (!ask_.poll(*cli_, ticks_, ask_timeout_) || goal_text_.empty() || ask_.instruction() != goal_text_) {return;}
-    cls_ = ask_.cls();
-    if (cls_.empty()) {
-      say("'" + goal_text_ + "' — 클래스 없음 (" + (ask_.err().empty() ? std::string("none") : ask_.err()) + ") — 물체 지도에서 찾지 않음");
       return;
     }
-    if (!try_name()) {
-      searching_ = true;
-      say("'" + goal_text_ + "' → 클래스 " + cls_ + " — 지도에 없음. 물체 지도에 나타나면 바로 감");
-    }
+    say("'" + goal_text_ + "' — 못 알아봄 (" + pk.why + ")");
   }
 
-  // 판단 모델이 고른 클래스의 물체로 찾아 가면 true
+  // 규칙이 알아본 클래스의 물체로 찾아 가면 true (물체 지도가 바뀔 때)
   bool try_name() {
     const std::string & cls = cls_;
     if (!cls.empty() && objects_) {
@@ -217,12 +188,8 @@ class ObjectGoto : public rclcpp::Node {
   std::string map_frame_, robot_frame_, goal_text_;
   limo_fire_explore::StandCfg stand_;
   std::vector<std::pair<std::string, std::string>> words_;   // 클래스 낱말 (goal_class_words)
-  static constexpr double kAskPeriod = 0.05;   // s — 클래스 답 확인 주기 (ask_timer_)
-  limo_fire_explore::ClassAsk ask_;
-  std::unique_ptr<limo_fire_explore::DeciderClient> cli_;
-  rclcpp::TimerBase::SharedPtr ask_timer_;
-  int ticks_ = 0, ask_timeout_ = 0;
-  std::string cls_;   // 지금 지시의 클래스 (판단 모델 답, 빈 글 = 아직 · 없음)
+  std::vector<std::string> classes_;   // 탐지기 클래스 목록 (class_files)
+  std::string cls_;   // 지금 지시의 클래스 (규칙이 알아본 것, 빈 글 = 없음)
   bool searching_ = false;
   vision_msgs::msg::Detection3DArray::ConstSharedPtr objects_;
   nav_msgs::msg::OccupancyGrid::ConstSharedPtr map_;

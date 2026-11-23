@@ -1,11 +1,11 @@
 # 실행 구조 — 프로세스·스레드·토픽 입출력
 
-로봇에서 합친 탐사(판단 모델 + A*)와 물체 지도를 돌릴 때 **어느 프로세스·스레드가 무엇을 받아 무엇을 내는지** 한 곳에 모은다.
+로봇에서 합친 탐사(규칙 위층 + A*)와 물체 지도를 돌릴 때 **어느 프로세스·스레드가 무엇을 받아 무엇을 내는지** 한 곳에 모은다.
 계획이 아니라 **지금 코드**(2026-11-18 한 프로세스 정리 뒤) 기준이다. 센서 자체의 사양·실측 주기 근거는 [sensor_topics.md](sensor_topics.md), 이름·메시지 규약은 [conventions.md](conventions.md).
 
 **몇 줄로**: 로봇 드라이버(`robot.launch.xml`)는 따로 프로세스들이고, **우리 노드는 전부 프로세스 하나 `/app`, 실행기 스레드 하나**다(`app.launch.xml`).
 그 한 스레드가 차례로: 영상을 받아 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 꺼내 물체 지도에 넣고 → 라이다 한 장마다 탐사 걸음 하나
-(지도·관측 → 판단 모델 답 확인 → A* 추종) → `/cmd_vel`. 판단 모델은 로봇 안 `llama-server` 에 비차단 HTTP 로 묻는다.
+(지도·관측 → 규칙 위층(점수 1 등 후보) → A* 추종) → `/cmd_vel`. 위층은 규칙이라 밖에 묻는 서버가 없다.
 
 **읽는 법**
 - QoS(서비스 품질)는 `신뢰성 / 지속성 / 깊이` 로 적는다: R = RELIABLE(신뢰), BE = BEST_EFFORT(최선), V = VOLATILE(휘발), TL = TRANSIENT_LOCAL(늦게 온 구독자도 마지막 값을 받음).
@@ -20,7 +20,7 @@
 |---|---|---|---|---|---|
 | 로봇 (섀시·센서) | `/limo/limo_fire_base` · `/ydlidar_ros2_driver_node` · `/camera/camera` · `/ekf_filter_node_odom` | `/cmd_vel` | `/odom` `/imu` `/rc_state` `/scan` `/camera/color/image_raw` `/camera/depth/image_raw` `/odometry/filtered` TF | `limo_fire_bringup robot.launch.xml` | `ros2 topic hz /scan` · `ros2 topic echo /rc_state --once` |
 | 지도 (SLAM) | `cartographer_node` · `cartographer_occupancy_grid_node` | `/scan` `/imu` `/odometry/filtered` | TF `map→odom`, `/map` | `app.launch.xml stack:=true` (= `limo_fire_bringup mapping.launch.xml`) | `ros2 run tf2_ros tf2_echo map base_link` |
-| 탐사 | `/explore/explorer` (컨테이너 `/app`) | `/scan` `/odom` `/imu` `/camera/depth/*` `/rc_state` TF, `/explore/goal` `/perception/objects` | `/cmd_vel`(dry_run:=false) `/explore/status` `/explore/state` `/explore/done` `/explore/goal_status`, debug 면 `/explore/cmd_debug` `/explore/candidates` `/explore/candidates_text` `/explore/decider_image` `/explore/goal_marker` | `limo_fire_explore app.launch.xml` | `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"` · `ros2 topic echo /explore/status` |
+| 탐사 | `/explore/explorer` (컨테이너 `/app`) | `/scan` `/odom` `/imu` `/camera/depth/*` `/rc_state` TF, `/explore/goal` `/perception/objects` | `/cmd_vel`(dry_run:=false) `/explore/status` `/explore/state` `/explore/done` `/explore/goal_status`, debug 면 `/explore/cmd_debug` `/explore/candidates` `/explore/candidates_text` `/explore/goal_marker` | `limo_fire_explore app.launch.xml` | `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"` · `ros2 topic echo /explore/status` |
 | 물체로 가기 | (탐사 안) `/explore/explorer` | `/explore/goal` (글, 빈 글 = 지움) | `/explore/goal_status` | `app.launch.xml perception:=true` | `ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}"` · `ros2 topic echo /explore/goal_status` |
 | 인식 | `/perception/object_detector` · `/perception/object_map` (컨테이너 `/app`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `app.launch.xml perception:=true` | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
 | 주행 (Nav2, 저장 지도) | Nav2 노드들 · `/explore/object_goto` | `/map` `/scan` TF, `/goal_pose`, `/explore/goal` | `/cmd_vel`, `/plan`, `/explore/goal_status` | `limo_fire_bringup navigation.launch.xml` | `ros2 action list` |
@@ -33,7 +33,7 @@ ros2 launch limo_fire_bringup robot.launch.xml                                  
 ros2 launch limo_fire_explore app.launch.xml perception:=true stack:=true rviz:=true   # 2) 우리 프로세스 /app (+ Cartographer · RViz)
 ```
 
-`app.launch.xml` 인자: `perception`(인식 같이) · `stack`(Cartographer) · `rviz` · `dry_run`(기본 true — `/cmd_vel` 안 냄) · `debug`(RViz 표시 토픽, 기본 = rviz) · `record` · `perception_config` · `objects_file` · `gpu_thread`(옛 YOLO 작업 스레드 — 로봇 확인 전 대비) · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에").
+`app.launch.xml` 인자: `perception`(인식 같이) · `stack`(Cartographer) · `rviz` · `dry_run`(기본 true — `/cmd_vel` 안 냄) · `debug`(RViz 표시 토픽, 기본 = rviz) · `record` · `perception_config` · `objects_file` · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에").
 
 ## 한눈에 — 데이터 흐름
 
@@ -52,7 +52,6 @@ flowchart LR
     EX["/explore/explorer"]
     DS(["깊이 구독 하나<br>shared_image"])
   end
-  LS[("llama-server :8171<br>판단 모델")]
   RV["RViz"]
   USER(("사람"))
 
@@ -69,7 +68,6 @@ flowchart LR
   CG -- "TF map→odom" --> OM
   OM -- "/perception/objects 10 Hz" --> EX
   USER -- "/explore/goal" --> EX
-  EX <-- "HTTP (비차단)" --> LS
   EX -- "/cmd_vel 10 Hz" --> LB
   EX -. "/explore/* 표시" .-> RV
   OM -. "/perception/markers" .-> RV
@@ -86,7 +84,6 @@ flowchart LR
 | `limo_fire_bringup/robot.launch.xml` | `robot_state_publisher` · `joint_state_publisher` · `/limo/limo_fire_base` · `/camera/camera_container`(컴포넌트 `/camera/camera`) · `/ydlidar_ros2_driver_node` · `/ekf_filter_node_odom` · `esp32_bridge` · `rviz2` · `jetson_clocks`(한 번 돌고 끝) | 섀시·EKF 는 `base:=true`(기본), 카메라는 `camera:=true`(기본 — `false` 면 `/app` 이 올림), ESP32 는 `esp32:=true`, RViz 는 `viz:=true` |
 | `limo_fire_explore/app.launch.xml` | **`/app`** (`component_container` — 한 스레드 실행기, 컴포넌트 `/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`, 모두 `use_intra_process_comms`) · `limo_fire_rviz` (RViz) | 인식은 `perception:=true`, RViz 는 `rviz:=true` |
 | ↳ `stack:=true` | `mapping.launch.xml`: `cartographer_node` · `cartographer_occupancy_grid_node` | |
-| (ROS 밖) | `llama-server` (`127.0.0.1:8171`, 판단 모델) — [limo_fire_explore README](../src/limo_fire/limo_fire_explore/README.md) 대로 손으로 먼저 띄움 | 늘 |
 
 - 시뮬(`sim.launch.xml perception:=true`)은 인식만 `limo_fire_perception/perception.launch.xml`(자기 컨테이너 `/perception_container`)로 띄운다 — 탐사 노드 없이.
 - 저장 지도 주행(`navigation.launch.xml`)의 "○○ 로 가" 는 `limo_fire_navigation object_goto`(따로 프로세스, Nav2 액션). `/app` 과 같이 띄우지 않는다(둘 다 `/explore/goal` 을 받음).
@@ -103,13 +100,12 @@ flowchart LR
 | `camera_container` | 실행기 1 개 + Orbbec SDK 프레임 콜백 스레드 + `colorFrameThread_` | USB 영상 | 깊이→컬러 정렬(HW), 메시지 만들기 | `/camera/color/*` `/camera/depth/*` + TF |
 | `ekf_filter_node_odom` | 실행기 1 개 (30 Hz 타이머) | `/odom` `/imu` | 융합 | `/odometry/filtered`, TF `odom→base_link` |
 | `cartographer_node` | 실행기 + Cartographer 뒤 작업 스레드 | `/scan` `/imu` `/odometry/filtered` + TF | SLAM | TF `map→odom`, `/submap_list` 등 → `occupancy_grid_node` 가 `/map` (1 s) |
-| **`/app`** | **실행기 (component_container, 한 스레드)** — 우리 코드는 모두 여기서 차례로 | 아래 셋의 모든 구독·타이머·서비스, `/tf` `/tf_static` (TF 스레드 없음) | ① `object_detector`: 영상 콜백이 GPU 에 걸고(비동기) · 2 ms 타이머가 `cudaEventQuery` 로 끝났나만 묻고 끝나면 꺼내 발행 ② 깊이 한 장을 한 번 받아(구독 하나) `object_map`·`explorer` 콜백을 차례로 부름 ③ `object_map`: 탐지·깊이 짝 → 20 ms 타이머가 그 시각 TF 있는 장부터 지도에 ④ `explorer`: `/scan` 한 장 = 걸음 하나(감각 → 판 끝 → 깊이 → 판단 모델 답 확인 → A* 추종 → 명령), TF 는 5 ms 타이머로 막지 않고 기다림 | `/perception/*` `/explore/*` `/cmd_vel`, HTTP 요청 |
+| **`/app`** | **실행기 (component_container, 한 스레드)** — 우리 코드는 모두 여기서 차례로 | 아래 셋의 모든 구독·타이머·서비스, `/tf` `/tf_static` (TF 스레드 없음) | ① `object_detector`: 영상 콜백이 GPU 에 걸고(비동기) · 2 ms 타이머가 `cudaEventQuery` 로 끝났나만 묻고 끝나면 꺼내 발행 ② 깊이 한 장을 한 번 받아(구독 하나) `object_map`·`explorer` 콜백을 차례로 부름 ③ `object_map`: 탐지·깊이 짝 → 20 ms 타이머가 그 시각 TF 있는 장부터 지도에 ④ `explorer`: `/scan` 한 장 = 걸음 하나(감각 → 판 끝 → 깊이 → 규칙 위층 → A* 추종 → 명령), TF 는 5 ms 타이머로 막지 않고 기다림 | `/perception/*` `/explore/*` `/cmd_vel` |
 | | DDS 안 스레드 (Fast DDS 받기·이벤트·타이머 — 우리 코드 아님) · CUDA·TensorRT 드라이버 안 스레드 | 네트워크·공유 메모리 | 역직렬화해 실행기 줄에 넣음 | |
 | RViz | Qt 화면 스레드 + ROS 실행 스레드 | 화면 토픽 | 탐사 패널: 콜백은 값만 바꾸고 Qt 타이머가 그림 | `/explore/enable` 서비스 부름 |
 
-`/app` 이 막히지 않는 까닭: 오래 걸리는 일은 다 기다리지 않는다 — GPU 는 걸고 묻기만(`TrtYolo::ready`), 판단 모델 HTTP 는 비차단 소켓을 걸음마다 조금씩, TF 는 줄에 두고 다시 봄.
+`/app` 이 막히지 않는 까닭: 오래 걸리는 일은 다 기다리지 않는다 — GPU 는 걸고 묻기만(`TrtYolo::ready`), TF 는 줄에 두고 다시 봄.
 재는 곳: `object_detector` 5 초 로그의 "콜백 최대 ms", `/explore/status` 의 "평균 ms: 걸음 · 관측 · 위층 (최대)".
-(실물 확인 전 대비: `gpu_thread:=true` 면 YOLO 가 옛 작업 스레드 하나를 더 씀 — TODO(제거))
 
 ### 복사 — 프로세스 안·밖
 
@@ -121,8 +117,7 @@ flowchart LR
 | 4 | 카메라 → 깊이 (`object_map`·`explorer`) | 구독 **하나**에 역직렬화 1 번 → 같은 `ConstSharedPtr` 을 두 노드 콜백에 함수 부름으로 (`limo_fire_perception/shared_image.hpp`) | 640×480 16UC1 = 614 KB × 30 장/초 × **1** (앞: × 2) |
 | 5 | `/perception/objects` → `explorer` | TL(임무 BT 가 TL 로 받음)이라 프로세스 안 전달을 끔 → 같은 프로세스 안에서도 직렬화 1 + 역직렬화 1 | 물체 수 × 수백 B, 10 Hz |
 | 6 | `/scan` → `explorer` | 역직렬화 + `Scan` 구조체로 `ranges`·`intensities` 복사 | 약 250 점, 10 Hz |
-| 7 | `explorer` → llama-server | JSON 본문(지도 PNG 288 px base64) → 소켓 | 요청마다 수십 KB |
-| 8 | TF | `/tf` 를 받는 노드마다 TF 버퍼 따로 (`explorer`·`object_map`·Cartographer·EKF·RViz) | Cartographer `map→odom` 50 Hz 가 가장 많음 |
+| 7 | TF | `/tf` 를 받는 노드마다 TF 버퍼 따로 (`explorer`·`object_map`·Cartographer·EKF·RViz) | Cartographer `map→odom` 50 Hz 가 가장 많음 |
 
 4 번 깊이는 2026-11-18 까지 구독마다(두 번) 역직렬화했다. 중계 노드(한 번 받아 ROS 토픽으로 다시 냄)로는 줄지 않는다 — Humble rclcpp 는 밖에서 온 메시지를
 프로세스 안으로 넘길 때 한 번 복사한다(`any_subscription_callback.hpp` `create_ros_unique_ptr_from_ros_shared_ptr_message`). 그래서 토픽을 새로 내지 않고
@@ -161,7 +156,7 @@ Fast DDS 문서: "Setting a segment_size close to or smaller than the data size 
 | 두 프로세스를 코어 2 개에 (`taskset -c 2,3`, 20 s × 2 번) | 깊이 28.7 · 29.4 Hz · **컬러 14.5 · 18.5 Hz (38~52 % 빠짐)** | 30.0 · 30.0 Hz (0 %) |
 | 코어 1 개에 (`taskset -c 2`, 30 s × 3 번) | **거의 0 장** (깊이 0 · 0 · 6 장, 컬러 0 · 0 · 1 장) | 30.0 · 30.0 Hz (0 %) |
 
-- 받은 장의 지연(중앙 0.5~0.9 ms)·CPU(한 코어 기준 발행 2.2~3.7 %, 받기 2.3~3.0 %)는 둘이 잡음 안에서 같다 — 얻는 것은 **빠지는 장이 없어짐**이다. 받는 쪽 CPU 가 몰릴수록(로봇: YOLO·판단 모델·RViz) 기본 칸의 손실이 커진다.
+- 받은 장의 지연(중앙 0.5~0.9 ms)·CPU(한 코어 기준 발행 2.2~3.7 %, 받기 2.3~3.0 %)는 둘이 잡음 안에서 같다 — 얻는 것은 **빠지는 장이 없어짐**이다. 받는 쪽 CPU 가 몰릴수록(로봇: YOLO·RViz) 기본 칸의 손실이 커진다.
 - 전송 확인: 발행 프로세스를 `strace -f -e sendmsg,sendto` 로 7 s 보면 UDP 는 43~64 번 · 14~22 KB(발견만, 60 KB 넘는 것 0) — 영상 1.5 MB × 30 장/초는 모두 공유 메모리로 감.
   칸 크기는 `/proc/<발행 PID>/maps` 의 `/dev/shm/fastrtps_*` 파일 크기: 기본 549 408 B, 이 설정 4 219 424 B. 공유 메모리 덤프(`rtps_dump_file`)의 데이터 조각은 65 528 B.
 - 범위 확인: `fastdds_localhost.xml` ↔ `ROS_LOCALHOST_ONLY=1` 참가자는 양쪽으로 받음(150 장/5 s), 기본 참가자와는 0 장 — `ROS_LOCALHOST_ONLY=1` ↔ 기본도 0 장이라 옛 동작과 같음. 이 판의 UDP 목적지는 127.0.0.1 · 239.255.0.1 뿐.
@@ -295,7 +290,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 | 방향 | 토픽 | 타입 | QoS | 주기 | frame_id·stamp |
 |---|---|---|---|---|---|
-| 받음 | `image_topic` = `/camera/color/image_raw` | `sensor_msgs/Image` (rgb8·bgr8·rgba8·bgra8) | SensorData, 프로세스 안 전달 끔(카메라는 다른 프로세스). 실행기 콜백이 빈 GPU 면 바로 걸고, 일하는 중이면 가장 최근 장만 쥠 (`gpu_thread: true` 면 옛 작업 스레드가 WaitSet 으로) | 카메라대로 | |
+| 받음 | `image_topic` = `/camera/color/image_raw` | `sensor_msgs/Image` (rgb8·bgr8·rgba8·bgra8) | SensorData, 프로세스 안 전달 끔(카메라는 다른 프로세스). 실행기 콜백이 빈 GPU 면 바로 걸고, 일하는 중이면 가장 최근 장만 쥠 | 카메라대로 | |
 | 냄 | `/perception/detections` | `vision_msgs/Detection2DArray` | 10 | 처리한 장마다 (빈 배열도 냄) | 컬러 영상 header 그대로 |
 | 냄 | `/perception/mask` | `sensor_msgs/Image` mono8, 컬러 영상과 같은 크기 | 10 | 물체가 있는 장만, `/perception/detections` 보다 **먼저** | 같음 |
 | 냄 | `/perception/detection_image` | `sensor_msgs/Image` rgb8 (상자·이름·덧칠) | R / V / 1 | 구독자 있을 때만, 없으면 5 s 뒤 GPU 버퍼 풂 | 같음 |
@@ -361,7 +356,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | `bbox.size.y` | 앞면 넓이의 제곱근 m (모르면 0) |
 | `bbox.size.z` | 안 씀 (0) |
 | `results[0].pose.pose.position` | 밑점 — 마스크 3D 점 가운데 가장 낮은 10 % 의 평균 (map). 마스크로 못 잰 물체는 `bbox.center` 와 같음 |
-| `results[0].pose.covariance[35]` | **마지막으로 본 뒤 지난 초** (공분산 칸을 빌려 씀, 발행 순간 기준). `explorer` 이 판단 모델 글의 `seen_s`·`vis` 로 씀 |
+| `results[0].pose.covariance[35]` | **마지막으로 본 뒤 지난 초** (공분산 칸을 빌려 씀, 발행 순간 기준). `explorer` 가 오래 안 본 물체(`obj_stale_s`)를 물체 고르기에서 뺄 때 씀 |
 | `header.stamp` | 발행 시각 (`now()`) — 물체를 본 시각이 아님 |
 
 ### 탐사 — `/explore/explorer` 합친 탐사 노드 (`limo_fire_explore/src/explorer_node.cpp`, 설정 `config/explorer.yaml` + 시뮬 설정 `env_yaml` = `train/explore/sim/config/env.yaml`)
@@ -382,7 +377,6 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 냄 | `/explore/candidates` | `visualization_msgs/msg/MarkerArray` |
 | 냄 | `/explore/candidates_text` | `rviz_2d_overlay_msgs/msg/OverlayText` |
 | 냄 | `/explore/cmd_debug` | `geometry_msgs/msg/TwistStamped` |
-| 냄 | `/explore/decider_image` | `sensor_msgs/msg/Image` |
 | 냄 | `/explore/done` | `std_msgs/msg/Bool` |
 | 냄 | `/explore/goal_marker` | `visualization_msgs/msg/MarkerArray` |
 | 냄 | `/explore/goal_status` | `std_msgs/msg/String` |
@@ -391,7 +385,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 서비스 | `/explore/enable` | `std_srvs/srv/SetBool` |
 <!-- /io -->
 
-(위 생성 칸은 `debug:=true` 로 띄운 것. 기본 `debug: false` 면 `candidates` · `candidates_text` · `decider_image` · `goal_marker` 가 없고 `cmd_debug` 는 dry run 에만 — `app.launch.xml` 은 `rviz:=true` 면 debug 를 켬. `decider_image` 는 `decider: true` 일 때만 있고 판단 모델 서버가 한 번 답한 뒤부터 나옴)
+(위 생성 칸은 `debug:=true` 로 띄운 것. 기본 `debug: false` 면 `candidates` · `candidates_text` · `goal_marker` 가 없고 `cmd_debug` 는 dry run 에만 — `app.launch.xml` 은 `rviz:=true` 면 debug 를 켬)
 
 아래 표는 QoS·주기·뜻까지 적은 손 표 (위 생성 칸이 이름·타입의 기준).
 
@@ -404,8 +398,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 받음 | `imu_topic` = `/imu` | `Imu` | 50 | 100 Hz | 자이로·가속도·roll/pitch |
 | 받음 | `depth_topic` · `depth_info_topic` | `Image` 16UC1 · `CameraInfo` | SensorData (깊이 영상은 `object_map` 과 구독 하나를 나눠 씀 — `shared_image.hpp`) | 30 Hz | `depth_timeout` 0.5 s 넘은 깊이는 안 씀 (구멍 0) |
 | 받음 | `rc_topic` = `/rc_state` | `Joy` | SensorData 깊이 5 (R 발행자와도 맞음) | 40 Hz | `buttons[1] == 2` 가 아니거나 0.5 s 안 오면 멈추고 꺼짐. 발행자가 있는데 2 s 못 받으면 구독을 새로 만듦 |
-| 받음 | `/perception/objects` | `Detection3DArray` | R / TL / 1 | 10 Hz | 지시가 있을 때 물체 후보·`known_objects` |
-| 받음 | `/explore/goal` | `std_msgs/String` | 10 | | 사용자 지시 글 (빈 글 = 지시 지움 → 보통 탐사). 판단 모델에 탐지기 클래스를 한 번 묻고(아래 HTTP 클래스 물음) 답이 오면 그 클래스를 힌트로(그 클래스 물체만 물체 후보), 글 그대로 판단 모델 글에 |
+| 받음 | `/perception/objects` | `Detection3DArray` | R / TL / 1 | 10 Hz | 지시가 있을 때 물체 고르기 |
+| 받음 | `/explore/goal` | `std_msgs/String` | 10 | | 사용자 지시 글 (빈 글 = 지시 지움 → 보통 탐사). 규칙(`object_pick.h`)으로 글의 물체 이름(`fire-1` 꼴) 또는 클래스 낱말(`goal_class_words` + `class_files` 의 `class_names`)을 풀어 가장 가까운 그 물체 앞 설 자리로. 지도에 아직 없으면 탐사를 이어 가며 찾음 |
 | 받음 | `/tf` `/tf_static` | | 리스너 스레드 없음 | | `map_frame`(map) → `base_frame`(base_link) |
 | 서비스 | `/explore/enable` | `std_srvs/SetBool` | | | true: 리모컨 오토일 때만 켬 (아니면 `success: false` + 까닭). false: 멈춤 |
 | 냄 | `cmd_vel_topic` = `/cmd_vel` | `Twist` | 10 | 10 Hz (장마다) | **`dry_run: false` 일 때만 발행자를 만듦**. 켜짐·입력 정상일 때만 냄, 멈출 때 0 한 번 |
@@ -415,11 +409,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 냄 | `/explore/done` | `std_msgs/Bool` | R / TL / 1 | 시작·끝 | true = 판 끝남 |
 | 냄 | `/explore/goal_status` | `String` | R / TL / 1 | 일이 생길 때 | 아래 |
 | 냄 | `/explore/goal_marker` | `MarkerArray` | 10 | 목표가 바뀔 때 | `map` (`debug` 만) |
-| 냄 | `/explore/candidates` | `MarkerArray` | 10 | 1 s (결정 차례) | `map`, 후보 구·글·덩어리, 물체 후보 (`debug` 만) |
+| 냄 | `/explore/candidates` | `MarkerArray` | 10 | 1 s (결정 차례) | `map`, 후보 구·글·덩어리 (`debug` 만) |
 | 냄 | `/explore/candidates_text` | `OverlayText` | R / TL / 1 | 결정 차례 | 후보 표 글 + 지시와 마지막 진행 (`debug` 만) |
-| 냄 | `/explore/decider_image` | `Image` rgb8 | R / TL / 1 | 판단 모델 요청마다 (처음엔 회색 판) | `map` (보기만, `debug` 만) |
-| HTTP | `decider_url` + `/v1/systemone` | JSON | 비차단 소켓, 연결마다 닫음 | `decider_mode: event` (목표 1 m 앞·실패·후보 크게 바뀜·최대 10 s) | 아래 |
-| HTTP | `decider_url` + `/v1/systemone` (클래스 물음, 위층과 따로 둔 소켓) | JSON | 같음 | 지시를 받을 때 한 번 | 질문 `cls` (choice: `class_files` 의 `class_names` 전체 + `none`), 답 `answers.cls.choice` |
 | 파일 | `record` | `low_node_rec.h` 꼴 | | 비우면 안 씀 | 입력·명령 녹화 (`low_explore_replay` 로 다시 돌림) |
 
 타이머: 입력 감시 50 ms(벽시계), TF 기다림 장 처리 5 ms(벽시계).
@@ -437,42 +428,22 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 **`/explore/status` 한 줄 (1 Hz)** — `·` 로 나뉜 칸:
 
-`<state> (<까닭>) · 리모컨 오토|오토 아님 · 걸음 N · 목표 칸 K[ (목표 없음)] · 명령 v ω · 결정 a 통과 b 막힘 c · 평균 ms: 걸음 · 관측 · 위층 (최대) · 리모컨 …(마지막 받은 뒤 ms, 받음 수, 발행자 수, 다시 구독 수, buttons[1]=값) · 판단 모델: 보냄 n 답 n (마지막 ms) 시간 끝 n 실패 n — <마지막 오류> 후보 안 맞음 n 규칙 대신 n · 기다리는 중`
+`<state> (<까닭>) · 리모컨 오토|오토 아님 · 걸음 N · 목표 칸 K[ (목표 없음)] · 명령 v ω · 결정 a 통과 b 막힘 c · 평균 ms: 걸음 · 관측 · 위층 (최대) · 리모컨 …(마지막 받은 뒤 ms, 받음 수, 발행자 수, 다시 구독 수, buttons[1]=값)`
 
 - `목표 칸` 은 로봇 지도 칸 번호(−1 = 없음).
-- `규칙 대신` = 판단 모델 답이 없거나 틀려 규칙(점수 1 등 후보, 지금 목표 붙듦)이 고른 수.
 
 **`/explore/goal_status` 글 (한글 한 줄, 앞말로 갈래를 안다)**
 
 | 앞말 | 때 |
 |---|---|
-| `지시: … → 클래스 c` / `지시 없음 — 보통 탐사` | `/explore/goal` 받음 (클래스를 못 풀면 "클래스 못 풂 — 판단 모델이 글을 읽음") |
-| `물체 후보를 고름: <oid> — 설 자리 (x, y) 로` | 판단 모델(또는 대신 규칙)이 물체 후보를 고름 |
-| `판단 모델이 따라가기를 고름: <oid> …` | 사람 따라가기 시작 |
+| `지시: …` / `지시 없음 — 보통 탐사` | `/explore/goal` 받음 (물체 이름·클래스를 못 풀면 그 까닭) |
+| `물체 후보를 고름: <oid> — 설 자리 (x, y) 로` | 규칙(`object_pick.h`)이 가장 가까운 그 물체를 고름 |
 | `도착: <이름> — 멈춤` / `— 탐사를 이어 감` | 설 자리 닿고 물체 쪽으로 돎 |
 | `못 감: <이름> (<까닭>) — …` | 막힘·경로 없음. 그 물체를 `goto_fail_ttl_s` 동안 후보에서 뺌 |
 | `못 찾음: <지시> — …` | 지시 시간 한도·실패 한도·다 탐사했는데 없음 → 멈춤 |
-| `고른 물체가 지도에서 빠지거나 옮김: …` · `판단 모델이 물체 대신 탐사 자리를 고름` · `사람을 놓침: …` | 다시 물음·따라가기 끝 |
+| `고른 물체가 지도에서 빠지거나 옮김: …` | 다시 고름 |
 
-**판단 모델 HTTP** (`limo_fire_explore/include/limo_fire_explore/decider_client.h`, 본문 `train/explore/scripts/low_decider.h` `render_cand`)
-
-요청: `POST /v1/systemone HTTP/1.1`, `Content-Type: application/json`, `Connection: close`, 한도 `decider_timeout` 8 s. 기본 설정(`decider_compact` true)의 본문:
-
-| 칸 | 뜻 |
-|---|---|
-| `state.task` | 임무 글 (지시 없음: 바닥 전체를 가장 빨리 지도로 · 지시 있음: 지시를 수행) |
-| `state.map_image` | 지도 사진 범례 (흰 빈 곳·검은 벽·회색 모름, 파란 화살표 = 로봇, 글자 동그라미 = 후보, 보라 = 지나온 길 60 s, ✓·× = 지난 목표) |
-| `state.candidate_fields` | 짧은 키 뜻 |
-| `state.hint` | "Rules of thumb …" (`decider_hint`) |
-| `state.candidates[]` | 후보 최대 `decider_max_cands` 6 개. 프론티어: `id`(글자) `t`(가는 시간 s) `len`(경로 m) `bear`(방위 도, 왼쪽 +) `new`(새로 보일 넓이 m²) `w`(프론티어 폭 m) `room` `cur` `fail` `fail_s` `seen`. 물체(지시가 있을 때 앞 글자, 최대 `decider_obj_max` 3 — 힌트 클래스·따라가기만): `kind`(`object`·`follow`) `object`(클래스) `oid`(`chair-3`) `len` `bear` `dist` `seen_s` `vis`. 지시가 있으면 프론티어는 최대 `decider_front_max_instr` 3, `kind: frontier` |
-| `state.decision_log_newest_first[]` | 최근 `decider_log_k` 4 결정 (언제·고른 후보·이어 감/바꿈·결과) |
-| `state.instruction` · `class_hint` · `known_objects[]` · `candidate_kinds` | 지시가 있을 때. `known_objects` 는 가까운 10 개 `"chair-3 chair 1.2 m front-left seen 4 s visible"` |
-| `images[]` | `"data:image/png;base64,…"` — 지도 사진 288 px 한 장 |
-| `questions.pick` | `{"type": "choice", "instructions": …, "criteria": {"A": null, "B": null, …}}` |
-
-답: HTTP 200 JSON 의 `answers.pick.choice` = 글자 하나(`"A"` …). 다른 꼴·늦은 답(8 s)·`http <코드>` 는 버리고 지금 목표 그대로 (`/explore/status` 의 실패·시간 끝 수). 고른 후보 칸에서 `decider_match_r` 1.5 m 안의 지금 후보로 맞춘다.
-
-### 저장 지도 "○○ 로 가" — `/explore/object_goto` (`limo_fire_navigation/src/object_goto_node.cpp`, 설정 `config/object_goto.yaml` + `limo_fire_explore/config/explorer.yaml` 의 `/explore/**` (`decider_url` · `class_files`), `navigation.launch.xml` 이 띄움)
+### 저장 지도 "○○ 로 가" — `/explore/object_goto` (`limo_fire_navigation/src/object_goto_node.cpp`, 설정 `config/object_goto.yaml` + `limo_fire_explore/config/explorer.yaml` 의 `/explore/**` (`class_files` · `goal_class_words`), `navigation.launch.xml` 이 띄움)
 
 저장 지도 위 Nav2 주행 때만. 탐사 중(`app.launch.xml`)에는 explorer 가 `/explore/goal` 을 직접 받는다 — 둘을 같이 띄우지 않는다.
 
@@ -488,10 +459,10 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 | 방향 | 토픽 | 타입 | QoS | 뜻 |
 |---|---|---|---|---|
-| 받음 | `/explore/goal` | `String` | 10 | 지시 글 — explorer 와 같은 `class_ask.h` 로 판단 모델에 클래스를 물음 (`decider_url`, 50 ms 마다 답 확인). 빈 글 = 지움 |
+| 받음 | `/explore/goal` | `String` | 10 | 지시 글 — explorer 와 같은 `object_pick.h` 규칙으로 물체 이름·클래스 낱말을 풂. 빈 글 = 지움 |
 | 받음 | `/perception/objects` | `Detection3DArray` | R / TL / 1 | 지도에 없으면 물체 수가 바뀔 때 다시 찾음 |
 | 받음 | `/map` | `OccupancyGrid` | R / TL / 1 | 설 자리 BFS |
-| 냄 | `/explore/goal_status` | `String` | R / TL / 1 | `대기 — …` · `'<글>' — 판단 모델에 클래스를 묻는 중` · `'<글>' → <id> … Nav2 주행` · `'<글>' → 클래스 <c> — 지도에 없음 …` · `'<글>' — 클래스 없음 …` · `도착: <id>` · `지시 지움` |
+| 냄 | `/explore/goal_status` | `String` | R / TL / 1 | `대기 — …` · `'<글>' → <id> … Nav2 주행` · `'<글>' → 클래스 <c> — 지도에 없음 …` · `'<글>' — 클래스 없음 …` · `도착: <id>` · `지시 지움` |
 | 액션 | `/navigate_to_pose` | `nav2_msgs/NavigateToPose` | | 설 자리 (물체를 바라봄) |
 
 ### RViz 탐사 패널 (`limo_fire_rviz/src/explore_panel.cpp`)

@@ -6,7 +6,7 @@
 //   제자리 회전 · close_idle_s — 그때 동작)을 끼워 읽는다.
 // 판 8 (2026-11-19 — 11-20): 판 7 과 같고 EnvHostCfg 에 EnvCfg::lp(아래층 지역 계획기 설정 LpCfg) 칸. 판 7 이하는 그 칸에 0 (= 끔 — 그때 동작)을 끼워 읽는다.
 // 판 7 (2026-11-19): 판 6 과 같고 EnvHostCfg 에 EnvCfg::rec_win(복구 막힘 판정 창, 걸음) 칸. 판 6 이하는 그 칸에 0 (= 결정 주기 — 그때 동작)을 끼워 읽는다.
-// 판 6 (2026-11-18 — 11-19): 판 5 와 같고 EnvHostCfg 에서 EnvCfg::finish_declare(판단 모델 끝 선언) · max_delay(관측 지연) · n_dir · n_dist · dist · goal_margin
+// 판 6 (2026-11-18 — 11-19): 판 5 와 같고 EnvHostCfg 에서 EnvCfg::finish_declare(위층 끝 선언 — 그만둠) · max_delay(관측 지연) · n_dir · n_dist · dist · goal_margin
 //   (목표점 행동) 칸이 빠짐 — 그만둔 RL 관측·옛 실험 길을 지우며. 옛 판(1~5)은 판 5 꼴로 맞춘 뒤 그 자리(kV5Gone)를 빼 읽는다 (그 칸들은 다시 돌리기에 안 쓰임).
 // 판 5 (2026-11-17): 판 4 와 같고 EnvHostCfg 에 EnvCfg::face_tol·face_w_min(LowCmd::face 로 돌아 서기) 칸. 판 4 이하는 그 칸에 0 (그때는 face 를 안 씀).
 // 판 4 (2026-11-17): 판 3 과 같고 EnvHostCfg 에 EnvCfg::cam_lw·cam_lh(깊이 층 전용 격자) 칸, 사건 'L' (층 전용 깊이 바이트 cam_lw × cam_lh — 'D' 바로 뒤, 격자가 있을 때만).
@@ -14,7 +14,7 @@
 // 판 3 (2026-11-17): 판 2 와 같고 EnvHostCfg 에 EnvCfg::cam_every(깊이 층 걸음마다 갱신) 칸이 더해짐. 판 2 녹화는 그 칸에 0 (= 그때 동작)을 끼워 읽는다.
 // 판 2 (2026-11-17): 머리 = 매직 "LOWN" · 판 번호 2 · 구조체 크기(EnvHostCfg · Proprio · Window) · EnvHostCfg 바이트. 그 뒤 사건(한 바이트 종류 + 몸):
 //   'R' 리셋 (x0 y0 th0 · Proprio · fov · Window)   'S' 걸음 (Proprio · 빔 수 · 거리 · 세기 수 · 세기 · angle_min angle_increment time_increment x y th w n_rev scan_time)
-//   'D' 깊이 바이트 (DEPTH_SIZE)   'A' 낸 명령 v w · 그때 아래층 목적지 (세계 x y, 없으면 NaN — 판단 모델 위층처럼 다시 못 내는 목표를 남김)
+//   'D' 깊이 바이트 (DEPTH_SIZE)   'A' 낸 명령 v w · 그때 아래층 목적지 (세계 x y, 없으면 NaN — 다시 돌릴 때 목표를 견주려고 남김)
 //   — 읽는 쪽은 여기서 set_slot · low_prepare · low_act 를 부르고 견줌
 //   EnvHostCfg 를 바이트 그대로 담으므로 그 구조체를 바꾸면 판 번호를 올리고, 옛 판을 새 구조체로 옮기는 길을 Reader 에 더한다.
 // 판 1 (— 2026-11-17, 판 번호 칸 없음 — 머리 둘째 칸이 EnvHostCfg 크기): 그만둔 아래층 정책 관측 'O' · 정책 목표 'G' 사건과 'A' 의 정책 출력 3 칸이 더 있다.

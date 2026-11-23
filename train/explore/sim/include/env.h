@@ -1261,7 +1261,7 @@ DEV void finish_step(const EnvBatch& b, EnvState& e, int env, int new_wall, int 
       }
   }
   low_finish(b, e, env);   // 아래층 계측: 걸음 거리 · 통과 · 정체 (끄면 아무것도 안 함)
-  // 판 끝: 닿음 > 닫힘(성공) > 진행 없음 > 끊김. 닿음은 센서(contact.h). (판단 모델의 끝 선언 — 끝 코드 4 — 은 2026-11-18 지움)
+  // 판 끝: 닿음 > 닫힘(성공) > 진행 없음 > 끊김. 닿음은 센서(contact.h). (옛 이른 끝 선언 — 끝 코드 4 — 은 2026-11-18 지움)
   // con_end = 0 (진단)이면 닿아도 안 끝냄 — 정답 충돌은 물리가 몸통을 멈출 뿐
   if (e.halt) e.done = 0;   // 판 끝 뒤 멈춤 (end_hold): 더 판정 안 함
   else if (e.contact && c.con_end) e.done = mdp::cur::kCollision;   // 닿음 (센서) — 사람인지는 모름

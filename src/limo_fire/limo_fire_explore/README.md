@@ -7,7 +7,7 @@
 
 | 노드 | 무엇 | 켜기 |
 |---|---|---|
-| `explorer` | 위층 판단 모델 + 아래층 A* 경로 추종 (아래 "합친 탐사") — 시뮬과 같은 코드 | 멈춘 채 뜸 → 버튼 (리모컨 오토일 때만) |
+| `explorer` | 위층 규칙(프론티어 후보 0 번) + 아래층 A* 경로 추종 (아래 "합친 탐사") — 시뮬과 같은 코드 | 멈춘 채 뜸 → 버튼 (리모컨 오토일 때만) |
 
 탐사 강화학습(RL 정책 노드 `explore_rl`, 아래층 RL 정책 `lower:=rl`)은 2026-11-16 에 그만두고 [archive/rl](../../../archive/rl/README.md) 로 옮겼다
 (실물에서 시뮬과의 격차가 컸고, A* 경로 추종 아래층이 훨씬 빠르고 잘 됐다). 그때의 이 README 는 `archive/rl/src/limo_fire/limo_fire_explore/README.md`.
@@ -88,38 +88,35 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
   2 차는 판마다 2/9 · 7/9 · 9/9 (2/9 판은 멈춰 선 로봇에 걷는 사람이 걸어 들어와 닿음 감지로 멈춘 뒤 다음 목표들이 곧바로 닿음으로 끝남 — 시뮬 사람은 안 비킴).
   막다른 칸·구석은 두 판에서 모두 들어갔다 나옴. 문 앞 0.60 m 대각 틈은 3 판 중 2 판 지남. **Nav2(22/27)에 못 미쳐 기본값은 Nav2 그대로**.
 
-## 합친 탐사 (`explorer` — 위층 판단 모델 + 아래층 A*, 2026-11-16)
+## 합친 탐사 (`explorer` — 위층 규칙 + 아래층 A*, 2026-11-16)
 
-> **확정 구성 (2026-11-16 실물 시험):** 위층 판단 모델 + 아래층 A* 경로 추종(규칙 추종기 — 유일한 아래층). 노드에는 이 위층 하나만 있다 —
-> 기준선 위층(cand · fuel · slot0)은 2026-11-18 노드에서 빼고 시뮬 도구(`low_explore_check --upper …` · `combine_run`)에만 남겼다.
-> 같은 날 실물에서 fuel+RL · 가까운 후보+RL · 판단 모델+RL · 판단 모델+A* 를 돌려 판단 모델+A* 가 가장 잘 됐다(녹화 `~/limo_bags/1116_*`).
-> 실행: ① 로봇 page cache 비우기(`sync && echo 3 | sudo -n tee /proc/sys/vm/drop_caches` — Orin GPU 메모리 확보) → ② 아래 "판단 모델" 절의 llama-server →
-> ③ `robot.launch.xml` → ④ `ros2 launch limo_fire_explore app.launch.xml stack:=true rviz:=true dry_run:=false [perception:=true]` → 리모컨 SWB 위 + 패널 버튼. 멈춤은 SWB 내림.
+> **구성:** 위층 규칙(`scripts/cand_view.h` 후보 0 번 = 점수 1 등, 지금 목표 붙듦 — `Ctl::cand_pick`) + 아래층 A* 경로 추종(규칙 추종기 — 유일한 아래층).
+> 노드에는 이 위층 하나만 있다 — 기준선 위층(fuel · slot0)은 2026-11-18 노드에서 빼고 시뮬 도구(`low_explore_check --upper …` · `combine_run`)에만 남겼다.
+> 위층 언어 모델(로봇 안 서버에 묻던 것)은 2026-11-23 에 지웠다 — 쓰지 않는다. 그때 코드는 이 커밋 전 이력에.
+> 실행: ① `robot.launch.xml` → ② `ros2 launch limo_fire_explore app.launch.xml stack:=true rviz:=true dry_run:=false [perception:=true]` → 리모컨 SWB 위 + 패널 버튼. 멈춤은 SWB 내림.
 
 **한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 우리 노드 전부(`/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`)를
 컨테이너 `/app` 하나(`component_container` — 실행기 스레드 하나)에 올린다. 그 스레드가 차례로: 영상을 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 물체 지도에 → `/scan` 한 장마다 걸음 하나
-(`on_scan_tf`: 감각 `sense` → 깊이 `read_depth` → 위층 `decide` → A* 추종 → `publish_cmd`). 오래 걸리는 것(GPU · 판단 모델 HTTP · TF)은 모두 묻기만 하고 기다리지 않는다.
+(`on_scan_tf`: 감각 `sense` → 깊이 `read_depth` → 위층 `decide` → A* 추종 → `publish_cmd`). 오래 걸리는 것(GPU · TF)은 모두 묻기만 하고 기다리지 않는다.
 프로세스·스레드·토픽 표는 [docs/runtime_io.md](../../../docs/runtime_io.md).
 
-시뮬(`low_explore_check` · `combine_run`)과 **같은 코드·같은 값**으로 로봇이 탐사한다. 위층이 로봇이 쌓은 지도에서 목표를 고르고(결정 차례 1 s — 판단 모델은 그중 사건 때만 묻는다), 아래층 규칙 추종기(로봇 지도 A* `plan_ref.h` + 경로 추종 `path_step_*` — `RobotEnv::low_act` 계층형 가지)가 0.1 s 마다 `/cmd_vel` 을 낸다.
+시뮬(`low_explore_check` · `combine_run`)과 **같은 코드·같은 값**으로 로봇이 탐사한다. 위층이 로봇이 쌓은 지도에서 목표를 고르고(결정 차례 1 s), 아래층 규칙 추종기(로봇 지도 A* `plan_ref.h` + 경로 추종 `path_step_*` — `RobotEnv::low_act` 계층형 가지)가 0.1 s 마다 `/cmd_vel` 을 낸다.
 Nav2 는 쓰지 않는다. Cartographer 는 지도 자세(TF `map → base_link`)만 준다. 관측 설정은 `train/explore/sim/config/env.yaml` 그대로.
 
 | 차례 | 실물 노드 | 시뮬 (`train/explore/sim/tools/low_explore_check` · `scripts/combine_run`) |
 |---|---|---|
 | 설정 | `RobotEnv` 합친 탐사 모드 — 목표는 위층, 탐사 판 끝 규칙, 막힘은 신호만 | `low_rl 1` · `low_explore 1` |
 | 결정 때 | 걸음 % 10 == 0 또는 다시 결정 | 같음 |
-| 위층 판단 모델 | 판단 모델(d1-3B, zero-shot)이 `scripts/cand_view.h` 후보 앞 6 개 중 고름 — `scripts/low_decider.h` (요청: 지도 사진 + 후보 글). 사건 때만(`decider_mode: event` — 목표에 1 m 다가감 · 목표 실패 · 후보 크게 바뀜 · 10 s 최대 간격) 비동기로 묻고, 기다리는 동안 지금 목표로 몰며, 답이 오면(그 후보가 아직 있으면) 바꿈. 목표가 죽으면(판 처음·켠 직후 포함) 바로 묻고 답을 (걸음으로 잰 답 지연 이동 평균 + `decider_hold_extra` 0.5 s)까지 기다림 — 그 사이 아래층은 지금 명령 그대로(목표 없으면 제자리), 그래도 안 오면 규칙(cand_pick)이 대신. 남은 길이 답 지연 + `decider_ask_lead_s` 안에 끝날 듯하면 미리 물음. 지시(`/explore/instruction`)가 바뀌면 다음 결정 차례에 바로 물음("new instruction"), 옛 지시 요청의 답은 버림. 둘 다 −1 이면 옛 동작(요청 바이트 같음). `decider_timeout`(8 s) 넘은 답은 버림. 정해진 주기로 묻기(periodic)는 시뮬 비교에서 덮음이 같아 노드에서 뺐다(시뮬 `--dec-mode periodic` 은 남음) | `low_explore_check --upper decider` |
-| 대신 고르는 규칙 | 답을 기다리다 시간이 넘거나 답이 잇따라 틀리면 `cand_view.h` 0 번 후보, 지금 목표 번호가 있으면 붙듦(`Ctl::cand_pick`). `decider: false`(`app.launch.xml decider:=false` — 판단 모델 서버를 안 띄울 때)면 늘 이 규칙: 결정 차례마다 `Ctl::decide`, 판단 모델 요청·입력 지도를 안 만들고 지시(`/explore/goal`)를 안 받음 | `low_explore_check --upper cand` |
+| 위층 규칙 | 결정 차례마다 `Ctl::decide` → 후보(`scripts/cand_view.h`) 만들기 → 0 번 후보(점수 1 등), 지금 목표 번호가 있으면 붙듦(`Ctl::cand_pick`) | `low_explore_check --upper cand` |
 | 아래층 | 규칙 추종기: 고른 후보의 서는 자리까지 A* 경로를 짜 따라감, 막히면 복구(물러나기·목표 포기 — `hier_path.h`) | 같은 함수 |
 | 목표 없음 | 규칙 추종기의 제자리 회전 | 같음 |
 | 다시 결정 | 통과 · 경로 끝 밖 · 경로 없음 · 막힘 신호 → 경로 끝 밖·없음·막힘은 그 칸 0.5 m 를 10 s 피함 | 같음 |
 | 끝 | 지도 닫힘 + 지도 진척 없음 10 s (성공) · 진척 없음 · 시간 → 명령 0, `/explore/done` true | `finish_step` |
 
 위층 결정·목표 넘기기는 `train/explore/scripts/low_explore_ctl.h` 하나를 노드와 확인 도구가 같이 쓴다.
-launch 인자는 `dry_run` · `record` · `decider`(판단 모델 씀 · false = 규칙만) 등뿐이고, 나머지 값(`camera_layer` · `contact_resume_s` · `decider_max_cands` …)은
-`config/explorer.yaml` 에서 바꾼다. 2026-11-17 에 실물에서 안 쓰던 값(`decider_mode`·`decider_period`·`decider_input`·`decider_prompt`·`decider_cand`(옛 hier 8 칸 후보)·
-`decider_cam`·`cam_base_h`·`color_topic`(카메라 키프레임 기억)·`close_lidar`·`slot_vp`·`obs_all`·`frontier_cache`·`frontier_check_every`)과 `~/goto`·`~/goto_face` 를,
-2026-11-18 에 기준선 위층(`upper`·`fuel_*`)을 지웠다 —
+launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer` · `contact_resume_s` …)은
+`config/explorer.yaml` 에서 바꾼다. 2026-11-17 에 실물에서 안 쓰던 값(`cam_base_h`·`color_topic`(카메라 키프레임 기억)·`close_lidar`·`slot_vp`·`obs_all`·`frontier_cache`·`frontier_check_every`)과 `~/goto`·`~/goto_face` 를,
+2026-11-18 에 기준선 위층(`upper`·`fuel_*`)을, 2026-11-23 에 위층 언어 모델 값 전부와 그것만 쓰던 사람 따라가기(`follow_*`) · 물체 후보 감독(`goto_*` · `instruction_limit_s`)을 지웠다 —
 시뮬 비교·점검 쪽 옵션은 `low_explore_check` 에 남아 있다.
 
 **멈춤 조건 (명령을 0 으로)**
@@ -134,17 +131,14 @@ launch 인자는 `dry_run` · `record` · `decider`(판단 모델 씀 · false =
 
 - `dry_run:=true`(기본): `/cmd_vel` 발행자를 아예 안 만들고 같은 명령을 `/explore/cmd_debug`(TwistStamped)에만. dry run 에서는 닿음의 "멈춤" 신호(명령 대비 바퀴 정지)를 뺀다 — 명령이 안 나가 늘 참.
 - `max_speed`: 기본 = 시뮬 한도(자르지 않음). 토픽: `/explore/state`(idle · running · paused · done) · `/explore/status`(한 줄 — 까닭·리모컨·목표·명령·시간) · `/explore/done` · `/explore/goal`(지시 글) · `/explore/goal_status`.
-  `debug:=true`(`app.launch.xml` 은 `rviz:=true` 면 켬)일 때만 RViz 표시 토픽 `/explore/goal_marker` · `/explore/candidates` · `/explore/candidates_text` · `/explore/decider_image`, `cmd_debug` 는 dry run 이거나 debug 일 때.
-  `/explore/decider_image`(판단 모델에 보낸 지도 그림)는 `decider: true` 일 때만 만들고, 서버가 한 번이라도 답한 뒤부터 낸다(서버가 없으면 빈 회색 판도 안 냄).
-  운용 화면의 "판단 모델 입력 지도" 표시는 기본 꺼짐 — 판단 모델을 쓸 때 RViz Displays 에서 켠다.
-- `/explore/candidates` (MarkerArray, map 틀, 결정마다): 새 후보(`train/explore/scripts/cand_view.h`)마다 구(서는 자리)·글(판단 모델 글자 · 안정 번호 · 예상 넓이/시간)·덩어리 대표 칸까지 선·덩어리 프론티어 칸, 색 초록 보통 · 파랑 지금 목표 · 주황 실패 기억 · 회색 쉬는 덩어리, 로봇 자취(60 s), 판단 모델 답 수·마지막 답 시간. 운용 화면 `limo_fire.rviz` 의 Candidates 표시.
+  `debug:=true`(`app.launch.xml` 은 `rviz:=true` 면 켬)일 때만 RViz 표시 토픽 `/explore/goal_marker` · `/explore/candidates` · `/explore/candidates_text`, `cmd_debug` 는 dry run 이거나 debug 일 때.
+- `/explore/candidates` (MarkerArray, map 틀, 결정마다): 새 후보(`train/explore/scripts/cand_view.h`)마다 구(서는 자리)·글(글자 · 안정 번호 · 예상 넓이/시간)·덩어리 대표 칸까지 선·덩어리 프론티어 칸, 색 초록 보통 · 파랑 지금 목표 · 주황 실패 기억 · 회색 쉬는 덩어리, 로봇 자취(60 s). 운용 화면 `limo_fire.rviz` 의 Candidates 표시.
 - RViz 탐사 패널: 고르기에서 "합친 탐사 (/explore)". `paused` 면 상세 줄에 까닭.
 - 리모컨 칸 확인: 녹화 `1103_M_drive3`(리모컨으로 몬 것)의 `/rc_state` buttons 는 모두 `[3, 1, 3, 3]`, `1104_M_cmd_mix`(ROS 명령으로 몬 것)는 모두 `[3, 2, 3, 3]`.
 
 | 확인 (이 PC, 2026-11-16) | 결과 |
 |---|---|
-| `train/explore/sim/tools/low_explore_check` — CPU 시뮬과 `RobotEnv` 가 각자 위층 결정, 시뮬 라이다 장·감각·깊이를 `RobotEnv` 에 넣고 걸음마다 비교 | bookstore · small-house, 씨앗 1~3, 사람 0 · 2, 800~2500 걸음: 위층 명령 · 준비 뒤 경로(목표 칸 · 경로 점) · 명령 · 판 끝 **비트 같음** (목표 없는 걸음 포함). 위층 slot0 · fuel · cand · 판단 모델(가짜 응답기) 모두. `--node-obs` 면 실물 쪽을 노드와 같은 관측 설정으로 |
-| `low_explore_check … --upper decider [--dec-latency 2.6] [--dec-mode event] [--dec-max 6] [--dec-match 1.5] [--dec-url http://…]` — 판단 모델 위층(`scripts/low_decider.h`)을 가짜 응답기(본문 해시로 글자, 지연 뒤 걸음에 답)로 두 쪽이 같이; `--dec-url` 이면 진짜 llama-server 답을 지연 걸음 뒤에 (시뮬로 평가) | bookstore · small-house, 씨앗 1~3, 사람 0 · 2, 지연 0 · 2.6 · 7.5 s, 1200~2500 걸음: 요청 본문 · 위층 명령 · 아래층 관측 · 명령 · 판 끝 **비트 같음**. 답의 후보 칸 맞춤 반경 0.5 m 면 답의 40 ~ 55 % 를 버려 기본 1.5 m (버림 10 ~ 25 %) |
+| `train/explore/sim/tools/low_explore_check` — CPU 시뮬과 `RobotEnv` 가 각자 위층 결정, 시뮬 라이다 장·감각·깊이를 `RobotEnv` 에 넣고 걸음마다 비교 | bookstore · small-house, 씨앗 1~3, 사람 0 · 2, 800~2500 걸음: 위층 명령 · 준비 뒤 경로(목표 칸 · 경로 점) · 명령 · 판 끝 **비트 같음** (목표 없는 걸음 포함). 위층 slot0 · fuel · cand 모두. `--node-obs` 면 실물 쪽을 노드와 같은 관측 설정으로 |
 | `train/explore/sim/tools/low_explore_replay` — 노드 녹화(`record:=`)를 `RobotEnv` + 위층만으로 다시 돌려 결정마다 까닭(주기·통과·경로 없음·막힘)·목표·뜀·목표 없음 까닭·닫힘을 적음, 지도 그림(`--pgm`) | 그때 설정(`--fuel-hyst 0 --fuel-vp-min 0 --fuel-vp-clear 0`)으로 `1116_fuel_rl_1` 659 / 659 · `1116_slot0_1`(`--upper slot0`) 86 / 86 관측 비트 같음 (531e7fc 위). 녹화 꼴은 판 4(`sim/tools/low_node_rec.h`), 옛 판 1~3 도 읽지만 그 뒤 위층·깊이 층이 바뀌어 1116 녹화의 명령은 지금 코드와 다름 |
 | 녹화 `1104_M_cmd_mix` (깊이 정렬) 에 `explore.launch.xml` dry run (`map_frame:=odom`, `use_sim_time:=true`, 그때 위층 fuel + 아래층 RL) | 발행자에 `/cmd_vel` 없음. 켬 뒤 결정 141 · 통과 24. x86 한 코어: 걸음 7.3 · 관측 2.1 · 위층 평균 12 ms (최대 22) — 그 뒤(2026-11-17, 한 스레드 · 안 쓰는 관측 끔) `1116_fuel_rl_1` dry run 걸음 5.53 · 위층 8.9 ms |
 | 리모컨 (녹화 대신 손으로 낸 `/rc_state`) | 수동(1) → paused · 다시 오토(2) → 그대로 paused · `/explore/enable` → running · 안 옴 → paused · 안 오는데 `/explore/enable` → 거절 |
@@ -153,7 +147,7 @@ launch 인자는 `dry_run` · `record` · `decider`(판단 모델 씀 · false =
 
 ### 실행 (로봇)
 
-`WS` = 이 저장소를 받은 워크스페이스 (예: `export WS=$HOME/limo_fire_ws`). 판단 모델 서버는 아래 "위층 판단 모델 띄우기" 로 먼저 띄운다.
+`WS` = 이 저장소를 받은 워크스페이스 (예: `export WS=$HOME/limo_fire_ws`).
 
 ```bash
 # 빌드 (한 번)
@@ -192,59 +186,21 @@ ros2 topic echo /explore/done            # true 면 끝 (지도 닫힘)
 
 `app.launch.xml perception:=true` 면 YOLO 분할 + 물체 지도(limo_fire_perception)가 같은 프로세스 `/app` 에 같이 뜬다. 지시는 explorer 가 직접 받는다.
 
-**판단 모델을 안 쓸 때(`decider: false`, 실물·시뮬 기본)** — 규칙으로 바로 감 (`include/limo_fire_explore/object_pick.h`, 저장 지도 `object_goto` 와 같은 코드):
+규칙으로 바로 감 (`include/limo_fire_explore/object_pick.h`, 저장 지도 `object_goto` 와 같은 코드 — 시험 `test/test_object_pick.cpp`):
 글에 물체 이름(`fire-1` · `fire_extinguisher-2` — `/perception/objects` 의 id)이 있으면 그 물체, 아니면 클래스 낱말(`goal_class_words` "소화기=fire_extinguisher" 꼴 · 클래스 이름 그대로)로
 가장 가까운 그 물체 → 설 자리(`stand_dist`~`stand_dist + stand_band` 고리, `robot_radius` 안 빈 칸, 로봇에서 이어지는 칸, 물체를 봄) → 이 노드의 주행 목표 서버에 목표로 냄
 (주행 목표와 같은 A* + 지역 계획기 · 도착 판정). 탐사가 꺼져 있거나 끝났어도 바로 가고, 닿으면 멈춤. `/explore/goal_status`: "가는 중: fire-1 (이름) 앞 (x, y)" → "도착: fire-1 앞" ·
-"못 감: 까닭". 빈 글 = 하던 가기 취소. 확인 (2026-11-23, Webots `limo_fire_world` + 시뮬 정답 탐지 물체 지도): 탐사가 끝난 상태에서 "fire-2 로 가" → 1.7 s 뒤 출발(그 사이 회전 0°), 8 s 에 도착.
+"못 감: 까닭"(물체 이름·종류를 못 알아봄 · 물체 지도에 아직 없음 · 설 자리 없음 · 주행 목표 거절 등). 빈 글 = 하던 가기 취소. 확인 (2026-11-23, Webots `limo_fire_world` + 시뮬 정답 탐지 물체 지도): 탐사가 끝난 상태에서 "fire-2 로 가" → 1.7 s 뒤 출발(그 사이 회전 0°), 8 s 에 도착.
 
 ```bash
-ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '앉을 수 있는 곳으로 가'}"   # 아무 글 (한글 · 영어). 빈 글 = 지시 지움
-ros2 topic echo /explore/goal_status        # 푼 클래스 · 고른 물체 · 가는 중 · 도착
+ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '소화기로 가'}"   # 물체 이름(fire-1) · 클래스 낱말 · 클래스 이름. 빈 글 = 지시 지움
+ros2 topic echo /explore/goal_status        # 고른 물체 · 가는 중 · 도착 · 못 감
 ```
 
-- 판단 모델이 물체 후보를 고르면 `explorer` 이 그 설 자리로 같은 A* 아래층으로 가고, `goto_arrive_m`(0.4 m) 안에 들면 물체 쪽으로 제자리에서 돌아(남은 각 < `goto_face_tol` 0.15 rad 또는 5 s)
-  "도착" 을 알리고 멈춘다 (기본 `goto_resume: false`, true 면 탐사를 이어 감). 가는 동안은 탐사 끝 판정을 하지 않는다.
-- RViz: `/explore/candidates_text` 끝 줄(지시 · 마지막 진행) · `/explore/candidates` 의 물체 후보 글자.
-- **지시 클래스도 판단 모델이 고름** (`include/limo_fire_explore/class_ask.h`): 지시를 받으면 explorer 가 판단 모델(`decider_url`)에 choice 질문을 한 번 보낸다 —
-  "이 지시가 가리키는 탐지기 클래스는?" 선택지 = 인식 설정의 `class_names` 전체(`class_files`, app.launch.xml 은 `perception_config` — 지금 물체 지도에 있는 것만이 아님) + `none`.
-  답을 기다리는 동안은 지시 없는 탐사 그대로, 답이 오면(none · 실패 · `decider_timeout` 이면 클래스 없음) 그 클래스를 힌트(`class_hint`)로, 지시 글을 위층에 넘긴다. 진행은 `/explore/goal_status`.
-- **판단 모델이 고름**: 무엇을 할지는 판단 모델이 지시 글을 그대로 보고 고른다. 지시가 있으면 요청 후보 목록 앞 `decider_obj_max`(3) 칸에
-  물체 지도의 **힌트 클래스** 물체 설 자리가 물체 후보(`kind: object` — `object` 클래스 · `oid` 지도 번호 · `len` 길 m · `bear` · `dist` 직선 m · `seen_s` · `vis` 지금 보임)로 들어가
-  프론티어 후보와 섞인다. 칸보다 많으면 길 거리 순으로 고르게 벌려(가장 가까운 것·가장 먼 것 늘 포함 — "가장 먼 의자" 같은 지시).
-  힌트 클래스가 아닌 물체로는 칸을 채우지 않는다(`decider_obj_fill: false` — 판단 모델이 첫 물체 글자로 쏠려 엉뚱한 물체로 가지 않게). 클래스가 없으면 물체 칸은 비고 프론티어만.
-  글에는 지시 원문(`instruction`) · 힌트(`class_hint`) · 아는 물체 10 개(`known_objects`: "chair-3 chair 4.1 m front-left seen 2 s visible") · 후보 종류 설명(`candidate_kinds`)이 들어가고
-  질문은 "지시를 가장 잘 따르는 후보 (탐사 지시거나 후보에 없으면 가장 빨리 지도를 넓히는 곳)". 지시가 바뀌면 하던 물체로 가기를 그만두고 바로 다시 묻는다.
-  설 자리는 이번 결정의 후보 뽑기 BFS(계획 몸통 반경 · 깊이 층 — 프론티어 후보와 같은 잣대)가 닿은 칸 중 물체에 가까운 0.6~1.2 m 고리부터. 오래(600 s) 안 본 물체는 뺀다.
-  지도 그림에서 물체 후보는 하늘색 네모, 프론티어 후보는 노란 점. 판단 모델이 물체 후보를 고르면 그 설 자리로 가서 물체를 바라보고 멈춘다. RViz /explore/candidates 에 물체 후보 글자(ns cand_obj).
-  지시가 없으면 요청 본문은 예전과 바이트까지 같다(`decider_obj_always: false` 기본 — 켜면 지시 없어도 물체 후보). 확인: `low_explore_check --dec-instr 글 --dec-class-hint 클래스 --dec-obj 클래스,x,y`
-  (·`--dec-obj-always`, 클래스 묻기까지는 `--class-file 인식설정.yaml [--cls-fake 답 | --dec-url …]`) 로 시뮬 == 실물 비트, 지시 없을 때 요청(DEC_BODY_LOG 걸음·본문 해시) 앞 커밋과 같음.
-  지시가 있으면 프론티어 후보는 `decider_front_max_instr`(3) 개까지 (이름 물체 ≤ 3 + 프론티어 ≤ 3).
-- **사람 따라가기** (`scripts/obj_follow.h` — 노드와 시뮬이 같은 코드): 지시가 있을 때 지금 보이는(`decider_vis_s`) `follow_classes`(person) 물체는 `kind: follow` 후보로도 들어간다.
-  판단 모델이 고르면 노드가 목표를 쥔다: 같은 사람을 지도 번호로, 없으면 예측 자리 둘레 문(`follow_gate` + 못 본 시간 × `follow_gate_v`, 3 m 까지) 안 가장 가까운 사람으로 잡고,
-  사람에서 `follow_dist`(1.0 m) 떨어진 로봇 쪽 자리(둘레 `follow_clear` 빈 칸, `follow_stop` 이상)를 `follow_replan_s` 마다 다시 세되 `follow_hyst` 안이면 그대로(떨림 없음),
-  아래층은 같은 A* 추종기에 속도 한도 `follow_max_speed`(0.6 m/s — `LowCmd::vmax`). 가까우면(≤ dist + hyst, `follow_stop` 안) 서서 사람 쪽으로 돈다(`LowCmd::face`).
-  `follow_lost_s` 넘게 못 보면 마지막 목표까지 간 뒤 사람이 가던 쪽으로 `follow_search_w` 로 돌며 찾고, `follow_search_s` 넘으면 멈추고 "놓침" 을 알린다.
-  사람이 `follow_reask_m` 넘게 옮기면 판단 모델에 다시 묻고(그 사이 따라가기는 계속), 답이 탐사 자리면 따라가기를 끝낸다. 새 지시·지시 지움도 끝. RViz /explore/candidates ns follow (주황 원기둥 + 모드·거리).
-  시뮬 확인: `low_explore_check --upper decider --people 3 --follow --dec-fake follow --dec-instr "사람 따라가"` (시뮬 사람을 카메라 화각 66.4°·5 m·지도 가림으로 본 것만 사람 목록에) —
-  두 쪽 따라가기 명령·경로 비트 같음, 따라간 거리·모드·놓침·사람 닿음을 `FOLLOW` 줄로.
+### 실패 상황
 
-### 실패 상황 표 (판단 모델 · 지시 · 따라가기)
-
-정상 길만이 아니라 실패를 먼저 보고 짰다. 지시 일 감독은 `scripts/task_sup.h`, 따라가기는 `scripts/obj_follow.h`, 판단 모델 답 처리는 `scripts/low_decider.h` — 노드와 시뮬이 같은 코드.
-시뮬 확인은 `low_explore_check --upper decider --node-obs --dec-instr "의자로 가" --dec-class-hint chair --dec-obj … --goto` 에 아래 주입을 더해 bookstore · small-house × 씨앗 1 · 2 (1200 걸음),
-모든 판 시뮬 == 실물 비트 (2026-11-17, 결과는 GOTO · DECSRC · FOLLOW 줄).
-
-| 상황 | 하는 일 | 시뮬 주입 · 결과 |
+| 상황 | 하는 일 | 확인 |
 |---|---|---|
-| 판단 모델 서버 꺼짐 | 답 실패가 `fail_max`(3) 번 잇따르면 기다리지 않고 규칙이 바로 대신 — 지시 · 힌트 클래스 물체에 갈 수 있으면 가장 가까운 그 물체로, 아니면 탐사 규칙. 요청은 사건 때 계속 보내 살아나면 다시 판단 모델로. /explore/status 에 실패 수 | `--dec-fake down`: 4 판 모두 규칙이 지시 물체로 가 닿음, 지시 없을 때도 탐사 이어 감(멈춤 없음) |
-| 답이 느림 (8 s 넘음) | 늦은 답은 버리고 같은 길 | `--dec-latency 9`: 4 판 중 3 판 닿음, 1 판은 못 감 1 번 뒤 닿음 |
-| 답 꼴이 틀림 · 없는 글자 | 바로 다시 물음(잇따라 3 번까지), 그 뒤 위와 같이 규칙 | `--dec-fake garbled` · `oor`: 8 판 중 6 판 닿음, 2 판(bookstore 씨앗 1 — 그 장면에서 갈 수 없는 의자 자리)은 못 감 3 번 뒤 포기 |
-| 답의 후보가 사라짐 · 옮김 | 옛 자리로 안 가고 다시 물음 ("chosen candidate is gone" · 물체는 지도에서 빠지거나 1 m 넘게 옮겼으면 "chosen object is gone or moved") | `--obj-move 15,3,0`: 4 판 모두 다시 물은 뒤 닿음 |
-| 설 자리에 못 감 (막힘 · 경로 없음) | `goto_stall_s` 동안 `goto_stall_m` 더 못 다가가거나 경로 없음 `goto_nopath_s` → 못 감: 뒤로 물러나지 않고 그 물체를 `goto_fail_ttl_s` 빼고 다시 물음, 한 지시에서 `goto_max_fail` 번이면 멈추고 "못 감" | `--goto-stall-s 1`: 3 판 못 감 3 번 → 포기, 1 판은 닿음 |
-| 지시한 물체가 끝내 없음 | 탐사하며 찾고 `instruction_limit_s` 넘으면 멈추고 "못 찾음". 다 탐사("대충 다 앎")했는데 지시가 남으면 판을 끝내지 않고 물체 후보로 다시 묻고, 맞는 물체도 없으면 "못 찾음" | `--instr-limit 30 --dec-obj chair,60,60`: 4 판 모두 30 s 에 포기. 다 탐사한 경우는 노드에만 (시뮬 판 끝은 시뮬 규칙) |
-| 지시 바뀜 · 지움 | 따라가기 · 물체로 가기를 바로 끝내고 새 지시로 바로 물음 (옛 지시 요청의 답은 버림) | `--instr-at 12:탐사해` · `--instr-at 12:`: 8 판 비트 같음 |
-| 사람을 놓침 · 가림 · 여러 명 | 같은 사람만(지도 번호 → 예측 자리 문), `follow_lost_s` 넘으면 마지막 자리 앞까지 간 뒤 천천히 돌며 찾고 `follow_search_s` 넘으면 멈추고 "놓침" | `--people 3 --follow --dec-fake follow`: 따라간 판에서 최소 거리 0.98 m, 따라가는 중 사람 닿음 0, 놓쳐 포기 1 번씩(2 판) |
 | 리모컨 상태가 안 옴 | best effort 구독(RELIABLE 발행자와 맞음), 나이는 steady 시계, 발행자가 있는데 `rc_resubscribe_s` 못 받으면 구독을 새로 만듦, 켜기 거절 · /explore/status 에 나이 · 받은 수 · 발행자 수 | `colcon test --packages-select limo_fire_explore` (test_rc_watch: 다시 구독 판단 · RELIABLE/BEST_EFFORT 발행자 · 받는 노드 5 번 다시 만들기) |
 
 ### 깊이 카메라 층을 볼 것
@@ -264,7 +220,7 @@ ros2 topic echo /explore/goal_status        # 푼 클래스 · 고른 물체 · 
 - **노드가 스스로 잼**: 1 s 마다 깊이 영상 한 장의 바닥 점을 모아 숙임·높이를 맞추고(`train/explore/sim/include/cam_floor.h` — 녹화 도구와 같은 함수),
   설정과 `camera_pitch_check_deg`(1°) 넘게 다르면 경고 로그와 `/explore/status` 에 `깊이 카메라 숙임 실측 7.2° · 설정 5.2° …`. 켜기 전(idle)에도 잰다. 판단·명령은 안 바꾼다(설정 그대로 — 시뮬과 같은 값).
 - **녹화로 재기**: `low_explore_replay <녹화> --floor-fit` → 숙임·높이·잔차와, 그 바닥이 녹화 설정으로는 몇 cm 로 보이는지(3 cm 넘으면 층에 찍힘).
-  `--cam-pitch <rad>` 로 숙임만 바꿔 다시 돌리면 후보·닫힘이 어떻게 바뀌는지 본다 (`--upper cand` = 판단 모델이 없을 때의 노드와 같은 위층).
+  `--cam-pitch <rad>` 로 숙임만 바꿔 다시 돌리면 후보·닫힘이 어떻게 바뀌는지 본다 (`--upper cand` = 노드와 같은 위층).
 - 경고가 나면: 마운트를 고치거나 `--floor-fit` 값으로 env.yaml `camera_pitch` 를 고치고(analysis/calibration.yaml `depth_pitch` 에 맞춤·확인 녹화), 노드를 다시 빌드·실행.
 - 발사대(launcher_v5)는 카메라 시야에 없다: 축이 base_link 뒤 0.04 m · 총구가 앞 0.01 m 쯤이고 카메라는 앞 0.15 m 에서 앞을 봄. 녹화에서도 늘 같은 픽셀에 찍히는 점이 없다(`--depth-pix`).
 
@@ -288,7 +244,7 @@ ros2 topic echo /explore/goal_status        # 푼 클래스 · 고른 물체 · 
 
 ```bash
 ros2 run limo_fire_explore rec_to_bag app_1120_1839.rec out/          # → out/ep1 … (판마다), 깊이 합성 재현도 · 자세 float 일치를 적음
-ros2 launch limo_fire_explore app.launch.xml dry_run:=false require_rc:=false decider:=false record:=again.rec params_override:=p.yaml
+ros2 launch limo_fire_explore app.launch.xml dry_run:=false require_rc:=false record:=again.rec params_override:=p.yaml
 #   p.yaml: use_sim_time true · enabled true · env_rec <원 녹화> (그 녹화 머리의 설정으로) · con_mask/con_stall/con_acc −1 · cmd_vel_topic /rec_sink/cmd_vel
 ros2 bag play out/ep1 --clock 100
 ros2 run limo_fire_explore rec_diff app_1120_1839.rec again.rec --ep 1 --tsv steps.tsv   # 입력 · 명령이 걸음마다 같은지
@@ -298,22 +254,3 @@ ros2 run limo_fire_explore rec_diff app_1120_1839.rec again.rec --ep 1 --tsv ste
   `pose_smooth:=false` 면 노드 자세가 녹화와 float 까지 같음) · `/odom` · `/imu` · 깊이 16UC1 + camera_info (녹화에 원본이 없어 관측 'D' · 층 'L' 바이트에서 합성 —
   같은 다시 투영 함수로 되돌리면 녹화와 바이트가 같다). 시각은 걸음 간격(0.1 s)으로 다시 매김. `/tf_static` 은 안 담음 (노드는 안 씀 — 필요하면 `description.launch.xml use_sim_time:=true`).
 - 열린 고리: 명령이 녹화와 갈라지면 로봇은 녹화대로(안) 움직여 '멈춤' 닿음이 생긴다 — 그 뒤를 보려면 `dry_run:=true` (멈춤 비트를 뺌).
-
-### 위층 판단 모델 띄우기
-
-로봇 안에서 llama-server(판단 모델 d1-3B, `/v1/systemone` 이 있는 빌드)를 먼저 띄운다. `-lm dio` 를 꼭 준다: 기본(mmap)이면 모델 파일(2.9 GB)이 page cache 에 남은 채
-같은 내용을 GPU 버퍼로 또 잡아 Orin Nano 8 GB 에서 KV 캐시 할당이 실패한다(NvMap error 12 — Jetson 은 GPU 할당 때 page cache 를 못 비움). DirectIO 로 읽으면 page cache 를 안 거친다.
-이미 page cache 가 차 있으면(free 3 GB 아래) 한 번 비우고 띄운다 (`sync; echo 3 | sudo tee /proc/sys/vm/drop_caches`):
-
-```bash
-cd ~/decider_test && LLAMA_DECISION_IMAGES_LAST=1 nohup ./llama.cpp/build/bin/llama-server -m models/d1-3B-Q8_0.gguf --mmproj models/mmproj-d1-3B-Q8_0.gguf \
-  --host 127.0.0.1 --port 8171 -ngl 99 -c 4096 -np 1 -lm dio > server_dec.log 2>&1 &
-# 뜰 때까지 (모델 읽기 약 1 분): grep -m1 "listening" server_dec.log
-ros2 launch limo_fire_explore app.launch.xml [dry_run:=false] [rviz:=true]
-```
-
-서버는 `train/explore/upper_lora/patches/` 의 두 패치(판단 요청 checkpoint · 그림을 글 뒤로)를 넣은 빌드에 `LLAMA_DECISION_IMAGES_LAST=1` 로 띄운다 — 결정마다 같은 앞부분(템플릿 · 설명 글 · 힌트)을 다시 계산하지 않음. 미세조정 v1(LoRA)도 이 차례로 학습한다.
-요청 꼴 기본은 짧은 꼴(`decider_compact: true`, 지도 288 px, 결정 기록 4, 카메라 없음 — 카메라 키프레임 사진은 v1 학습에 없어 2026-11-17 지움): 로봇 Orin 에서 요청 하나 약 1.6 s(앞 요청 뒤) · 2.2 s(처음) — 예전 기본(긴 꼴 + 카메라 2 × 2)은 5.0–5.6 s (`upper_lora/README.md` "요청 꼴과 지연").
-사건 때만 묻고(event) 요청에 후보를 6 개까지 넣는다(`decider_max_cands: 6`) — 시뮬 위층 비교(`train/explore/upper_lora/README.md` "위층 비교")에서 가장 빨랐고, 라벨 굴리기(`dec_rollout`)·`low_explore_check --upper decider` 기본도 같은 값.
-상태는 `/explore/status` 끝에 "판단 모델: 보냄 · 답 (마지막 ms) · 시간 끝 · 실패 · 후보 안 맞음 · 규칙 대신". 서버가 없거나 답이 잇따라 틀리면 규칙(cand_pick)이 대신 고르며 계속 돈다 (멈추지 않음).
-요청 입력은 지도 사진 + 후보 글(시뮬 `--dec-input both`)로 고정 — 옛 시뮬 장면 카메라 그림(`combine_run --decider-input all`, 2026-11-18 지움)은 실물에 같은 것이 없었다.

@@ -6,7 +6,7 @@ GPU 학습 환경(C++/CUDA/Rust). ROS 패키지가 아니라 빌드에서 빠진
 |---|---|---|
 | `maps/` | 맵 변환기 `fmap` (Rust): HouseExpo·ProcTHOR·덕트호스 생성기 → 공통 점유 격자 `.fmap` + 소화기·비상구·화재 감지기 배치. 탐사·조준 공용 | 됨 |
 | `explore/sim/` | 탐사 — GPU 시뮬(CUDA): 실물 LIMO 녹화로 맞춘 구동·라이다·IMU·깊이, 확률 지도, 움직이는 사람, 보상, 로봇 중심 관측. CPU 참조판과 비트 동일 | 됨 |
-| `explore/mdp/` · `scripts/` · `upper_lora/` | 탐사 — 관측·판 끝(시뮬이 씀), 합친 탐사 측정(`combine_run`), 위층 판단 모델 LoRA ([구조](explore/README.md)) | 됨 — 강화학습(신경망·PPO·학습기)은 2026-11-16 에 그만둠 ([archive/rl](../archive/rl/README.md)) |
+| `explore/mdp/` · `scripts/` | 탐사 — 관측·판 끝(시뮬이 씀), 합친 탐사 측정(`combine_run`), 위층 규칙 ([구조](explore/README.md)) | 됨 — 강화학습(신경망·PPO·학습기)은 2026-11-16 에 그만둠 ([archive/rl](../archive/rl/README.md)) |
 | `detect/` | YOLO 탐지(불·연기·소화기·비상구·사람·문), C++/CUDA 학습기 | 할 일 |
 
 ## 맵 만들기

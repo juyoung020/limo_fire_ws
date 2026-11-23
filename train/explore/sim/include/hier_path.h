@@ -712,17 +712,13 @@ struct PathPre {
 };
 DEV float path_cs_r(const EnvCfg& c) { return dm::minf(c.path_cs_dist, c.path_r_out); }
 // LowCmd 덧값 (follow 1 일 때만 — 기본값이면 예전과 같음, low_task.h)
-DEV float path_vmax(const EnvBatch& b, int env) {
-  const float v = b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].vmax : 0.f;
-  return v > 0.f ? dm::minf(v, b.cfg.path_v) : b.cfg.path_v;
-}
 // 경로 끝 도착 허용 (LowCmd::goal_tol — 주행 목표가 작게 줌, 없으면 nav2 xy_goal_tolerance)
 DEV float path_goal_tol(const EnvBatch& b, int env) {
   const float t = b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].goal_tol : 0.f;
   return t > 0.f ? t : b.cfg.goal_tol;
 }
 DEV int path_face(const EnvBatch& b, int env) { return b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].face : -1; }
-// 목표 없음·도착 때 ω: face 칸이 있으면 그쪽으로 돌아 섬 (남은 각 < face_tol 이면 0, 아니면 2·각을 [face_w_min, rot_w] 로), 없으면 w_idle (0 = rot_w — 예전)
+// 목표 없음·도착 때 ω: face 칸이 있으면 그쪽으로 돌아 섬 (남은 각 < face_tol 이면 0, 아니면 2·각을 [face_w_min, rot_w] 로), 없으면 rot_w
 DEV float path_idle_w(const EnvBatch& b, const EnvState& e, int env) {
   const EnvCfg& c = b.cfg;
   const int f = path_face(b, env);
@@ -734,8 +730,7 @@ DEV float path_idle_w(const EnvBatch& b, const EnvState& e, int env) {
     const float w = dm::maxf(c.face_w_min, dm::minf(c.rot_w, 2.f * dm::absf(err)));
     return err > 0.f ? w : -w;
   }
-  const float wi = b.lowcmd && b.lowcmd[env].follow != 0 ? b.lowcmd[env].w_idle : 0.f;
-  return wi != 0.f ? wi : c.rot_w;
+  return c.rot_w;
 }
 // 추종기 한 번 (행동 주기 0.1 s, 스레드 하나): 웨이포인트 따라 (vc, ωc) — velocity_smoother 앞 명령. p_i(지금 구간)를 앞으로만 옮긴다
 DEV void path_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* wc_o, float* carrot_o = nullptr, const PathPre* pre = nullptr,
@@ -815,7 +810,7 @@ DEV void path_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float
     if (why) { why->kind = kWhyRot; why->bind = kLowFull; why->vc = 0.f; why->err = err; why->d_goal = d_goal; }
     return;
   }
-  const float pv = path_vmax(b, env);   // 속도 한도 (LowCmd::vmax — 사람 따라가기, 없으면 path_v)
+  const float pv = c.path_v;   // 속도 한도
   float vc = pv;
   const float ld = dm::maxf(c.min_lookahead, dm::minf(c.lookahead, d_car));
   float se, ce;

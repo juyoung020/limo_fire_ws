@@ -23,7 +23,7 @@
 
 | 부분 | 하는 일 |
 |---|---|
-| 대상 | 합친 탐사 `/explore/explorer` (위층 판단 모델 + 아래층 A* 경로 추종) — [limo_fire_explore](../limo_fire_explore/README.md) |
+| 대상 | 합친 탐사 `/explore/explorer` (위층 규칙 + 아래층 A* 경로 추종) — [limo_fire_explore](../limo_fire_explore/README.md) |
 | 버튼 **Auto explore OFF (누르면 시작)** / **ON (누르면 멈춤, 초록)** | `/explore/enable` (std_srvs/SetBool) 에 true / false. 끄면 로봇이 선다 |
 | 상태 | `running`(탐사 중) · `done`(끝 — 다시 누르면 처음부터) · `idle`(멈춤) · `paused`(리모컨·닿음) · `노드 없음`(서비스가 안 보임 — 버튼 꺼짐) |
 | 아래 회색 줄 | `…/status` 한 줄 (목표·프론티어 수·지도 넓이, 끝나면 걸린 시간) |

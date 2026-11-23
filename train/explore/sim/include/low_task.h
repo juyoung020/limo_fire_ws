@@ -57,10 +57,8 @@ struct PathWhy {
 struct LowCmd {
   int32_t target;    // 목표 칸 (cy · gw + cx, −1 없음) — follow 1 일 때만 봄
   int32_t follow;    // 0 보통 계층형 (target 은 안 봄 — 후보 번호 행동) · 1 목표 칸 target 을 규칙 추종기가 따라감
-  // 아래 셋은 follow 1 일 때만 봄 — 기본값이면 예전과 같음 (사람 따라가기 · 물체 보고 서기, scripts/obj_follow.h)
-  float vmax = 0.f;      // 추종기 속도 한도 (m/s, 0 = path_v 그대로)
+  // 아래 둘은 follow 1 일 때만 봄 — 기본값이면 예전과 같음 (주행 목표 서버: 닿으면 목표 쪽으로 돌아 섬 · 구석 붙기)
   int32_t face = -1;     // 목표가 없거나 닿았을 때 이 칸 쪽으로 제자리에서 돌아 섬 (−1 = 예전처럼 rot_w 로 돎)
-  float w_idle = 0.f;    // 목표 없을 때(face −1) 제자리 회전 ω (rad/s, 부호 = 방향, 0 = rot_w) — 놓친 사람을 천천히 둘러 찾기
   float goal_tol = 0.f;  // 경로 끝 도착 허용 (m, 0 = nav2 xy_goal_tolerance 그대로). 주행 목표는 작게 — 지역 계획기가 감속하며 끝까지 다가감 (구석 붙기)
 };
 

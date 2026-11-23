@@ -11,7 +11,10 @@ contact_boxes: [[3.9, -0.7, 9.4, 0.2], [3.9, 4.5, 9.4, 0.2], [-0.7, 1.9, 0.2, 5.
                 [0.15, 1.7, 0.8, 0.5], [1.0, 0.25, 0.03, 0.8]]
 contact_names: [wall_south, wall_north, wall_west, wall_east, divider_south, divider_north, cabinet, sofa, shelf, table_a, bed, alcove_west, alcove_east, obst_box, obst_low, obst_bench,
                 desk_hang, cable_30]
-# 얇은 전선 cable_10 (x 6.95, y −0.55 ~ 0.55, 지름 1 cm) 은 바닥 틈(24 mm)보다 얇아 넘어가도 되므로 닿음 상자에 안 넣음 — 넘어간 횟수는 자취로 셈 (lp_runs/obsnav/nav7/agg7.py)
+# 얇은 전선 cable_10 (x 6.95, y −0.55 ~ 0.55, 지름 1 cm) 은 바닥 틈(24 mm)보다 얇아 넘어가도 되므로 닿음 상자에 안 넣음 — 넘어간 횟수는 자취로 셈
+# 넘어가도 되는 바닥 물체 (닿음 아님 — 깊이 층이 막힘으로 찍으면 가짜 장애물)
+floor_items: [[6.95, 0.0, 0.01, 1.1]]
+floor_item_names: [cable_10]
 # 걷는 사람 (Webots pedestrian 컨트롤러: 시뮬 시각 t 에 길 위 t × speed 자리, 끝점에서 처음으로 돌아오는 고리) — 닿음 판정은 반지름 radius 원
 movers:
   - {name: person_walk, path: [[5.7, 0.9], [5.7, 3.9]], speed: 0.4, radius: 0.25}

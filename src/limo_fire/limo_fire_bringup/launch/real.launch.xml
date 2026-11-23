@@ -19,7 +19,6 @@
   <arg name="explore" default="true" description="합친 탐사(시뮬과 같은 코드)를 멈춘 채 늘 띄운다 — RViz 탐사 패널 버튼으로 언제든 켜고 끔"/>
   <arg name="bt" default="false" description="임무 BT (순찰·불 대응). 켜면 리모컨 오토가 되자마자 순찰한다 — 그동안 click_patrol·탐사는 출발시키지 않는다"/>
   <arg name="patrol_file" default="" description="임무 BT 순찰점 파일. 비면(기본) RViz Publish Point 로 찍은 점만 순찰하고, 찍기 전에는 기다린다"/>
-  <arg name="decider" default="false" description="true: 탐사 위층 판단 모델(로봇 안 llama-server 를 먼저 띄움 — limo_fire_explore README) · false: 규칙으로 후보 고름"/>
   <arg name="perception" default="true" description="YOLO 화재 모델 탐지 + 물체 지도"/>
   <arg name="perception_override" default="$(find-pkg-share limo_fire_perception)/config/yolo_fire.yaml"
        description="인식 설정 덮어쓰기 (예: 이 기기에 있는 엔진 경로만 바꾼 yaml)"/>
@@ -68,7 +67,6 @@
       <arg name="debug" value="true"/>
       <arg name="perception" value="false"/>
       <arg name="dry_run" value="false"/>
-      <arg name="decider" value="$(var decider)"/>
     </include>
   </group>
 

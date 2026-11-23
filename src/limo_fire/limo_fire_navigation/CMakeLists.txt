@@ -35,7 +35,7 @@ ament_target_dependencies(nav_benchmark rclcpp rclcpp_action geometry_msgs nav2_
   limo_fire_msgs)
 target_link_libraries(nav_benchmark yaml-cpp)
 
-# "○○ 로 가" (저장 지도): 물체 지도에서 물체를 찾아 옆 설 자리로 Nav2 주행. 글 → 클래스는 explorer 와 같은 코드 (limo_fire_explore/class_ask.h — 판단 모델에 물음)
+# "○○ 로 가" (저장 지도): 물체 지도에서 물체를 찾아 옆 설 자리로 Nav2 주행. 글 → 물체는 explorer 와 같은 규칙 (limo_fire_explore/object_pick.h)
 find_package(vision_msgs REQUIRED)
 find_package(limo_fire_explore REQUIRED)
 find_package(ament_index_cpp REQUIRED)

@@ -2,19 +2,16 @@
 // 분할(-seg) 엔진이면 물체 번호 영상(~/mask, mono8, 값 = detections 안 순서 + 1, 0 = 배경)도 같은 시각으로 낸다 (물체가 있을 때만)
 // 파라미터는 config/*.yaml (엔진 경로·문턱·클래스 이름·토픽)
 //
-// 스레드를 따로 두지 않는다 (gpu_thread: false, 기본): 실행기 콜백이 영상을 받아 GPU 에 걸고(비동기, 바로 돌아옴),
+// 스레드를 따로 두지 않는다: 실행기 콜백이 영상을 받아 GPU 에 걸고(비동기, 바로 돌아옴),
 // GPU 가 일하는 동안 poll_period 타이머가 "끝났나" 만 물어(cudaEventQuery — 기다리지 않음) 끝났으면 결과를 꺼내 발행한다.
 //   영상 받음 → 빈 GPU 면 바로 걸기 · 일하는 중이면 가장 최근 장 하나만 쥠(앞 것은 버림 — 늦은 탐지보다 최신 탐지)
 //   끝남 → 결과 꺼냄 → 쥔 장이 있으면 GPU 에 먼저 걸고 → 앞 장 결과 발행 (GPU 와 겹침)
 // 그래서 한 스레드 컨테이너(app.launch.xml — object_map · explorer 와 같이)에서도 추론을 기다리며 실행기를 막지 않는다.
-// gpu_thread: true 면 옛 판: 작업 스레드 하나가 WaitSet 으로 영상을 받고 collect 로 기다림 — TODO(제거): 로봇에서 실행기 판이 확인되면 지움
 // 결과 영상(~/image)은 구독자가 있을 때만 만들고, vis_release_s 초 동안 없으면 그 GPU 버퍼·그래프를 푼다
 // 컴포넌트라 카메라 드라이버·object_map 과 한 프로세스에 올리면 영상·탐지·마스크를 복사 없이 주고받는다
-#include <atomic>
 #include <chrono>
 #include <memory>
 #include <string>
-#include <thread>
 #include <utility>
 #include <vector>
 
@@ -48,7 +45,6 @@ public:
     publish_image_ = declare_parameter<bool>("publish_image", true);
     vis_release_ = std::chrono::duration<double>(declare_parameter<double>("vis_release_s", 5.0));
     const auto image_topic = declare_parameter<std::string>("image_topic", "/camera/color/image_raw");
-    const bool gpu_thread = declare_parameter<bool>("gpu_thread", false);
     const double poll_period = declare_parameter<double>("poll_period", 0.002);
 
     yolo_ = std::make_unique<TrtYolo>(engine, static_cast<float>(conf));
@@ -76,25 +72,10 @@ public:
     // 카메라 드라이버(실물 Orbbec, Webots 플러그인) 둘 다 받도록 SensorData(BEST_EFFORT). 카메라는 다른 프로세스라 프로세스 안 전달은 끔
     rclcpp::SubscriptionOptions so;
     so.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
-    if (gpu_thread) {   // 옛 판: 실행기에 안 올리는 콜백 그룹에 두고 작업 스레드가 WaitSet 으로 꺼냄
-      so.callback_group = create_callback_group(rclcpp::CallbackGroupType::MutuallyExclusive, false);
-      sub_ = create_subscription<sensor_msgs::msg::Image>(
-        image_topic, rclcpp::SensorDataQoS(), [](sensor_msgs::msg::Image::ConstSharedPtr) {}, so);
-      wait_set_.add_subscription(sub_);
-      worker_ = std::thread([this] {run();});
-      RCLCPP_WARN(get_logger(), "gpu_thread: true — 옛 작업 스레드 판으로 돈다");
-      return;
-    }
     sub_ = create_subscription<sensor_msgs::msg::Image>(
       image_topic, rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::Image::ConstSharedPtr m) {on_image(std::move(m));}, so);
     poll_timer_ = create_wall_timer(std::chrono::duration<double>(poll_period), [this] {poll();});
     poll_timer_->cancel();   // GPU 에 건 장이 있을 때만 돈다
-  }
-
-  ~ObjectDetectorNode() override
-  {
-    stop_ = true;   // 작업 스레드는 WaitSet 을 100 ms 마다 깨어 본다
-    if (worker_.joinable()) {worker_.join();}
   }
 
 private:
@@ -109,7 +90,7 @@ private:
     Clock::time_point t_submit;
   };
 
-  // ---- 실행기 판 (기본): 콜백 둘 — 영상 받기 · GPU 끝났나 묻기
+  // ---- 콜백 둘: 영상 받기 · GPU 끝났나 묻기
 
   void on_image(sensor_msgs::msg::Image::ConstSharedPtr msg)
   {
@@ -184,36 +165,6 @@ private:
     }
   }
 
-  // ---- 옛 작업 스레드 판 (gpu_thread: true) — TODO(제거): 로봇에서 실행기 판이 확인되면 아래 spare_msg · take_latest · run 을 지움
-
-  // 다른 곳(Frame)이 안 쥐고 있는 받기용 메시지 (데이터 버퍼를 다시 써서 장마다 921 KB 할당을 안 함)
-  std::shared_ptr<sensor_msgs::msg::Image> spare_msg()
-  {
-    for (auto & m : pool_) {
-      if (m.use_count() == 1) {return m;}
-    }
-    pool_.push_back(std::make_shared<sensor_msgs::msg::Image>());
-    return pool_.back();
-  }
-
-  // 와 있는 영상을 모두 꺼내 가장 최근 것 하나를 돌려준다 (앞 것은 버린 수로 셈). wait 이면 올 때까지 잔다 (멈춤 확인하려고 100 ms 마다 깸)
-  sensor_msgs::msg::Image::ConstSharedPtr take_latest(bool wait)
-  {
-    std::shared_ptr<sensor_msgs::msg::Image> latest = std::move(latest_);
-    latest_.reset();
-    while (wait && !latest && !stop_ && rclcpp::ok()) {
-      if (wait_set_.wait(std::chrono::milliseconds(100)).kind() == rclcpp::WaitResultKind::Ready) {break;}
-    }
-    for (;;) {
-      auto m = spare_msg();
-      rclcpp::MessageInfo info;
-      if (!sub_->take(*m, info)) {break;}
-      if (latest) {++dropped_;}
-      latest = std::move(m);
-    }
-    return latest;
-  }
-
   bool to_rgb(const sensor_msgs::msg::Image::ConstSharedPtr & msg, cv::Mat & rgb)
   {
     // cv_bridge 는 쓰지 않는다: ROS 의 cv_bridge 는 Ubuntu OpenCV 4.5, 이 노드는 JetPack OpenCV 4.8 이라 섞이면 위험
@@ -260,44 +211,6 @@ private:
     f.slot = yolo_->submit(f.rgb, f.vis);
     if (!had_vis && yolo_->vis_enabled()) {RCLCPP_INFO(get_logger(), "결과 영상 구독자가 생겨 GPU 덧칠을 켬 — %s", yolo_->memory_report().c_str());}
     return true;
-  }
-
-  void run()
-  {
-    Frame cur, next;
-    bool have_cur = false;
-    while (rclcpp::ok()) {
-      if (!have_cur) {
-        auto msg = take_latest(true);
-        if (stop_) {break;}
-        have_cur = msg && submit(std::move(msg), cur, nullptr);
-        continue;
-      }
-      YoloResult res;
-      try {
-        res = yolo_->collect(cur.slot);
-      } catch (const std::exception & e) {
-        RCLCPP_ERROR(get_logger(), "추론 실패: %s", e.what());
-        have_cur = false;
-        continue;
-      }
-      const double ms = std::chrono::duration<double, std::milli>(Clock::now() - cur.t_submit).count();
-      after_collect(res);
-      // 다음 장을 먼저 GPU 에 걸어 두고 이 장을 발행한다
-      bool have_next = false;
-      if (auto msg = take_latest(false)) {
-        try {
-          have_next = submit(std::move(msg), next, &cur);
-        } catch (const std::exception & e) {
-          RCLCPP_ERROR(get_logger(), "GPU 에 걸기 실패: %s", e.what());
-        }
-      }
-      publish(cur, res, ms);
-      if (have_next) {
-        std::swap(cur, next);
-      }
-      have_cur = have_next;
-    }
   }
 
   void publish(const Frame & f, const YoloResult & res, double ms)
@@ -419,24 +332,19 @@ private:
   size_t frames_ = 0;
   Clock::time_point t_log_{};
 
-  // 가장 최근 받은 장 (GPU 가 일하는 동안 쥠 · 크기가 바뀌어 미룬 장). 한 판에서 한 스레드만 씀
+  // 가장 최근 받은 장 (GPU 가 일하는 동안 쥠 · 크기가 바뀌어 미룬 장)
   std::shared_ptr<sensor_msgs::msg::Image> latest_;
   size_t dropped_ = 0;
   double cb_max_ms_ = 0;
-  // 실행기 판: GPU 에 건 장(cur_)과 그 결과를 발행하는 동안 먼저 건 다음 장(next_)
+  // GPU 에 건 장(cur_)과 그 결과를 발행하는 동안 먼저 건 다음 장(next_)
   Frame cur_, next_;
   bool have_cur_ = false;
   rclcpp::TimerBase::SharedPtr poll_timer_;
-  // 옛 작업 스레드 판만 쓰는 것
-  rclcpp::WaitSet wait_set_;
-  std::vector<std::shared_ptr<sensor_msgs::msg::Image>> pool_;   // 받기용 메시지 (돌려 씀)
-  std::atomic<bool> stop_{false};
 
   rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr sub_;
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr det_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr img_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr mask_pub_;
-  std::thread worker_;   // 맨 뒤: 위 멤버가 다 만들어진 뒤 시작, 먼저 멈춤(소멸자)
 };
 
 }  // namespace limo_fire_perception

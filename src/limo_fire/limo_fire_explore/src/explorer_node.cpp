@@ -1,6 +1,6 @@
-// 합친 탐사 실물 노드 /explore/explorer (limo_fire_explore/README "합친 탐사 — explorer"): 위층 판단 모델이 로봇 자기 지도에서 목표를 고르고, 아래층 규칙 추종기
+// 합친 탐사 실물 노드 /explore/explorer (limo_fire_explore/README "합친 탐사 — explorer"): 위층 규칙이 로봇 자기 지도에서 목표를 고르고, 아래층 규칙 추종기
 // (로봇 지도 A* plan_ref + path_step_* 추종기 — RobotEnv::low_act 계층형 가지)가 몬다. 2026-11-16 아래층 강화학습을 그만둠 (archive/rl/README.md).
-// /scan 한 장 = 시뮬 걸음 하나(0.1 s). 시뮬 low_explore_check --upper decider 와 같은 코드·같은 값 (판단 모델이 못 답할 때 대신 고르는 규칙은 --upper cand):
+// /scan 한 장 = 시뮬 걸음 하나(0.1 s). 시뮬 low_explore_check --upper cand 와 같은 코드·같은 값:
 //   관측·지도·판 끝      RobotEnv 합친 탐사 모드 (sim 헤더 그대로 — env_ref.cpp step_env + low_prepare_env, combine_run 설정)
 //   위층 결정·목표 넘기기  scripts/low_explore_ctl.h (combine_run 의 환경 하나 몫을 옮긴 것, 규칙 가지)
 // 걸음 차례 (장 k): step(감각, 장 k) → 판 끝·닿음 → 위층 걸음 뒤 → 깊이 → [결정 차례면 위층 결정 → set_cmd] → set_slot · low_prepare → low_act → 명령
@@ -13,16 +13,14 @@
 // 컴포넌트: app.launch.xml 이 인식(object_detector · object_map)과 한 프로세스 · 한 스레드 실행기에 올린다 (docs/runtime_io.md).
 //   늦게 뜬 쪽도 받아야 하는 토픽(transient_local)만 프로세스 안 전달을 끔.
 // 지시 "○○ 로 가": /explore/goal 글 하나 (빈 글 = 지움), 진행은 /explore/goal_status.
-//   판단 모델을 쓰면(decider true) 탐지기 클래스를 물어(class_ask.h) 힌트로 위층이 고름. 안 쓰면(기본) 규칙(object_pick.h — 물체 이름 · 클래스 낱말 → 가장 가까운
-//   그 물체)으로 물체를 골라 그 앞 설 자리를 주행 목표 서버로 감 — 탐사가 꺼져 있거나 끝났어도 바로 감, 도착하면 멈춤.
+//   규칙(object_pick.h — 물체 이름 · 클래스 낱말 → 가장 가까운 그 물체)으로 물체를 골라 그 앞 설 자리를 주행 목표 서버로 감 —
+//   탐사가 꺼져 있거나 끝났어도 바로 감, 도착하면 멈춤. 못 알아보면 "못 감" 을 알림.
 // 주행 목표 서버 (NavigateToPose, 기본 /explore/navigate_to_pose — README "주행 목표 서버"): 임무 BT 순찰·click_patrol 이 Nav2 대신 이 아래층
 //   (A* + 지역 계획기 + 깊이 층 + 닿음 감지 + 막힘 처리)으로 목표까지 가게 함. 목표가 오면 위층(탐사)은 쉬고 상태는 navigating, 끝나면 idle.
 //   저장 지도(/map)를 로봇 지도의 모르는 칸에 채워(RobotEnv::prime_map) 아직 안 본 곳까지 경로를 짬. 초음파 메아리는 깊이 열 점에 덧붙여 비켜 가기·멈춤에 씀.
-// debug:=false 면 RViz 용 표시 토픽(candidates · candidates_text · decider_image · goal_marker)과 cmd_debug(dry run 이 아닐 때)를 안 만든다.
-// 위층: 로봇 안 llama-server 판단 모델 (scripts/low_decider.h — 사건 때 비동기 요청, 기다리는 동안 지금 목표로 몰고, 답이 오면 바꿈). 후보는 scripts/cand_view.h,
-//   답이 없거나 잇따라 틀리면 규칙(Ctl::cand_pick — 후보 0 번, 지금 목표 붙듦)이 대신. candidates 에 후보 그림 (결정마다).
-//   fuel · slot0 · cand 기준선 위층은 시뮬 도구(low_explore_check · combine_run)에만 남음 (2026-11-18 노드에서 뺌).
-//   지시(instruction)가 있으면 물체 지도의 물체 · 보이는 사람도 후보 — 물체로 가기(scripts/task_sup.h) · 사람 따라가기(scripts/obj_follow.h)는 노드가 목표를 쥠.
+// debug:=false 면 RViz 용 표시 토픽(candidates · candidates_text · goal_marker)과 cmd_debug(dry run 이 아닐 때)를 안 만든다.
+// 위층: 규칙 (Ctl::decide → 후보 scripts/cand_view.h · Ctl::cand_pick — 후보 0 번 = 점수 1 등, 지금 목표 붙듦). candidates 에 후보 그림 (결정마다).
+//   fuel · slot0 기준선 위층은 시뮬 도구(low_explore_check · combine_run)에만 남음 (2026-11-18 노드에서 뺌).
 #include <chrono>
 #include <array>
 #include <deque>
@@ -47,7 +45,6 @@
 #include <sensor_msgs/msg/range.hpp>
 #include <limo_fire_perception/shared_image.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
-#include <png.h>
 #include <sensor_msgs/msg/image.hpp>
 #include <sensor_msgs/msg/imu.hpp>
 #include <sensor_msgs/msg/joy.hpp>
@@ -63,17 +60,13 @@
 #include <visualization_msgs/msg/marker_array.hpp>
 #include <rviz_2d_overlay_msgs/msg/overlay_text.hpp>
 
-#include "limo_fire_explore/class_ask.h"
 #include "limo_fire_explore/object_pick.h"
-#include "limo_fire_explore/decider_client.h"
 #include "limo_fire_explore/rc_watch.h"
 #include "limo_fire_explore/robot_env.h"
 #include "limo_fire_explore/scan_self.h"
 #include "cam_floor.h"
-#include "low_decider.h"
 #include "low_explore_ctl.h"
 #include "low_node_rec.h"
-#include "obj_follow.h"
 #include "task_sup.h"
 
 namespace limo_fire_explore {
@@ -107,15 +100,14 @@ class ExplorerNode : public rclcpp::Node {
     max_speed_ = declare_parameter<double>("max_speed", -1.0);
     record_ = declare_parameter<std::string>("record", "");
     debug_ = declare_parameter<bool>("debug", false);   // RViz 표시 토픽 (끄면 안 만듦 — 판단·명령은 같음)
-    {   // 지시 → 클래스: 판단 모델이 탐지기 클래스 목록(인식 설정 class_names) 중에서 고름 (class_ask.h)
+    {   // "○○ 로 가" (object_pick.h): 탐지기 클래스 목록(인식 설정 class_names) · 클래스 낱말 · 설 자리 (저장 지도 object_goto 와 같은 값 — explorer.yaml /explore/**)
       const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_coco.yaml"});
       try {
-        cls_ask_ = ClassAsk(load_class_files(files, ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config"));
+        goal_classes_ = load_class_files(files, ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config");
       } catch (const std::exception& e) {
-        RCLCPP_ERROR(get_logger(), "class_files 를 못 읽음 (%s) — 지시 클래스 없이 (물체 후보 칸 빔)", e.what());
+        RCLCPP_ERROR(get_logger(), "class_files 를 못 읽음 (%s) — 지시는 물체 이름 · goal_class_words 로만", e.what());
       }
-      RCLCPP_INFO(get_logger(), "지시 클래스: 판단 모델이 %zu 클래스 중에서 고름", cls_ask_.classes().size());
-      // 판단 모델 없이 "○○ 로 가" (object_pick.h): 클래스 낱말 · 설 자리 (저장 지도 object_goto 와 같은 값 — explorer.yaml /explore/**)
+      RCLCPP_INFO(get_logger(), "지시 클래스: %zu 클래스", goal_classes_.size());
       goal_words_ = limo_fire_explore::parse_class_words(declare_parameter<std::vector<std::string>>("goal_class_words", std::vector<std::string>{}));
       stand_.stand_dist = declare_parameter<double>("stand_dist", stand_.stand_dist);
       stand_.stand_band = declare_parameter<double>("stand_band", stand_.stand_band);
@@ -149,24 +141,6 @@ class ExplorerNode : public rclcpp::Node {
     const int con_mask = (int)declare_parameter<int>("con_mask", -1);
     const int con_stall = (int)declare_parameter<int>("con_stall", -1);
     const double con_acc = declare_parameter<double>("con_acc", -1.0);
-    // 위층 판단 모델 (scripts/low_decider.h). 사건 때만 물음 (event: 목표에 다가감 · 실패 · 후보 크게 바뀜 · 최대 간격), 지도 사진 + 후보 글
-    // false: 판단 모델을 안 씀 — 요청(지도 그림 포함)을 안 만들고 decider_image 도 안 냄, 위층은 늘 규칙(Ctl::cand_pick — 시뮬 low_explore_check --upper cand 와 같은 길).
-    // 지시(/explore/goal)는 판단 모델이 있어야 해서 받지 않음
-    use_dec_ = declare_parameter<bool>("decider", true);
-    const std::string dec_url = declare_parameter<std::string>("decider_url", "http://127.0.0.1:8171");
-    const double dec_timeout = declare_parameter<double>("decider_timeout", 8.0);
-    lxd::Params dp;
-    dp.px = (int)declare_parameter<int>("decider_px", dp.px);   // 기본은 scripts/low_decider.h Params (시뮬·라벨과 같은 값)
-    dp.compact = declare_parameter<bool>("decider_compact", dp.compact);   // 짧은 꼴 (미세조정 v1 꼴 · 로봇 약 2 s)
-    dp.fmt = (int)declare_parameter<int>("decider_fmt", dp.fmt);           // 요청 꼴 1 = state JSON 객체 (v1) · 2 = state 글 하나 (짧은 표 — 토큰 적고 앞부분 캐시)
-    dp.stop_cand = declare_parameter<bool>("decider_stop_cand", dp.stop_cand);   // 지시가 있을 때 멈춤 후보 (고르면 멈춤)
-    dp.input = dec::kBoth;
-    dp.match_r = (float)declare_parameter<double>("decider_match_r", 1.5);
-    dp.hint = declare_parameter<bool>("decider_hint", true);          // 글의 "Rules of thumb"
-    dp.mem_image = declare_parameter<bool>("decider_mem_image", true);   // 지도 사진에 지나온 길 · 지난 목표
-    dp.image = declare_parameter<std::string>("decider_image", "A") == "B" ? 1 : 0;
-    dp.max_cands = (int)declare_parameter<int>("decider_max_cands", dp.max_cands);   // 요청에 넣는 후보 수 상한 (0 = 다)
-    dp.log_k = (int)declare_parameter<int>("decider_log_k", dp.log_k);   // 결정 기록 최근 K 개 (글 + 지도 번호), 0 = 끔
     // 녹화 다시 돌리기 (rec_to_bag — README "녹화를 노드로 다시 돌리기"): 비우지 않으면 env.yaml 대신 그 녹화 머리의 설정(EnvHostCfg)으로 — 그때 노드와 같은 값.
     // 아래 파라미터 덮어쓰기(camera_* · con_*)는 그 위에 그대로 (녹화 값을 지키려면 con_* 를 −1 로)
     const std::string env_rec = declare_parameter<std::string>("env_rec", "");
@@ -196,54 +170,16 @@ class ExplorerNode : public rclcpp::Node {
     const sim::EnvCfg& c = env_->cfg();
     if (!(max_speed_ > 0.0)) max_speed_ = c.act_v_fwd;   // 기본 = 시뮬 한도 (자르지 않음)
     lp_ = lxc::Params::from_cfg(c);
-    lp_.use_cand = true;    // 위층 후보 scripts/cand_view.h (판단 모델 후보 · 대신 고르는 규칙은 그 0 번) — low_explore_check --upper decider|cand
+    lp_.use_cand = true;    // 위층 후보 scripts/cand_view.h (규칙은 그 0 번) — low_explore_check --upper cand
     lp_.use_fuel = false;
     // 걸음마다 관측에서 쓰는 것만 (RobotEnv::set_obs): 계층형 후보 8 칸은 노드가 안 씀 (low_explore_check --node-obs 가 같은 설정으로 비교).
     // 걸음 사이 프론티어 칸 판정 기억은 RobotEnv 기본 켬 (값 같음 — low_explore_check --fc-check 가 처음부터 다시 센 값과 견줌)
     env_->set_obs(false);
     ctl_ = std::make_unique<lxc::Ctl>(lp_);
-    {
-      dp.mode = 1;   // event (scripts/low_decider.h — periodic 은 시뮬 비교에서 덮음이 같고 요청만 많아 실물에서 안 씀)
-      dp.hold_extra = (int)declare_parameter<int>("decider_hold_extra", dp.hold_extra);      // 목표가 죽었는데 답이 오는 중이면 (지연 어림 + 이것) 걸음까지 기다림 (−1 = 바로 규칙)
-      dp.ask_lead_s = (float)declare_parameter<double>("decider_ask_lead_s", dp.ask_lead_s);  // event: 남은 시간 ≤ 답 지연 + 이것 (s) 이면 미리 물음 (−1 = 끔)
-      dp.obj_max = (int)declare_parameter<int>("decider_obj_max", dp.obj_max);              // 물체 후보 칸 (따라가기 포함, 합쳐 decider_max_cands)
-      dp.obj_always = declare_parameter<bool>("decider_obj_always", dp.obj_always);          // 지시 없어도 물체 후보 (끄면 지시 없는 탐사 요청이 예전과 바이트 같음)
-      dp.vis_s = (float)declare_parameter<double>("decider_vis_s", dp.vis_s);               // 이 안에 본 물체 = 지금 보임
-      dp.front_max_instr = (int)declare_parameter<int>("decider_front_max_instr", dp.front_max_instr);   // 지시 있을 때 프론티어 칸 상한 (0 = 예전)
-      dp.obj_fill = declare_parameter<bool>("decider_obj_fill", dp.obj_fill);               // 이름 물체 칸을 클래스 안 맞는 가까운 물체로도 채움
-      dp.timeout_steps = std::max(1, (int)std::lround(dec_timeout / dt()));
-      dec_up_ = std::make_unique<lxd::Upper>(dp);
-      dec_obj_always_ = dp.obj_always;
-      {   // 사람 따라가기 (scripts/obj_follow.h — 판단 모델이 kind follow 후보를 고르면)
-        ofl::Params fp;
-        fp.dist = (float)declare_parameter<double>("follow_dist", fp.dist);
-        fp.stop = (float)declare_parameter<double>("follow_stop", fp.stop);
-        fp.hyst = (float)declare_parameter<double>("follow_hyst", fp.hyst);
-        fp.replan_s = (float)declare_parameter<double>("follow_replan_s", fp.replan_s);
-        fp.gate = (float)declare_parameter<double>("follow_gate", fp.gate);
-        fp.gate_v = (float)declare_parameter<double>("follow_gate_v", fp.gate_v);
-        fp.lost_s = (float)declare_parameter<double>("follow_lost_s", fp.lost_s);
-        fp.search_s = (float)declare_parameter<double>("follow_search_s", fp.search_s);
-        fp.search_w = (float)declare_parameter<double>("follow_search_w", fp.search_w);
-        fp.v_max = (float)declare_parameter<double>("follow_max_speed", fp.v_max);
-        fp.reask_m = (float)declare_parameter<double>("follow_reask_m", fp.reask_m);
-        fp.clear = (float)declare_parameter<double>("follow_clear", fp.clear);
-        follower_ = ofl::Follower(fp);
-        follow_classes_ = declare_parameter<std::vector<std::string>>("follow_classes", std::vector<std::string>{"person"});
-      }
-      dec_vis_s_ = dp.vis_s;
-      dec_cli_ = std::make_unique<DeciderClient>(dec_url, (int)std::lround(dec_timeout * 1000.0));
-      cls_cli_ = std::make_unique<DeciderClient>(dec_url, (int)std::lround(dec_timeout * 1000.0));
-      if (use_dec_)
-        RCLCPP_INFO(get_logger(), "위층 판단 모델 %s · 사건 때 물음 · 후보 최대 %d · 한도 %.1f s — 기다리는 동안 지금 목표로, 목표가 죽으면 답을 기다리고 답이 잇따라 틀리면 규칙이 대신",
-                    dec_url.c_str(), dp.max_cands, dp.timeout_steps * dt());
-      else
-        RCLCPP_INFO(get_logger(), "위층 판단 모델 끔 (decider: false) — 규칙이 후보 0 번을 고름 (판단 모델 요청 · decider_image 없음 · 지시는 규칙으로 물체 앞까지)");
-    }
     RCLCPP_INFO(get_logger(),
-                "아래층 규칙 추종기 (A* + path_step) · 위층 %s · 결정 %d 걸음 · 피하기 %.2f m %.0f s · 닿음 마스크 %d "
+                "아래층 규칙 추종기 (A* + path_step) · 위층 규칙 (후보 0 번) · 결정 %d 걸음 · 피하기 %.2f m %.0f s · 닿음 마스크 %d "
                 "멈춤 %d 걸음 가속 %.1f m/s² · 최고 속도 %.2f m/s%s — %s",
-                use_dec_ ? "판단 모델" : "규칙", lp_.decide_steps,
+                lp_.decide_steps,
                 lp_.bl_r, lp_.bl_steps * dt(), c.con_mask, c.con_stall, c.con_acc, max_speed_, max_speed_ < c.act_v_fwd ? " (시뮬 한도보다 낮춤)" : "",
                 dry_run_ ? "dry run: /cmd_vel 안 냄, /explore/cmd_debug 에만" : "실제 주행: /cmd_vel 냄");
     if (!record_.empty()) rec_ = std::make_unique<lowrec::Writer>(record_, hc_);
@@ -279,29 +215,10 @@ class ExplorerNode : public rclcpp::Node {
     if (debug_) {
       pub_goal_ = create_publisher<visualization_msgs::msg::MarkerArray>("goal_marker", 10);
       pub_cand_ = create_publisher<visualization_msgs::msg::MarkerArray>("candidates", 10);
-      // 판단 모델에 보낸 지도 그림 (보기만) — 판단 모델을 쓸 때만, 그리고 서버가 한 번이라도 답한 뒤부터 냄 (서버가 없으면 쓸모없는 그림을 안 띄움)
-      if (use_dec_) pub_dec_img_ = create_publisher<sensor_msgs::msg::Image>("decider_image", tl, latched);
       pub_cand_txt_ = create_publisher<rviz_2d_overlay_msgs::msg::OverlayText>("candidates_text", tl, latched);
     }
-    // 지시 글 /explore/goal (판단 모델 글에 넣음) · 판단 모델이 물체 후보를 고르면 그 설 자리로 가기
     rerun_idle_max_s_ = declare_parameter<double>("rerun_idle_max_s", 3.0);   // 다시 켠 판에서 갈 곳이 이만큼 안 생기면 끝 (s)
-    goto_resume_ = declare_parameter<bool>("goto_resume", false);   // 도착하면 멈춤 (true = 탐사 이어 감)
-    {   // 지시 일 감독 (scripts/task_sup.h — 시뮬 low_explore_check 와 같은 코드): 설 자리로 가기 · 바라보기 · 못 가면 실패 · 지시 시간 한도
-      tsk::Params tp;
-      tp.arrive_m = (float)declare_parameter<double>("goto_arrive_m", tp.arrive_m);
-      tp.arrive_far_m = (float)declare_parameter<double>("goto_arrive_far_m", tp.arrive_far_m);
-      tp.face_tol = (float)declare_parameter<double>("goto_face_tol", tp.face_tol);
-      tp.face_timeout_s = (float)declare_parameter<double>("goto_face_timeout_s", tp.face_timeout_s);
-      tp.stall_s = (float)declare_parameter<double>("goto_stall_s", tp.stall_s);
-      tp.stall_m = (float)declare_parameter<double>("goto_stall_m", tp.stall_m);
-      tp.nopath_s = (float)declare_parameter<double>("goto_nopath_s", tp.nopath_s);
-      tp.max_fail = (int)declare_parameter<int>("goto_max_fail", tp.max_fail);
-      tp.fail_ttl_s = (float)declare_parameter<double>("goto_fail_ttl_s", tp.fail_ttl_s);
-      tp.instr_limit_s = (float)declare_parameter<double>("instruction_limit_s", tp.instr_limit_s);
-      goto_ = tsk::Goto(tp);
-      fails_ = tsk::Fails(tp);
-      instr_ = tsk::Instr(tp);
-    }
+    // 지시 "○○ 로 가" 진행 (rule_goto)
     pub_goal_status_ = create_publisher<std_msgs::msg::String>("goal_status", tl, latched);
     // 계획 지도 · 경로 · 궤적 · 발자국 (통합 뷰어 limo_fire.rviz "우리 회피·탐사"): 지역 계획기 · A* 가 실제로 쓰는 막힘을 층별 값으로 —
     // 100 라이다 지도 막힘 · 99 약한 막힘(3 m 안 맞음 > 지나감) · 90 깊이 낮은 층(라이다 면 아래 — 낮은 물체·전선) · 70 깊이 높은 층(라이다 면 위 — 매달린 것) ·
@@ -317,9 +234,8 @@ class ExplorerNode : public rclcpp::Node {
       pub_footprint_ = create_publisher<geometry_msgs::msg::PolygonStamped>("footprint", 1);
     }
     env_->set_lp_viz(true);   // 고른 궤적 (보기용)
-    obj_stale_s_ = declare_parameter<double>("decider_obj_stale_s", 600.0);   // 이보다 오래 안 본 물체는 물체 후보에서 뺌 (s)
-    sub_goal_ = create_subscription<std_msgs::msg::String>("goal", 10, [this](std_msgs::msg::String::ConstSharedPtr m) { on_goal(m->data); });
-    // 물체 지도 (limo_fire_perception object_map): 지시가 있을 때 판단 모델 글에 아는 물체를 넣음.
+    sub_goal_ = create_subscription<std_msgs::msg::String>("goal", 10, [this](std_msgs::msg::String::ConstSharedPtr m) { rule_goto(m->data); });
+    // 물체 지도 (limo_fire_perception object_map): "○○ 로 가" 에서 물체를 고름 (rule_goto).
     // 임무 BT 도 transient_local 로 받아 발행이 transient_local 이므로 프로세스 안 전달을 끔 (작은 글, 10 Hz)
     rclcpp::SubscriptionOptions latched_sub;
     latched_sub.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
@@ -327,7 +243,7 @@ class ExplorerNode : public rclcpp::Node {
       [this](vision_msgs::msg::Detection3DArray::ConstSharedPtr m) { objects_ = m; }, latched_sub);
     srv_enable_ = create_service<std_srvs::srv::SetBool>("enable", [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> q,
                                                                              std::shared_ptr<std_srvs::srv::SetBool::Response> r) { on_enable(q->data, r.get()); });
-    {   // 주행 목표 서버 (NavigateToPose) — 끝 판정은 scripts/task_sup.h Goto (물체로 가기와 같은 코드), 값은 Nav2 goal checker 꼴
+    {   // 주행 목표 서버 (NavigateToPose) — 끝 판정은 scripts/task_sup.h Goto, 값은 Nav2 goal checker 꼴
       tsk::Params np;
       np.arrive_m = (float)declare_parameter<double>("nav_arrive_m", 0.25);          // 목표 xy 허용 (Nav2 xy_goal_tolerance 와 같게)
       np.arrive_far_m = (float)declare_parameter<double>("nav_arrive_far_m", 0.5);   // 목표 칸이 막혀 경로가 그 앞에서 끝나면 이 안을 도착으로
@@ -450,7 +366,7 @@ class ExplorerNode : public rclcpp::Node {
             this, nav_name, [this](const rclcpp_action::GoalUUID&, std::shared_ptr<const Nav::Goal> g) { return on_nav_goal(*g); },
             [](const std::shared_ptr<NavGH>) { return rclcpp_action::CancelResponse::ACCEPT; },
             [this](const std::shared_ptr<NavGH> gh) { on_nav_accepted(gh); });
-      if (!nav_name.empty()) self_nav_ = rclcpp_action::create_client<Nav>(this, nav_name);   // 판단 모델 없이 "○○ 로 가" 가 자기 서버에 목표를 냄
+      if (!nav_name.empty()) self_nav_ = rclcpp_action::create_client<Nav>(this, nav_name);   // "○○ 로 가"(rule_goto)가 자기 서버에 목표를 냄
     }
     {   // 초음파 (sensor_msgs/Range — limo_fire_esp32_bridge · Webots): sonar_max_m 안 메아리를 지도 점으로 깊이 열 점에 덧붙임 (지역 계획기 · 충돌 감시)
       const auto topics = declare_parameter<std::vector<std::string>>("sonar_topics", std::vector<std::string>{"/ultrasonic/front_left", "/ultrasonic/front_right"});
@@ -523,9 +439,6 @@ class ExplorerNode : public rclcpp::Node {
   }
   void on_nav_accepted(const std::shared_ptr<NavGH>& gh) {
     if (nav_gh_) nav_result(false, "새 주행 목표가 들어옴");
-    end_follow("");
-    end_goto();
-    instr_.stop();
     nav_gh_ = gh;
     nav_contacts_ = 0;
     nav_cphase_ = 0;
@@ -564,7 +477,7 @@ class ExplorerNode : public rclcpp::Node {
       return;
     }
     const double yaw = yaw_of(q.orientation);
-    nav_.start("주행 목표", "", "", gx, gy, nav_face_, gx + (float)std::cos(yaw), gy + (float)std::sin(yaw), now().seconds());
+    nav_.start(gx, gy, nav_face_, gx + (float)std::cos(yaw), gy + (float)std::sin(yaw), now().seconds());
     nav_ax_ = env_->state().x;
     nav_ay_ = env_->state().y;
     nav_at_ = now().seconds();
@@ -818,33 +731,8 @@ class ExplorerNode : public rclcpp::Node {
   }
   bool running() const { return enabled_ && !finished_; }
 
-  // 지시 "○○ 로 가" (/explore/goal): 먼저 판단 모델에 지시가 가리키는 탐지기 클래스를 묻고(class_ask.h), 답이 오면(또는 실패 · 시간 끝) 그 클래스를 힌트로
-  // (그 클래스 물체만 물체 후보 칸에), 지시 글은 판단 모델 글에 그대로 넘김. 답을 기다리는 동안은 지시 없는 탐사.
-  // 빈 글 = 지시 지움 → 보통 탐사. 지시가 바뀌면 하던 따라가기·물체로 가기는 끝내고 판단 모델이 새로 고름 (바로 물음 — Upper "new instruction")
-  void on_goal(const std::string& text) {
-    if (!use_dec_) {
-      rule_goto(text);
-      return;
-    }
-    instruction_ = text;
-    target_class_.clear();
-    end_follow("");
-    end_goto();
-    fails_.clear();
-    dec_up_->set_class_hint("");
-    dec_up_->set_instruction("");
-    dec_up_->set_objects({});
-    if (instruction_.empty()) {
-      instr_.stop();
-      say_goto("지시 없음 — 보통 탐사");
-    } else {
-      instr_.start(now().seconds());
-      say_goto("지시: " + instruction_ + " — 판단 모델에 클래스를 묻는 중");
-    }
-    cls_ask_.ask(*cls_cli_, instruction_, env_->state().step);
-  }
-  // 판단 모델 없이 "○○ 로 가": 규칙으로 물체를 골라(object_pick.h) 그 앞 설 자리를 이 노드의 주행 목표 서버에 목표로 냄 —
-  // 주행 목표와 같은 길(A* + 지역 계획기 · 도착 판정 · 못 감)이고 탐사가 꺼져 있거나 끝났어도 감. 빈 글 = 하던 가기 취소
+  // 지시 "○○ 로 가" (/explore/goal): 규칙으로 물체를 골라(object_pick.h) 그 앞 설 자리를 이 노드의 주행 목표 서버에 목표로 냄 —
+  // 주행 목표와 같은 길(A* + 지역 계획기 · 도착 판정 · 못 감)이고 탐사가 꺼져 있거나 끝났어도 감. 빈 글 = 하던 가기 취소. 못 알아보면 "못 감: …" 을 알림
   void rule_goto(const std::string& text) {
     if (text.empty()) {
       if (rule_gh_) self_nav_->async_cancel_goal(rule_gh_);
@@ -869,7 +757,7 @@ class ExplorerNode : public rclcpp::Node {
       robot = std::make_pair(T.transform.translation.x, T.transform.translation.y);
     } catch (const std::exception&) {
     }
-    const auto pk = limo_fire_explore::pick_object(text, objs, cls_ask_.classes(), goal_words_, robot);
+    const auto pk = limo_fire_explore::pick_object(text, objs, goal_classes_, goal_words_, robot);
     if (pk.index < 0) { say_goto("못 감: " + pk.why + " — " + text); return; }
     const auto& o = objs[(size_t)pk.index];
     if (!map_ || !robot) { say_goto("못 감: 아직 지도·로봇 자리가 없음 — " + o.id); return; }
@@ -901,17 +789,6 @@ class ExplorerNode : public rclcpp::Node {
     std::snprintf(b, sizeof b, "가는 중: %s (%s) 앞 (%.2f, %.2f)", o.id.c_str(), pk.how.c_str(), spot->first, spot->second);
     say_goto(b);
     self_nav_->async_send_goal(g, so);
-  }
-  // 클래스 답 (도는 동안 걸음마다 · 꺼진 동안 check_inputs 50 ms 마다): 답이 오면 힌트 · 지시를 위층에 (low_explore_check 와 같은 차례: 물체 후보 재료 앞)
-  void poll_class() {
-    if (!cls_ask_.poll(*cls_cli_, env_->state().step, dec_up_->params().timeout_steps) || instruction_.empty() || cls_ask_.instruction() != instruction_) return;
-    target_class_ = cls_ask_.cls();
-    dec_up_->set_class_hint(target_class_);
-    dec_up_->set_instruction(instruction_);
-    obj_dirty_ = true;   // 다음 걸음에 물체 후보를 새로 채움 (판단 모델이 "new instruction" 으로 바로 물을 때 같이 들어가게)
-    say_goto("지시: " + instruction_ + (target_class_.empty() ? " → 클래스 없음 (" + (cls_ask_.err().empty() ? std::string("none") : cls_ask_.err()) + " — 판단 모델이 글을 읽음)"
-                                                         : " → 클래스 " + target_class_) +
-             " — 판단 모델이 후보(지도 물체 옆 · 프론티어) 중에서 고름");
   }
   void send_zero(const char* why) {   // 멈춤: 0 명령 (실제 주행이면 /cmd_vel 도)
     if (pub_cmd_) {
@@ -990,7 +867,6 @@ class ExplorerNode : public rclcpp::Node {
   void check_inputs() {
     const rclcpp::Time t = now();
     if (nav_gh_ && nav_gh_->is_canceling()) nav_end(false, "취소됨");
-    if (!running()) poll_class();   // 꺼진 동안 받은 지시도 클래스 답을 받음 (도는 동안은 걸음마다 decide 가 — 시뮬과 같은 차례)
     if (sub_rc_ && rc_watch_.want_resub(std::chrono::steady_clock::now(), sub_rc_->get_publisher_count(), rc_resub_s_)) {
       RCLCPP_WARN(get_logger(), "/rc_state 발행자는 있는데 %.1f s 넘게 못 받음 — 구독을 새로 만듦 (%s)", rc_resub_s_, rc_info().c_str());
       subscribe_rc();
@@ -1207,8 +1083,8 @@ class ExplorerNode : public rclcpp::Node {
     read_depth();
     const double dec_ms = decide();
     const auto t2 = clk::now();
-    // 규칙 추종기: 경로 계획 후보 (combine_run 의 act[0] — 다음 결정까지 그대로). 따라가기 · 물체로 가기는 목표 칸을 노드가 줌 — 행동 칸 0 (low_follow 의 그 칸)
-    env_->set_slot(follower_.active() || goto_.active() || nav_gh_ ? 0 : ctl_->slot());   // 주행 목표도 노드가 목표 칸을 쥠
+    // 규칙 추종기: 경로 계획 후보 (combine_run 의 act[0] — 다음 결정까지 그대로). 주행 목표는 목표 칸을 노드가 줌 — 행동 칸 0 (low_follow 의 그 칸)
+    env_->set_slot(nav_gh_ ? 0 : ctl_->slot());
     if (nav_gh_) {   // 주행 목표: 저장 지도 벽 둘레 · 라이다 막힘 둘레 · 바닥이 보인 칸 · 라이다 빔이 지나간 칸의 깊이 표시를 걷어내고 계획
       // (nav_wall_ring_m · nav_occ_ring_m · nav_floor_tol · nav_lidar_clear_m — 앞 둘 · 마지막은 라이다 면 높이에 걸친 표시만)
       env_->mask_cam_wall();
@@ -1527,7 +1403,6 @@ class ExplorerNode : public rclcpp::Node {
     const sim::MapDev& md = env_->map();
     world_.gw = md.gw; world_.gh = md.gh; world_.ox = md.ox; world_.oy = md.oy;
     ctl_->restart();   // 새 판: 위층 피하는 칸·목표도 처음부터
-    if (dec_up_) dec_up_->restart();
     ctl_->set_geom(md.gw, env_->cfg().res);
     if (rec_) rec_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, RobotEnv::Window{md.ox, md.oy, md.gw, md.gh});
     started_ = true;
@@ -1543,7 +1418,7 @@ class ExplorerNode : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "시작 자세 (%.2f, %.2f, %.1f°) — 지도 창 %.1f m", s.x, s.y, s.th * 57.2958, md.gw * env_->cfg().res);
   }
 
-  // 감각 한 걸음 (지도·관측) + 닿음 · 물체로 가기 · 지시 감독 · 판 끝. 판이 끝나면 false
+  // 감각 한 걸음 (지도·관측) + 닿음 · 주행 목표 · 판 끝. 판이 끝나면 false
   bool sense(const Scan& s, const Proprio& p) {
     if (rec_) rec_->step(p, s);
     env_->step(p, s);
@@ -1566,13 +1441,6 @@ class ExplorerNode : public rclcpp::Node {
       std::snprintf(b, sizeof b, "닿음 (신호 %d: 라이다 1 · 깊이 2 · 멈춤 4 · 지도 8 · 사람 16 · 바퀴·자이로 32 · 가속 64, 가속 %.1f m/s²) — %s", e.s_kind, e.a_h,
                     contact_resume_s_ > 0.0 ? "멈춤, 잠시 뒤 저절로 켬" : "멈춤, /explore/enable true 로 다시");
       stop("paused", b, true);
-    }
-    // 물체로 가기 (task_sup.h): 닿으면 물체 쪽으로 돌아 선 뒤 끝 (goto_resume 이면 탐사 이어 감, 아니면 멈춤), 못 가면 그 물체를 잠시 빼고 다시 물음
-    if (goto_.active() && running()) {
-      const tsk::Ev ev = goto_.step(now().seconds(), e.x + e.ex, e.y + e.ey, e.th + e.eth, e.goal_cell >= 0 && e.p_n <= 0,
-                                    tsk::path_end(e, world_.ox, world_.oy, env_->cfg().res, env_->cfg().goal_tol));
-      if (ev == tsk::kArrived) finish_goto();
-      else if (ev == tsk::kFailed) fail_goto();
     }
     if (nav_.active() && running() && nav_cphase_ != 0) {   // 닿음 뒤 재출발 단계
       const double tn = now().seconds();
@@ -1647,19 +1515,10 @@ class ExplorerNode : public rclcpp::Node {
       ctl_->after_step(e, env_->low_rl(), env_->low_ep());
       return true;
     }
-    if (instr_.active() && running()) {   // 지시 감독: 실패가 잇따르거나 시간이 넘으면 멈추고 알림
-      if (const char* g = instr_.give_up(now().seconds())) {
-        end_follow("");
-        end_goto();
-        instr_.stop();
-        say_goto(std::string(std::strcmp(g, "could not reach") == 0 ? "못 감: " : "못 찾음: ") + instruction_ + " — " + g);
-        stop("paused", std::string("지시를 끝내지 못함 (") + g + ")", true);
-      }
-    }
     // 다시 켠 판: rerun_idle_max_s 안에 위층이 "후보 0 · 모두 구멍"(대충 다 앎 판정의 시작)이면 10 s 를 기다리지 않고 바로 끝 (이미 다 돈 지도에서
     // 제자리 회전·구멍 훑기를 10 s 넘게 하던 것 — 2026-11-23 시연). 그 안에 아니면 보통 탐사 규칙 그대로. 처음 켠 판(시뮬과 같은 길)은 안 건드림
     if (rerun_) {
-      if (nav_gh_ || goto_.active() || follower_.active()) {
+      if (nav_gh_) {
         rerun_ = false;
       } else if (ctl_->rough_since() >= 0) {   // 지도를 채운 뒤 첫 결정부터 "후보 0 · 모두 구멍" — 10 s 기다리지 않고 끝
         rerun_ = false;
@@ -1669,24 +1528,17 @@ class ExplorerNode : public rclcpp::Node {
         rerun_ = false;   // 그만큼 지나도 "후보 0" 이 아니면 갈 곳이 있음 — 보통 탐사 규칙
       }
     }
-    // 판 끝 (시뮬 finish_step 의 합친 탐사 규칙 — combine_run.cpp:1270). 물체로 가는 중이면 끝내지 않음
-    if (goto_.active() || follower_.active()) {
-    } else if (ctl_->rough_done(e.step) && instr_.active()) {   // 지시가 남았는데 "대충 다 앎": 판을 끝내지 않고 물체 후보로 (판단 모델에 물음), 물체도 없으면 못 찾음
-      if (!dec_up_ || !objects_ || map_objects().empty()) {
-        instr_.stop();
-        say_goto("못 찾음: " + instruction_ + " — 다 탐사했는데 지도에 맞는 물체가 없음");
-        stop("paused", "지시를 끝내지 못함 (다 탐사함)", true);
-      } else if (!dec_up_->waiting() && e.step % lp_.decide_steps == 0) dec_up_->ask("exploration is done but the instruction is not");
-    } else if (ctl_->rough_done(e.step)) {   // 후보 모드 "대충 다 앎" 끝 (Ctl::rough_done — low_explore_check 끝 코드 11 과 같은 판정)
+    // 판 끝 (시뮬 finish_step 의 합친 탐사 규칙 — combine_run.cpp:1270)
+    if (ctl_->rough_done(e.step)) {   // 후보 모드 "대충 다 앎" 끝 (Ctl::rough_done — low_explore_check 끝 코드 11 과 같은 판정)
       finish("끝: 대충 다 앎 (후보 0 · 남은 덩어리는 대충 아는 곳 안 구멍뿐 10 s)");
       return false;
     }
-    const int dn = (goto_.active() || follower_.active() || instr_.active()) ? 0 : env_->done();
+    const int dn = env_->done();
     if (dn == mdp::cur::kDeclareOk || dn == mdp::cur::kNoProgress || dn == mdp::cur::kTruncated) {
       finish(dn == mdp::cur::kDeclareOk ? "끝: 지도 닫힘 + 진척 없음 10 s (시뮬 성공 판정)" : dn == mdp::cur::kNoProgress ? "끝: 지도 진척 없음 (시뮬 실패 판정)" : "끝: 시간 한도");
       return false;
     }
-    ctl_->after_step(e, env_->low_rl(), env_->low_ep());   // 판단 모델도 피하는 칸 · 다시 고름은 Ctl 이 셈
+    ctl_->after_step(e, env_->low_rl(), env_->low_ep());   // 피하는 칸 · 다시 고름은 Ctl 이 셈
     return true;
   }
   void finish(const std::string& why) {
@@ -1719,10 +1571,9 @@ class ExplorerNode : public rclcpp::Node {
     }
   }
 
-  // 위층: 판단 모델 (기다리지 않음 — 요청은 비차단 소켓으로 걸음마다 조금씩, 답은 다음 걸음들에서 꺼냄) · 물체로 가기 · 따라가기.
-  // 걸린 ms (꺼져 있으면 −1)
+  // 위층: 규칙 (시뮬 low_explore_check --upper cand 와 같은 차례: 결정 차례에 Ctl::decide → 후보 만들기 · cand_pick — 후보 0 번).
+  // 주행 목표 중에는 위층 쉼. 걸린 ms (꺼져 있으면 −1)
   double decide() {
-    poll_class();
     if (!running()) {
       if (env_->low_cmd().follow != 0) env_->set_cmd(sim::LowCmd{-1, 0});
       return -1.0;
@@ -1733,82 +1584,21 @@ class ExplorerNode : public rclcpp::Node {
     }
     const auto t1 = clk::now();
     const lxc::View v{&env_->cfg(), &world_, env_->lmap(), env_->trail(), env_->cam_layer(), &env_->state(), env_->cand(), (uint32_t)env_->cand_cur(), env_->reach_keep()};
-    sim::LowCmd cmd;
-    int why = 0;
-    if (!use_dec_) {   // 규칙만 (시뮬 low_explore_check --upper cand 와 같은 차례: 결정 차례에 Ctl::decide → 후보 만들기 · cand_pick)
-      if (ctl_->due(env_->state())) {
-        cmd = ctl_->decide(v, fwork_, &why);
-        env_->set_cmd(cmd);
-        why_dec_ = why;
-        publish_goal(cmd.target);
-      }
-      const double dec_ms = ms_since(t1);
-      if (env_->state().step % lp_.decide_steps == 0) publish_cands();
-      return dec_ms;
-    }
-    if ((!instruction_.empty() || dec_obj_always_) && objects_ && (env_->state().step % lp_.decide_steps == 0 || obj_dirty_)) {
-      obj_dirty_ = false;
-      dec_up_->set_known_objects(known_objects());
-      dec_up_->set_objects(map_objects());   // 지도 물체 모두 (설 자리는 Upper::object_spots 가 탐사 지도에서, 칸 고르기는 Upper::pick_objects)
-    }
-    const bool stepped_change = dec_up_->step(v, *ctl_, *dec_cli_, &cmd, &why);
-    if (stepped_change) {
+    if (ctl_->due(env_->state())) {
+      int why = 0;
+      const sim::LowCmd cmd = ctl_->decide(v, fwork_, &why);
       env_->set_cmd(cmd);
       why_dec_ = why;
       publish_goal(cmd.target);
     }
-    if (env_->state().step % lp_.decide_steps == 0) publish_object_cands();
-    if (dec_up_->take_stop_pick()) {   // 판단 모델이 멈춤 후보를 고름 ("멈춰" · "거기 서") → 따라가기 · 물체로 가기 끝, 꺼짐 (다시 켜면 이어 감)
-      end_follow("");
-      end_goto();
-      instr_.stop();
-      say_goto("판단 모델이 멈춤을 고름 — 멈춤 (지시: " + instruction_ + ")");
-      stop("paused", "판단 모델이 멈춤을 고름", true);
-    }
-    lxd::Params::Obj pick;
-    const bool picked = dec_up_->take_object_pick(&pick);
-    if (follower_.active() && stepped_change) end_follow("판단 모델이 따라가기 대신 탐사 자리를 고름");
-    if (goto_.active() && stepped_change) { end_goto(); say_goto("판단 모델이 물체 대신 탐사 자리를 고름"); }
-    if (picked && pick.follow) {   // 판단 모델이 따라가기 후보를 고름 → 그 사람을 따라감 (목표는 노드가 쥠 — 판단 모델은 답만 받고, 사람이 많이 옮기면 다시 물음)
-      end_follow("");
-      follower_.start(pick.oid, pick.x, pick.y, now().seconds());
-      dec_up_->set_external(true);
-      char b[160];
-      std::snprintf(b, sizeof b, "판단 모델이 따라가기를 고름: %s (%.2f, %.2f) — %.1f m 뒤에서 최대 %.1f m/s", pick.oid.c_str(), pick.x, pick.y, follower_.params().dist,
-                    follower_.params().v_max);
-      say_goto(b);
-    } else if (picked) end_follow("");
-    if (follower_.active()) follow_step();
-    if (picked && !pick.follow) start_goto(pick);
-    if (goto_.active()) apply_goto_cmd();
-    if (dec_up_->n_ans() > 0 && dec_cli_->n_png() != n_png_pub_ && !dec_cli_->last_png().empty()) {   // 서버가 답한 적 있고 새 요청을 보냈으면 그 지도 그림을 RViz 로
-      n_png_pub_ = dec_cli_->n_png();
-      publish_dec_png(dec_cli_->last_png());
-    }
     const double dec_ms = ms_since(t1);
-    if (env_->state().step % lp_.decide_steps == 0) publish_cands();   // candidates: 판단 모델이 마지막으로 만든 후보 목록 그대로 (따로 안 만듦)
+    if (env_->state().step % lp_.decide_steps == 0) publish_cands();
     return dec_ms;
-  }
-  // 판단 모델(또는 지시 쪽 규칙)이 물체 후보를 고름 → 그 설 자리로, 닿으면 물체를 바라보고 멈춤
-  void start_goto(const lxd::Params::Obj& pick) {
-    float gx = 0.f, gy = 0.f;
-    const auto* d = find_object(pick.oid);
-    if (!d || std::hypot(d->bbox.center.position.x - pick.x, d->bbox.center.position.y - pick.y) > 1.0) {   // 요청 뒤 물체가 지도에서 빠지거나 옮김 → 옛 자리로 안 가고 다시 물음
-      say_goto("고른 물체가 지도에서 빠지거나 옮김: " + pick.oid + " — 다시 물음");
-      dec_up_->ask("chosen object is gone or moved");
-    } else if (env_->cell_xy(pick.vp, &gx, &gy)) {
-      goto_.start(pick.oid, pick.oid, pick.cls, gx, gy, true, pick.x, pick.y, now().seconds());
-      dec_up_->set_external(true);
-      char b[160];
-      std::snprintf(b, sizeof b, "물체 후보를 고름: %s — 설 자리 (%.2f, %.2f) 로%s", pick.oid.c_str(), gx, gy, dec_up_->n_fb_obj() > fb_obj_seen_ ? " (판단 모델 대신 규칙)" : "");
-      fb_obj_seen_ = dec_up_->n_fb_obj();
-      say_goto(b);
-    }
   }
 
   // 명령 발행: 녹화 · 멈춤이면 0 · 속도 한도 → cmd_debug (dry run·debug) · /cmd_vel (실제 주행이고 켜짐·입력 정상일 때만)
   void publish_cmd(const builtin_interfaces::msg::Time& stamp, float& v, float& w) {
-    if (rec_) {   // 그때 아래층 목적지도 (다시 못 내는 판단 모델 위층의 목표 — node_stats)
+    if (rec_) {   // 그때 아래층 목적지도 (node_stats)
       float gx = NAN, gy = NAN;
       const sim::LowCmd& lc = env_->low_cmd();
       if (lc.follow != 0) env_->cell_xy(lc.target, &gx, &gy);
@@ -1854,20 +1644,12 @@ class ExplorerNode : public rclcpp::Node {
       st.data += lb;
     }
     if (nav_vacated_ > 0) st.data += " · 비워진 칸 " + std::to_string(nav_vacated_);
-    if (!use_dec_) st.data += " · 위층 규칙 (판단 모델 끔)";
-    else if (dec_up_) {
-      char b2[300];
-      std::snprintf(b2, sizeof b2, " · 판단 모델: 보냄 %ld 답 %ld (마지막 %.0f ms) 시간 끝 %ld 실패 %ld%s%s 후보 안 맞음 %ld 규칙 대신 %ld%s", dec_up_->n_sent(), dec_up_->n_ans(), dec_up_->last_ms(),
-                    dec_up_->n_timeout(), dec_up_->n_fail(), dec_up_->last_err().empty() ? "" : " — ", dec_up_->last_err().c_str(), dec_up_->n_nomatch(), dec_up_->n_fallback(),
-                    dec_up_->waiting() ? " · 기다리는 중" : "");
-      st.data += b2;
-    }
     pub_status_->publish(st);
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 10000, "%s", st.data.c_str());
   }
 
-  // candidates (map 틀, 결정마다): DELETEALL 뒤 후보마다 구(시점) · 글(판단 모델 글자 · 번호 · 넓이/시간) · 시점→덩어리 대표 칸 선 · 덩어리 프론티어 칸(작은 상자),
-  // 색 = 보통 초록 · 지금 목표 파랑 · 실패 기억(이 번호 포기 또는 1 m 안 실패 자리) 주황 · 쉬는 덩어리 회색, 판단 모델 마지막 답 시간 글, 로봇 자취(최근 60 s, 오래될수록 옅음)
+  // candidates (map 틀, 결정마다): DELETEALL 뒤 후보마다 구(시점) · 글(글자 · 번호 · 넓이/시간) · 시점→덩어리 대표 칸 선 · 덩어리 프론티어 칸(작은 상자),
+  // 색 = 보통 초록 · 지금 목표 파랑 · 실패 기억(이 번호 포기 또는 1 m 안 실패 자리) 주황 · 쉬는 덩어리 회색, 로봇 자취(최근 60 s, 오래될수록 옅음)
   void publish_cands() {
     if (!debug_) return;
     const cand::Out& o = ctl_->cands();
@@ -1907,9 +1689,8 @@ class ExplorerNode : public rclcpp::Node {
       sp.scale.x = sp.scale.y = sp.scale.z = 0.22;
       color(sp, r, g, b, 0.9f);
       ma.markers.push_back(sp);
-      const bool asked = dec_up_ && dec_up_->last_pick_id() == c.id;   // 판단 모델의 마지막 답이 고른 후보
       char buf[96];
-      std::snprintf(buf, sizeof buf, "%c#%d:%.0fm2/%.0fs%s%s", 'A' + (int)i, c.id, c.gain_m2, c.t_s, c.aborts > 0 ? "!" : "", asked ? "<" : "");   // RViz 글은 빈칸이 넓어 빈칸 없이
+      std::snprintf(buf, sizeof buf, "%c#%d:%.0fm2/%.0fs%s", 'A' + (int)i, c.id, c.gain_m2, c.t_s, c.aborts > 0 ? "!" : "");   // RViz 글은 빈칸이 넓어 빈칸 없이
       const double tsz = 0.30;   // 글 높이 (m) — 지도 위에서 읽히게
       const geometry_msgs::msg::Point at = pt(c.vp);
       auto bg = base("cand_text_bg", (int)i, visualization_msgs::msg::Marker::CUBE);   // 글 밑 어두운 판 (TEXT 는 배경이 없음)
@@ -1967,7 +1748,7 @@ class ExplorerNode : public rclcpp::Node {
       ma.markers.push_back(tr);
     }
     pub_cand_->publish(ma);
-    {   // 상태 글 (화면 고정 · 어두운 바탕 — RViz TextOverlay "Candidates text"): 후보 수 · 쉬는 덩어리 · 후보 시간 · 지금 목표 · 판단 모델 마지막 답 글자·지연
+    {   // 상태 글 (화면 고정 · 어두운 바탕 — RViz TextOverlay "Candidates text"): 후보 수 · 쉬는 덩어리 · 후보 시간 · 지금 목표
       rviz_2d_overlay_msgs::msg::OverlayText ot;
       ot.action = rviz_2d_overlay_msgs::msg::OverlayText::ADD;
       ot.width = 640; ot.height = 90;
@@ -1979,160 +1760,14 @@ class ExplorerNode : public rclcpp::Node {
       ot.text_size = 13.f; ot.line_width = 2; ot.font = "DejaVu Sans Mono";
       int cur_k = -1;
       for (size_t i = 0; i < o.c.size(); ++i) if (o.c[i].id == ctl_->cur_id()) cur_k = (int)i;
-      const double dt_s = (double)env_->cfg().substeps * env_->cfg().dt;
       char buf[400];
-      int n = std::snprintf(buf, sizeof buf, "candidates %zu  dormant %d  build %.1f ms%s\ngoal: %s", o.c.size(), o.n_dormant, o.ms, o.rotate ? "  (rotate)" : "",
+      std::snprintf(buf, sizeof buf, "candidates %zu  dormant %d  build %.1f ms%s\ngoal: %s", o.c.size(), o.n_dormant, o.ms, o.rotate ? "  (rotate)" : "",
                             cur_k >= 0 ? (std::string(1, (char)('A' + cur_k)) + " #" + std::to_string(ctl_->cur_id())).c_str() : "none");
-      if (dec_up_) {
-        const int as = dec_up_->last_ans_step();
-        n += std::snprintf(buf + n, sizeof buf - (size_t)n, "\ndecider: %s #%d  %.1f s ago  latency %.1f s  ans %ld/%ld%s%s", dec_up_->last_choice().empty() ? "-" : dec_up_->last_choice().c_str(),
-                           dec_up_->last_pick_id(), as >= 0 ? (env_->state().step - as) * dt_s : -1.0, dec_up_->last_ms() / 1000.0, dec_up_->n_ans(), dec_up_->n_sent(),
-                           dec_up_->last_err().empty() ? "" : "  err: ", dec_up_->last_err().c_str());
-        if (!dec_up_->last_trigger().empty() && n < (int)sizeof buf)
-          n += std::snprintf(buf + n, sizeof buf - (size_t)n, "\nasked because: %s%s", dec_up_->last_trigger().c_str(), dec_up_->waiting() ? " (waiting)" : "");
-      }
       ot.text = buf;
-      if (!instruction_.empty()) ot.text += "\ngoal: " + instruction_ + " — " + goal_status_;   // 지시와 마지막 진행 (/explore/goal_status)
       pub_cand_txt_->publish(ot);
     }
   }
 
-  // 물체 지도의 마지막으로 본 뒤 초: 물체 지도(/perception/object_map)가 낸 때 값(covariance[35]) + 그 뒤 지난 시간 (/perception/objects 는 10 Hz 로 늘 다시 나오므로 덧셈은 0.1 s 안팎)
-  double seen_s_of(const vision_msgs::msg::Detection3D& d) const {
-    const double age = objects_ ? std::max(0.0, (now() - rclcpp::Time(objects_->header.stamp, get_clock()->get_clock_type())).seconds()) : 0.0;
-    return d.results[0].pose.covariance[35] + (objects_ && objects_->header.stamp.sec > 0 ? age : 0.0);
-  }
-  // 판단 모델 물체 후보 재료: 지도 물체 모두 (obj_stale_s 넘게 안 본 것 빼고), class_hint 클래스면 match 1
-  std::vector<lxd::Params::Obj> map_objects() const {
-    std::vector<lxd::Params::Obj> ob;
-    for (const auto& d : objects_->detections) {
-      if (d.results.empty()) continue;
-      lxd::Params::Obj o;
-      o.oid = d.id;
-      o.cls = d.results[0].hypothesis.class_id;
-      o.x = (float)d.bbox.center.position.x;
-      o.y = (float)d.bbox.center.position.y;
-      o.match = !target_class_.empty() && o.cls == target_class_ ? 1.f : 0.f;
-      o.seen_s = (float)seen_s_of(d);
-      if (o.seen_s > obj_stale_s_) continue;
-      if (fails_.blocked(o.oid, o.cls, o.x, o.y, now().seconds())) continue;   // 못 간 물체는 잠시 뺌 (task_sup.h Fails)
-      ob.push_back(o);
-      if (is_follow_class(o.cls) && o.seen_s <= dec_vis_s_) { o.follow = true; ob.push_back(o); }   // 지금 보이는 사람: 따라가기 후보도
-    }
-    return ob;
-  }
-  bool is_follow_class(const std::string& c) const { for (const auto& f : follow_classes_) if (f == c) return true; return false; }
-  // 따라가기 입력: 물체 지도의 따라갈 클래스 항목 (사람은 object_map 이 최신 측정으로 옮김)
-  std::vector<ofl::Person> persons() const {
-    std::vector<ofl::Person> v;
-    if (!objects_) return v;
-    for (const auto& d : objects_->detections)
-      if (!d.results.empty() && is_follow_class(d.results[0].hypothesis.class_id))
-        v.push_back({d.id, (float)d.bbox.center.position.x, (float)d.bbox.center.position.y, (float)seen_s_of(d)});
-    return v;
-  }
-  // 따라가기 끝 (why 가 있으면 알림)
-  void end_follow(const std::string& why) {
-    if (!follower_.active() && why.empty()) return;
-    follower_.stop();
-    if (dec_up_) dec_up_->set_external(false);
-    if (!why.empty()) say_goto(why);
-  }
-  // 따라가기 한 걸음: 아래층 명령을 정하고 (다시 묻기 · 포기 처리)
-  void follow_step() {
-    const sim::EnvState& e = env_->state();
-    const float res = env_->cfg().res;
-    const auto spot = [&](float x, float y, float px, float py, float* gx, float* gy) {
-      const ofl::Params& fp = follower_.params();
-      return ofl::spot_on_map(env_->lmap(), env_->cfg().size, world_.gw, world_.gh, world_.ox, world_.oy, res, x, y, px, py, fp.stop, fp.clear, fp.search, gx, gy);
-    };
-    const auto cell = [&](float x, float y) {
-      const int cx = (int)std::floor((x - world_.ox) / res), cy = (int)std::floor((y - world_.oy) / res);
-      return cx < 0 || cy < 0 || cx >= world_.gw || cy >= world_.gh ? -1 : cy * world_.gw + cx;
-    };
-    const ofl::Out o = follower_.step(now().seconds(), e.x + e.ex, e.y + e.ey, persons(), spot);
-    follow_out_ = o;
-    if (o.mode == ofl::kGiveUp) {
-      env_->set_cmd(sim::LowCmd{-1, 1});
-      end_follow("사람을 놓침: " + follower_.oid() + " — " + std::to_string((int)(follower_.params().lost_s + follower_.params().search_s)) + " s 못 찾아 멈춤");
-      stop("paused", "따라가던 사람을 놓침 (찾기 시간 끝)", true);
-      publish_follow();
-      return;
-    }
-    const sim::LowCmd c = ofl::cmd_of(o, follower_.params(), cell);
-    const sim::LowCmd& cur = env_->low_cmd();
-    if (c.target != cur.target || c.follow != cur.follow || c.face != cur.face || c.w_idle != cur.w_idle || c.vmax != cur.vmax) {
-      env_->set_cmd(c);
-      publish_goal(c.target);
-    }
-    if (o.reask) dec_up_->ask("followed person moved");
-    if (env_->state().step % lp_.decide_steps == 0) publish_follow();
-  }
-  // RViz candidates (ns follow): 따라가는 사람 (주황 원기둥 + 글 — 모드 · 거리), 없으면 지움
-  void publish_follow() {
-    if (!debug_) return;
-    visualization_msgs::msg::MarkerArray ma;
-    for (int k = 0; k < 2; ++k) {
-      visualization_msgs::msg::Marker m;
-      m.header.frame_id = map_frame_;
-      m.header.stamp = now();
-      m.ns = "follow";
-      m.id = k;
-      if (!follower_.active()) { m.action = m.DELETE; ma.markers.push_back(m); continue; }
-      m.pose.position.x = follow_out_.px;
-      m.pose.position.y = follow_out_.py;
-      m.pose.orientation.w = 1.0;
-      static const char* mn[5] = {"끔", "따라감", "섬", "찾는 중", "놓침"};
-      if (k == 0) { m.type = m.CYLINDER; m.pose.position.z = 0.6; m.scale.x = m.scale.y = 0.4; m.scale.z = 1.2; m.color.r = 1.0f; m.color.g = 0.5f; m.color.a = 0.5f; }
-      else {
-        m.type = m.TEXT_VIEW_FACING; m.pose.position.z = 1.5; m.scale.z = 0.25; m.color.r = m.color.g = m.color.b = m.color.a = 1.0f;
-        char b[96];
-        std::snprintf(b, sizeof b, "%s %s %.1f m", follower_.oid().c_str(), follow_out_.searching ? mn[3] : mn[std::clamp(follow_out_.mode, 0, 4)], follow_out_.d);
-        m.text = b;
-      }
-      ma.markers.push_back(m);
-    }
-    pub_cand_->publish(ma);
-  }
-  // 판단 모델 글에 넣을 아는 물체: 가까운 10 개 "chair-3 chair 1.2 m front-left seen 4 s" (+ " visible" — 지금 보임) — lxd::Upper::known_lines (시뮬과 같은 함수)
-  std::vector<std::string> known_objects() const {
-    const sim::EnvState& s = env_->state();
-    std::vector<lxd::Upper::Known> k;
-    for (const auto& d : objects_->detections)
-      if (!d.results.empty())
-        k.push_back({d.id, d.results[0].hypothesis.class_id, d.bbox.center.position.x, d.bbox.center.position.y, seen_s_of(d)});
-    return lxd::Upper::known_lines(k, s.x + s.ex, s.y + s.ey, s.th + s.eth, dec_vis_s_);
-  }
-  // 판단 모델 요청의 물체 후보 글자 (A … — 프론티어 후보보다 앞 글자) 를 candidates 에 (ns cand_obj): 흰 바탕 원 + 글자 + 물체 이름
-  void publish_object_cands() {
-    if (!debug_) return;
-    visualization_msgs::msg::MarkerArray ma;
-    visualization_msgs::msg::Marker del;
-    del.header.frame_id = map_frame_;
-    del.ns = "cand_obj";
-    del.action = visualization_msgs::msg::Marker::DELETEALL;
-    ma.markers.push_back(del);
-    const auto& ob = dec_up_->last_objects();
-    for (size_t i = 0; i < ob.size() && (!instruction_.empty() || dec_obj_always_); ++i) {
-      float x = 0.f, y = 0.f;
-      if (!env_->cell_xy(ob[i].vp, &x, &y)) continue;
-      for (int k = 0; k < 2; ++k) {
-        visualization_msgs::msg::Marker m;
-        m.header.frame_id = map_frame_;
-        m.header.stamp = now();
-        m.ns = "cand_obj";
-        m.id = (int)i * 2 + k;
-        m.pose.position.x = x;
-        m.pose.position.y = y;
-        m.pose.orientation.w = 1.0;
-        if (k == 0) { m.type = m.CYLINDER; m.pose.position.z = 0.05; m.scale.x = m.scale.y = 0.42; m.scale.z = 0.02; m.color.r = m.color.g = m.color.b = 1.0f; m.color.a = 0.95f; }
-        else { m.type = m.TEXT_VIEW_FACING; m.pose.position.z = 0.4; m.scale.z = 0.3; m.color.r = 0.1f; m.color.g = 0.1f; m.color.b = 0.1f; m.color.a = 1.0f;
-               m.text = std::string(1, (char)('A' + (int)i)) + " " + ob[i].oid; }
-        ma.markers.push_back(m);
-      }
-    }
-    pub_cand_->publish(ma);
-  }
   // 지도 좌표 → 탐사 지도 칸 (창 밖이면 −1)
   int xy_cell(float x, float y) const {
     const float res = env_->cfg().res;
@@ -2140,53 +1775,10 @@ class ExplorerNode : public rclcpp::Node {
     if (cx < 0 || cy < 0 || cx >= world_.gw || cy >= world_.gh) return -1;
     return cy * world_.gw + cx;
   }
-  const vision_msgs::msg::Detection3D* find_object(const std::string& oid) const {
-    if (!objects_) return nullptr;
-    for (const auto& d : objects_->detections) if (d.id == oid && !d.results.empty()) return &d;
-    return nullptr;
-  }
-  // 물체로 가기 명령 (task_sup.h — 판단 모델이 고른 물체의 설 자리 · 닿으면 물체 쪽으로 돌기)
-  void apply_goto_cmd() {
-    const sim::LowCmd c = goto_.cmd([this](float x, float y) { return xy_cell(x, y); });
-    const sim::LowCmd& cur = env_->low_cmd();
-    if (c.target != cur.target || c.follow != cur.follow || c.face != cur.face) {
-      env_->set_cmd(c);
-      publish_goal(c.target);
-    }
-  }
-  void end_goto() {
-    if (!goto_.active()) return;
-    goto_.cancel();
-    env_->set_cmd(sim::LowCmd{-1, 0});
-    if (dec_up_) dec_up_->set_external(false);
-  }
-  void finish_goto() {
-    if (dec_up_) dec_up_->set_external(false);
-    env_->set_cmd(sim::LowCmd{-1, 0});
-    instr_.stop();
-    say_goto("도착: " + goto_.label() + (goto_resume_ ? " — 탐사를 이어 감" : " — 멈춤"));
-    if (!goto_resume_) stop("paused", "물체에 도착 (goto_resume false)", true);
-  }
-  // 못 감 (막힘 · 경로 없음 — 뒤로 물러나지 않음): 그 물체를 잠시 후보에서 빼고 판단 모델에 다시 물음
-  void fail_goto() {
-    const double t = now().seconds();
-    if (!goto_.oid().empty()) fails_.add(goto_.oid(), goto_.cls(), goto_.fx(), goto_.fy(), t);
-    instr_.failed();
-    if (dec_up_) {
-      dec_up_->set_external(false);
-      dec_up_->ask("could not reach " + (goto_.oid().empty() ? std::string("the spot") : goto_.oid()));
-    }
-    env_->set_cmd(sim::LowCmd{-1, 1});   // 목표 없음 — 다음 답까지 제자리
-    char b[200];
-    std::snprintf(b, sizeof b, "못 감: %s (%s) — 그 물체를 %.0f s 빼고 다시 물음 (이 지시 실패 %d/%d)", goto_.label().c_str(), goto_.why(), goto_.params().fail_ttl_s,
-                  instr_.fails(), goto_.params().max_fail);
-    say_goto(b);
-  }
   void say_goto(const std::string& s) {
     std_msgs::msg::String m;
     m.data = s;
     pub_goal_status_->publish(m);
-    goal_status_ = s;
     RCLCPP_INFO(get_logger(), "%s", s.c_str());
   }
   void publish_goal(int cell) {
@@ -2232,8 +1824,6 @@ class ExplorerNode : public rclcpp::Node {
   std::unique_ptr<RobotEnv> env_;
   lxc::Params lp_;
   std::unique_ptr<lxc::Ctl> ctl_;
-  std::unique_ptr<lxd::Upper> dec_up_;
-  std::unique_ptr<DeciderClient> dec_cli_;
   std::unique_ptr<lowrec::Writer> rec_;
   std::shared_ptr<tf2_ros::Buffer> tf_buf_;
   std::shared_ptr<tf2_ros::TransformListener> tf_lis_;
@@ -2255,37 +1845,15 @@ class ExplorerNode : public rclcpp::Node {
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub_cmd_vel_;
   rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr pub_cmd_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_status_, pub_state_;
-  rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr pub_dec_img_;
-  // 판단 모델에 보낸 PNG 를 rgb8 로 풀어 decider_image 로 (보기만 — 요청에는 손대지 않음)
-  void publish_dec_png(const std::vector<uint8_t>& png) {
-    if (!pub_dec_img_) return;
-    png_image pi{};
-    pi.version = PNG_IMAGE_VERSION;
-    if (!png_image_begin_read_from_memory(&pi, png.data(), png.size())) return;
-    pi.format = PNG_FORMAT_RGB;
-    sensor_msgs::msg::Image im;
-    im.data.resize(PNG_IMAGE_SIZE(pi));
-    if (!png_image_finish_read(&pi, nullptr, im.data.data(), 0, nullptr)) { png_image_free(&pi); return; }
-    im.header.stamp = now();
-    im.header.frame_id = "map";
-    im.width = pi.width;
-    im.height = pi.height;
-    im.encoding = "rgb8";
-    im.step = pi.width * 3;
-    pub_dec_img_->publish(im);
-  }
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_goal_status_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr sub_goal_;
-  std::string target_class_, goal_status_;
-  ClassAsk cls_ask_;
-  std::vector<std::pair<std::string, std::string>> goal_words_;   // 판단 모델 없이 "○○ 로 가": 클래스 낱말 (goal_class_words)
+  std::vector<std::string> goal_classes_;   // "○○ 로 가": 탐지기 클래스 목록 (class_files)
+  std::vector<std::pair<std::string, std::string>> goal_words_;   // "○○ 로 가": 클래스 낱말 (goal_class_words)
   limo_fire_explore::StandCfg stand_;
   std::string nav_last_why_;   // 마지막 주행 목표가 끝난 까닭 (goal_status 글)
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr self_nav_;
   rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr rule_gh_;
-  std::unique_ptr<DeciderClient> cls_cli_;   // 지시 클래스 묻기 (위층 요청과 따로 — 답이 섞이지 않게)
   bool debug_ = false;
-  bool use_dec_ = true;   // decider 파라미터 (false = 규칙만)
   fu::Work fwork_;        // Ctl::decide 자리 (후보 모드에선 안 씀)
   double pitch_check_deg_ = 1.0, pitch_check_s_ = 5.0;   // 깊이 카메라 숙임 점검 (check_pitch)
   int pitch_n_ = 0;
@@ -2293,22 +1861,8 @@ class ExplorerNode : public rclcpp::Node {
   sim::FloorFit floor_fit_{20000};
   std::string pitch_msg_;
   rclcpp::TimerBase::SharedPtr pitch_timer_;
-  double obj_stale_s_ = 600.0;
   rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr sub_objects_;
   vision_msgs::msg::Detection3DArray::ConstSharedPtr objects_;
-  bool obj_dirty_ = false;
-  ofl::Follower follower_;
-  ofl::Out follow_out_;
-  std::vector<std::string> follow_classes_;
-  bool dec_obj_always_ = false;   // decider_obj_always
-  double dec_vis_s_ = 1.0;        // decider_vis_s
-  bool goto_resume_ = false;
-  tsk::Goto goto_;
-  tsk::Fails fails_;
-  tsk::Instr instr_;
-  long fb_obj_seen_ = 0;
-  std::string instruction_;
-  long n_png_pub_ = 0;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr pub_done_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_goal_, pub_cand_;
   rclcpp::Publisher<rviz_2d_overlay_msgs::msg::OverlayText>::SharedPtr pub_cand_txt_;

@@ -35,7 +35,7 @@ ros2 launch limo_fire_perception perception.launch.xml          # 탐지 + 물�
 - 조건 노드(CUDA 12.4+ `cudaGraphConditionalHandle`): 해석 커널이 장치에서 조건 값을 정해, 물체가 없는 장은 마스크 커널을 건너뛴다 (CPU 왕복 없음). 안 되면 일반 그래프 → 그래프 없음 순으로 물러난다
 - GPU 를 기다릴 때 CPU 는 잠든다 (`cudaEventBlockingSync`, 바쁜 대기 없음)
 - 영상은 실행기 콜백이 받아 GPU 가 비었으면 바로 걸고, 일하는 중이면 가장 최근 것 하나만 쥔다(밀린 앞 장은 버림). 끝나면 결과를 꺼내자마자 쥔 장을 GPU 에 건 뒤 앞 장을 발행한다
-  (`TrtYolo::ready` = `cudaEventQuery`, 기다리지 않음). `gpu_thread: true` 면 옛 판 — 작업 스레드가 WaitSet 으로 받고 `collect` 로 기다림 (TODO(제거): 로봇 확인 뒤)
+  (`TrtYolo::ready` = `cudaEventQuery`, 기다리지 않음)
 - 마스크: 원형 해상도(120×160)에서 계수와 내적(로짓) → 입력 크기로 쌍선형(align_corners=False) → 상자(`x1 <= u < x2`) 밖 버림 → 로짓 > 0.
   Ultralytics `process_mask(upsample=True)` 와 같은 순서라, 같은 엔진 출력으로 만든 Ultralytics 결과와 물체 번호 영상이 픽셀까지 같다 (시뮬 영상 4 장, 물체 1~3 개, 307,200 중 다른 픽셀 0)
 - 원형 마스크(2.4 MB)는 CPU 로 가져오지 않는다
@@ -257,10 +257,10 @@ PY
 
 ## 스레드·메모리 (2026-11-17)
 
-로봇에서 판단 모델(llama-server d1-3B, 약 4.1 GB + 요청 버퍼)이 인식 + RViz 와 같이 돌 때 GPU 메모리 부족(NvMap error 12)으로 죽어 인식 쪽을 줄였다.
+로봇에서 그때의 탐사 위층 언어 모델 서버(약 4.1 GB + 요청 버퍼 — 2026-11-23 지움)가 인식 + RViz 와 같이 돌 때 GPU 메모리 부족(NvMap error 12)으로 죽어 인식 쪽을 줄였다.
 
 - **한 스레드**: 컨테이너는 `component_container`(실행기 스레드 1). `object_detector` 도 그 스레드에서 — 영상 콜백은 GPU 에 걸기만(비동기), 끝났나는 2 ms 타이머가 묻기만 하므로
-  추론 동안 실행기를 막지 않는다(콜백 최대 시간을 5 초 로그 "콜백 최대 ms" 로 봄). 2026-11-18 전에는 GPU 를 기다리는 작업 스레드가 따로 있었다(`gpu_thread: true` 로 그 판).
+  추론 동안 실행기를 막지 않는다(콜백 최대 시간을 5 초 로그 "콜백 최대 ms" 로 봄). 2026-11-18 전에는 GPU 를 기다리는 작업 스레드가 따로 있었다(2026-11-23 로봇에서 이 판이 30 장/초·콜백 최대 3.4 ms 로 확인돼 옛 판은 지움).
   `object_map` 는 받기 콜백에서 일하지 않는다(예전엔 콜백 안에서 처리 + TF 를 최대 0.2 s 기다림 — 1116 실시간 재생에서 2500 장 중 71 번 33 ms 넘게, 최대 232 ms 막음):
   탐지·깊이 짝은 작업 줄(`max_pending` 10 장, 넘치면 가장 오래된 장을 버려 최신 쪽만 남김)에 넣기만 하고, `process_period`(20 ms, 노드 시계) 타이머가
   그 시각 TF 가 있는 장부터 처리한다(`tf_wait` 지나도 없으면 버림). 물체의 "마지막 본 시각"은 처리한 때가 아니라 받은 때. TF 리스너도 따로 스레드 없이 이 노드 콜백.
@@ -295,7 +295,7 @@ Orin 메모리 어림 (기본: yolo_coco + 매퍼, 로봇에서 RViz 안 켬):
   켤 때 로그 `GPU 메모리(대략): 엔진 … 실행 문맥 … (TensorRT 작업 메모리 …)` 로 잰다. 지연 로딩은 CUDA 12.2+ 리눅스(535 드라이버~)에서 이미 기본이라([CUDA 12.2 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.2.0/cuda-toolkit-release-notes/index.html)) JetPack 6 에선 보통 그대로 — 환경에서 EAGER 로 꺼져 있던 경우만 준다(TensorRT 가 `CUDA lazy loading is not enabled` 경고를 냈었는지 로봇에서 확인).
 - CPU(RSS 436 MB 였음): 매퍼 영상 줄 18 MB + 스레드(멀티 → 한 스레드 컨테이너·TF 스레드) ≈ **20~35 MB** 덜 씀
   (PC 대역 시험 85 → 52 MB). 깊이 영상(614 KB × 30 장/초)·카메라 영상(921 KB)을 받기 메시지로 돌려 써 할당·페이지 폴트가 줄어든다(RSS 보다는 CPU 몫).
-- 판단 모델 OOM 을 막기엔 작다. 큰 것은 RViz 를 로봇 밖(PC)에서 띄우기, 엔진 작업 메모리 줄이기(아래) 쪽이다.
+- 그 언어 모델 서버의 OOM 을 막기엔 작았다. 큰 것은 RViz 를 로봇 밖(PC)에서 띄우기, 엔진 작업 메모리 줄이기(아래) 쪽이다.
 - 엔진 작업 메모리 줄이기 (로봇에서 잴 것): 같은 ONNX 로 `trtexec … --memPoolSize=workspace:256M` 엔진을 만들어 노드 로그의 TensorRT 작업 메모리와 `추론 … ms` 를 지금 엔진과 견준다.
   빌드 작업 공간 기본은 GPU 메모리 전체라, 작업 메모리 = 활성 메모리 + 고른 전술의 스크래치(그 한도 안)다(같은 TensorRT 문서).
 

@@ -1,9 +1,9 @@
-// 합친 탐사(위층 fuel · slot0 · 판단 모델 + 아래층 규칙 추종기)의 위층 결정·목표 넘기기 — 로봇 하나 몫. 실물 노드(limo_fire_explore explorer)와
+// 합친 탐사(위층 후보 규칙 cand · 기준선 fuel · slot0 + 아래층 규칙 추종기)의 위층 결정·목표 넘기기 — 로봇 하나 몫. 실물 노드(limo_fire_explore explorer)와
 // 그 확인 도구(sim/tools/low_explore_check · low_explore_replay · room_run)가 같은 코드로 돌린다. combine_run.cpp 의 환경 하나 몫을 그대로 옮긴 것:
 //   피하는 칸 고리 kBl 8 · 반경 rec_bl_r · rec_bl_steps 걸음 (combine_run Avoid · avoided · avoid_add)
 //   결정할 때: 걸음 % decide_steps == 0 또는 redo · 피하지 않는 후보 차례
 //   fuel 이 목표 칸을 냄 (로봇 지도·지나간 길·깊이 층·지도 자세 — scripts/fuel_upper.h fu::decide)
-//   목표 넘기기: fuel 칸 → LowCmd{칸, 1} · 행동 칸 0 (목표 칸을 그대로 따라감). 그 밖(slot0 · 판단 모델 · fuel 이 못 냄) → LowCmd{−1, 0} ·
+//   목표 넘기기: fuel 칸 → LowCmd{칸, 1} · 행동 칸 0 (목표 칸을 그대로 따라감). 후보 규칙 cand → 고른 후보의 서는 자리 LowCmd{칸, 1}. 그 밖(slot0 · fuel 이 못 냄) → LowCmd{−1, 0} ·
 //                행동 칸 = 고른 후보 번호(피하지 않는 첫 후보 — 없으면 −1). fuel 이 "시점 자격 되는 덩어리 없음"(fu::kNone)이면 목표 없음(행동 칸 −1)
 //   행동 칸은 다음 결정까지 그대로 (combine_run 의 act 배열) — slot() 으로 꺼내 준비 단계(경로 계획 후보)에 넘김
 //   걸음 뒤: 막힘 신호(LowRl::stall 올라감) → 그 칸 피함 · fuel 기억 비움 · 다시 결정
@@ -37,7 +37,7 @@ struct Params {
   float approach_m = 0.5f;    // m (Nav2 progress_checker required_movement_radius 와 같은 값)
   int cand_commit = 0;      // 후보 0 번 규칙의 붙들기: 0 = 고른 차례 점수(겹침 뺀 값)로 keep 배 · 1 = 겹침 안 뺀 점수(넓이/시간)로 keep 배 (FUEL 처럼 새 것이 margin 넘게 좋을 때만 바꿈)
   int blk_abort_steps = 0;  // 지금 목표로 가며 충돌 검사 막힘(kLowImm) 걸음이 이만큼이면 그 목표 실패 · 피함 · 다시 결정 (EnvCfg::rec_abort — env.yaml recovery.goal_abort, 0 = 끔)
-  bool use_cand = false;    // 위층 후보 = scripts/cand_view.h (서는 자리 ≤ 8 개, 안정 번호). decide 는 후보 고르기(cand_pick)로, 판단 모델은 build_cands → go_cand
+  bool use_cand = false;    // 위층 후보 = scripts/cand_view.h (서는 자리 ≤ 8 개, 안정 번호). decide 는 후보 만들기(build_cands) → 고르기(cand_pick) → go_cand
   cand::Opt cand;
   static Params from_cfg(const sim::EnvCfg& c) {
     Params p;
@@ -75,7 +75,7 @@ class Ctl {
   // 결정 → 아래층 명령. why: 0 fuel · 1 slot0 (fuel 대신 또는 use_fuel 끔) · 2 목표 없음
   sim::LowCmd decide(const View& v, fu::Work& work, int* why = nullptr) {
     const sim::EnvState& s = *v.s;
-    if (p_.use_cand) { build_cands(v); return go_cand(v, -1, why); }
+    if (p_.use_cand) { build_cands(v); return go_cand(v, why); }
     const int K = mdp::hier::K;
     int pick = -1;   // slot0: 피하지 않는 첫 후보
     for (int j = 0; j < K && pick < 0; ++j) {
@@ -105,30 +105,13 @@ class Ctl {
     if (why) *why = w;
     return cmd_;
   }
-  // 위층 판단 모델 (upper decider — low_decider.h): 후보 want 를 고른 결정. why: 0 판단 모델 후보 · 1 slot0 차례 · 2 목표 없음. want < 0 이거나 피하는 칸 · 빈 칸이면 slot0 차례(피하지 않는 첫 후보).
-  // 목표 넘기기는 decide 의 slot0 가지 그대로 (판단 모델 · slot0 위층이 같은 길)
-  sim::LowCmd decide_slot(const View& v, int want, int* why = nullptr) {
-    const sim::EnvState& s = *v.s;
-    const int K = mdp::hier::K;
-    int pick = -1;
-    if (want >= 0 && want < K && v.cand[want] >= 0 && !avoided(v.cand[want], s.step)) pick = want;
-    for (int j = 0; j < K && pick < 0; ++j)
-      if (v.cand[j] >= 0 && !avoided(v.cand[j], s.step)) pick = j;
-    redo_ = false;
-    last_dec_ = s.step;
-    ++n_dec_;
-    cmd_ = sim::LowCmd{-1, 0};
-    slot_ = pick;
-    if (why) *why = pick >= 0 ? 1 : 2;   // 판단 모델 후보를 따른 결정도 1 (RL 을 빼기 전 규칙 가지 그대로 — 0 은 안 냄)
-    return cmd_;
-  }
   // ---- 후보 모드 (use_cand — scripts/cand_view.h)
-  // 결정 때 후보를 만듦 (판단 모델은 이 목록을 보고 go_cand 로 고름). 기억(cand_mem)은 판 동안 이어짐
+  // 결정 때 후보를 만듦. 기억(cand_mem)은 판 동안 이어짐
   const cand::Out& build_cands(const View& v) {
     const sim::EnvState& s = *v.s;
     if (cand_step_ == s.step) return cout_;   // 같은 걸음에 다시 부르면 그대로 (번호 나이 age 가 부른 수로 늘지 않게 · 시간 아낌)
     cand_step_ = s.step;
-    cand::In in{v.c, v.W, v.lmap, v.trail, v.cam, v.s, [this, &s](int cell) { return avoided(cell, s.step); }, cmd_.follow != 0 ? cmd_.target : -1};
+    cand::In in{v.c, v.W, v.lmap, v.trail, v.cam, v.s, [this, &s](int cell) { return avoided(cell, s.step); }};
     in.reach = v.reach;
     in.avoid_s = (float)(p_.bl_steps * (double)v.c->substeps * v.c->dt);   // 실패 뒤 피하는 시간과 같게
     cout_ = cand::build(in, p_.cand, cmem_, cwork_);
@@ -137,14 +120,13 @@ class Ctl {
     else rough_since_ = -1;
     return cout_;
   }
-  // 후보 idx 로 감 (−1 = 규칙: 지금 목표 번호가 목록에 있고 점수가 0 번의 keep 배 이상이면 그대로, 아니면 0 번). why: 0 후보로 감 · 2 목표 없음
-  sim::LowCmd go_cand(const View& v, int idx, int* why = nullptr) {
+  // 규칙(cand_pick)이 고른 후보로 감 (지금 목표 번호가 목록에 있고 점수가 0 번의 keep 배 이상이면 그대로, 아니면 0 번). why: 0 후보로 감 · 2 목표 없음
+  sim::LowCmd go_cand(const View& v, int* why = nullptr) {
     const sim::EnvState& s = *v.s;
     redo_ = false;
     last_dec_ = s.step;
     ++n_dec_;
-    const int n = (int)cout_.c.size();
-    if (idx < 0 || idx >= n) idx = cand_pick();
+    const int idx = cand_pick();
     if (idx < 0) {
       cmd_ = sim::LowCmd{-1, 0};
       slot_ = -1;
@@ -152,7 +134,7 @@ class Ctl {
       return cmd_;
     }
     const cand::Cand& c = cout_.c[idx];
-    if (c.recent_fail) ++n_refail_;   // 최근 실패한 후보로 감 (판단 모델이 골랐을 때만 생겨야 — 규칙은 안 고름)
+    if (c.recent_fail) ++n_refail_;   // 최근 실패한 후보로 감 (규칙은 안 고르므로 늘 0 이어야 — low_explore_check 가 확인)
     cmem_.note_target(c.id, s.step, v.W->ox + (c.vp % v.W->gw + 0.5f) * v.c->res, v.W->oy + (c.vp / v.W->gw + 0.5f) * v.c->res);
     if (c.id != cur_id_ || cmd_.follow == 0) blk_n_ = 0;   // 목표가 바뀌면 막힘 셈을 새로
     cur_id_ = c.id;
@@ -194,9 +176,6 @@ class Ctl {
   bool rough_done(int step) const { return p_.use_cand && rough_since_ >= 0 && step - rough_since_ >= p_.rough_steps; }
   // 지금 "후보 0 · 모두 구멍" 상태인지 (그 첫 걸음, 아니면 −1) — 노드가 다시 켠 판에서 기다리지 않고 끝낼 때 씀 (판정 자체는 그대로)
   int rough_since() const { return p_.use_cand ? rough_since_ : -1; }
-  // 지금 목표가 살아 있나 (고른 후보로 가는 경로가 있고 피하는 칸이 아님)
-  bool live(const sim::EnvState& s) const { return slot_ >= 0 && s.goal_cell >= 0 && s.p_n > 0 && !avoided(s.goal_cell, s.step); }
-  bool redo_pending() const { return redo_; }   // 막힘 · 통과 · 경로 끝 밖 · 경로 없음 뒤 바로 다시 결정해야 함
   // 걸음 뒤 (환경 step 끝 상태 · LowRl · LowEp)
   void after_step(const sim::EnvState& s, const sim::LowRl& rl, const sim::LowEp& L) {
     if (p_.use_cand) cmem_.note_pose(s.step, s.x + s.ex, s.y + s.ey, s.th + s.eth);

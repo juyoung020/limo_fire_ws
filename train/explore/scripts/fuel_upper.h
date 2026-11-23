@@ -66,16 +66,15 @@ struct Stat {
   long dec = 0, nodes = 0, kept = 0, sw = 0, fallback = 0, exact = 0;
   long slot_n = 0, slot_in = 0, slot_vp = 0;   // 후보 칸으로 나타낼 수 있나: 시뮬 후보가 있는 결정 수 · 고른 덩어리가 후보 K 개 중 하나의 덩어리 · 그 후보 칸에서 0.5 m 안이 목표 칸
   double slot_d = 0;                           // slot_in 결정에서 목표 칸과 그 후보 칸 사이 거리 합 (m)
-  // 후보 모음 셈 (전역일 때): 원래 덩어리 · 합침·나눔 뒤 · 피하는 칸 뺀 뒤 수의 합, 상한(max_nodes)에 걸린 결정 · 빠진 덩어리 수 · 그 BFS 길(m)·칸 수(m) 합·최댓값,
-  //   cand_cap 에 걸린 결정 · 빠진 후보 수 · 그 길(m)·틈(m) 합·최댓값 · 빠진 것 가운데 가장 앞(gpt 차례)
-  long g_raw = 0, g_mid = 0, g_dec = 0, cap_dec = 0, cap_drop = 0, cc_dec = 0, cc_drop = 0;
-  double cap_d = 0, cap_dmax = 0, cap_s = 0, cap_smax = 0, cc_d = 0, cc_dmax = 0, cc_s = 0, cc_smax = 0;
+  // 후보 모음 셈 (전역일 때): 원래 덩어리 · 합침·나눔 뒤 · 피하는 칸 뺀 뒤 수의 합, 상한(max_nodes)에 걸린 결정 · 빠진 덩어리 수 · 그 BFS 길(m)·칸 수(m) 합·최댓값
+  long g_raw = 0, g_mid = 0, g_dec = 0, cap_dec = 0, cap_drop = 0;
+  double cap_d = 0, cap_dmax = 0, cap_s = 0, cap_smax = 0;
   long g_rawmax = 0, g_midmax = 0;
   double ms = 0, ms_max = 0;
   void add(const Stat& o) {
-    g_raw += o.g_raw; g_mid += o.g_mid; g_dec += o.g_dec; cap_dec += o.cap_dec; cap_drop += o.cap_drop; cc_dec += o.cc_dec; cc_drop += o.cc_drop;
-    cap_d += o.cap_d; cap_s += o.cap_s; cc_d += o.cc_d; cc_s += o.cc_s;
-    cap_dmax = std::max(cap_dmax, o.cap_dmax); cap_smax = std::max(cap_smax, o.cap_smax); cc_dmax = std::max(cc_dmax, o.cc_dmax); cc_smax = std::max(cc_smax, o.cc_smax);
+    g_raw += o.g_raw; g_mid += o.g_mid; g_dec += o.g_dec; cap_dec += o.cap_dec; cap_drop += o.cap_drop;
+    cap_d += o.cap_d; cap_s += o.cap_s;
+    cap_dmax = std::max(cap_dmax, o.cap_dmax); cap_smax = std::max(cap_smax, o.cap_smax);
     g_rawmax = std::max(g_rawmax, o.g_rawmax); g_midmax = std::max(g_midmax, o.g_midmax); slot_n += o.slot_n; slot_in += o.slot_in; slot_vp += o.slot_vp; slot_d += o.slot_d; dec += o.dec; nodes += o.nodes; kept += o.kept; sw += o.sw; fallback += o.fallback; exact += o.exact; ms += o.ms; ms_max = std::max(ms_max, o.ms_max); }
 };
 
@@ -92,26 +91,6 @@ struct Work {
     if ((int)flag.size() < n) { flag.resize(n); qa.resize(n); qb.resize(n); dist.resize(n); label.resize(n); cd.assign(n, -1); cd2.assign(n, -1); room.assign(n, -1); narrow.assign(n, 0); pre.resize(2 * (size_t)n); }
     if (out.size() < (size_t)mdp::kReachCap + 1) { out.resize(mdp::kReachCap + 1); key2.resize(mdp::kReachCap + 1); }
   }
-};
-
-// 후보 하나와 그 특징 (decide 의 In::cands 를 주면 채움 — 판단 모델·규칙 견줌용, 로봇 지도·지도 자세·로봇이 추적한 사람만 씀)
-struct CandOut {
-  int vp = -1, anc = -1;       // 목표 칸(덩어리마다 고른 시점) · 덩어리의 가장 가까운 프론티어 칸
-  float len_m = 0;             // 로봇 → 시점 길 (8 이웃 모따기, m)
-  float turn_rad = 0;          // 첫 걸음 방향과 지금 머리 방향 차 (rad)
-  float t_s = 0;               // 가는 시간 = len / v_eff + turn / ω_eff (s, 실측 맞춤 값)
-  float gain = 0;              // 시점에서 예상 새로 보이는 모름 넓이 / 원 넓이 (frontier.h cand_gain_ray, 360°)
-  float gpt = 0;               // gain / (t_s + t0)
-  float open_m = 0;            // 덩어리(열린 틈) 길이 = 프론티어 칸 수 × 칸 (m)
-  float depth_m = 0;           // 틈 너머 트임: 시점에서 볼 방향 ±60° 광선 9 개가 막힘에 닿기까지 평균 길이 (모름은 지나감, 8 m 상한) — 벽장 ≈ 짧음, 방·복도 ≈ 김
-  int room_left = 0;           // 같은 방(좁은 곳에서 나눈 로봇 지도)의 다른 후보 덩어리 수
-  bool same_room = false;      // 로봇과 같은 방
-  float opp_s = 0;             // 떠나는 값: 이 후보로 시작하는 가장 좋은 순회 − 가장 좋은 순회 (s)
-  float clear_m = 0;           // 길 위 가장 좁은 틈: 길 칸에서 가장 가까운 막힘 칸까지 거리의 최솟값 (0.6 m 상한)
-  float clutter = 0;           // 길 둘레 0.5 m 안 막힘 칸 비율 평균 (가구 밀도)
-  int people = 0;              // 길에서 1 m 안의 추적된 사람 수 (In::people — 로봇 라이다 추적)
-  float bearing = 0;           // 시점 방향, 로봇 머리 기준 (rad, 왼쪽 +)
-  bool cur = false, fuel = false;   // 지금 목표 덩어리 · fuel 순회가 고른 것
 };
 
 // 결정 하나의 속 (재기만 — 결정에 영향 없음): 다시 돌리기 도구(sim/tools/low_explore_replay)가 결정마다 왜 그 목표·왜 목표 없음인지 적는 데
@@ -135,10 +114,6 @@ struct In {
   const sim::EnvState* s;
   const int32_t* cand;       // 시뮬 후보 칸 K 개 (global 끔일 때 순회 대상)
   std::function<bool(int)> avoided;   // 피하는 칸 둘레인가 (combine_run Avoid)
-  std::vector<CandOut>* cands = nullptr;      // 주면 후보 특징을 채움 (gpt 큰 순, cand_cap 개 — 지금 목표·fuel 고른 것은 늘 넣음)
-  int cand_cap = 16;
-  int cand_big = 0;            // 상한 안에서 이 수만큼은 틈(open_m) 큰 순으로 채움 — 멀리 있는 큰 미탐사 구역이 gpt 차례로 밀려 빠지지 않게 (잠정 4)
-  const std::vector<float>* people = nullptr;   // 추적된 사람 자리 (x, y 세계 m 쌍)
   Diag* diag = nullptr;                          // 주면 결정 속을 채움 (재기만)
 };
 
@@ -442,7 +417,7 @@ inline int decide(const In& in, const Opt& o, Mem& mem, Work& w) {
   }
   // ---- 로봇에서 거리 (time 이면 모따기 거리, 아니면 BFS 칸 거리)
   std::vector<int32_t> cells0(w.qa.begin(), w.qa.begin() + nr0);
-  if (o.time || o.vp || in.cands) detail::chamfer(r.start, gw, gh, pass, cells0, nr0, w.cd, w.bk);
+  if (o.time || o.vp) detail::chamfer(r.start, gw, gh, pass, cells0, nr0, w.cd, w.bk);
   const double res = c.res;
   const auto len0 = [&](int idx) -> double {   // 로봇 → 칸 길이 (m), 못 닿음 1e6
     if (o.time || o.vp) return w.cd[idx] >= 0 ? w.cd[idx] * 0.2 * res : 1e6;
@@ -585,7 +560,7 @@ inline int decide(const In& in, const Opt& o, Mem& mem, Work& w) {
   std::vector<uint8_t> inroom(m, 0);
   std::vector<int> rid(m, -1);
   int rroom = -1;
-  if (o.room || in.cands) {
+  if (o.room) {
     const int Rd = (int)std::ceil(o.door_m * c.inv_res);
     const mdp::Robot rd = mdp::robot_cells(o.door_m, c.res);
     (void)Rd;
@@ -706,107 +681,6 @@ inline int decide(const In& in, const Opt& o, Mem& mem, Work& w) {
       }
     }
     if (ns > 0) { st.slot_n += 1; if (hit >= 0) { st.slot_in += 1; st.slot_d += bd; st.slot_vp += bd <= 0.5; } }
-  }
-  if (in.cands && !o.first) {   // ---- 후보 특징 (판단 모델·규칙 견줌용)
-    std::vector<CandOut> all(m);
-    const int R6 = (int)std::lround(0.6 / res), R5 = (int)std::lround(0.5 / res);
-    for (int k = 0; k < m; ++k) {
-      CandOut& q = all[k];
-      const Node& nd = nodes[k];
-      q.vp = nd.vp; q.anc = nd.anc; q.cur = k == cur; q.fuel = k == pick;
-      q.len_m = w.cd[nd.vp] >= 0 ? (float)(w.cd[nd.vp] * 0.2 * res) : 1e6f;
-      q.turn_rad = (float)detail::wrap(first_dir(nd.vp) - th);
-      q.t_s = q.len_m / o.v_eff + q.turn_rad / o.w_eff;
-      q.gain = (float)gain(nd.vp);
-      q.gpt = q.gain / (q.t_s + o.t0);
-      q.open_m = (float)(nd.cells.size() * res);
-      q.bearing = (float)std::atan2(std::sin(std::atan2(nd.vp / gw + 0.5 - ryf, nd.vp % gw + 0.5 - rxf) - th), std::cos(std::atan2(nd.vp / gw + 0.5 - ryf, nd.vp % gw + 0.5 - rxf) - th));
-      double dsum = 0;
-      for (int a = -4; a <= 4; ++a) {   // 틈 너머 트임
-        const double ang = nd.yaw + a * (M_PI / 12), ca = std::cos(ang), sa = std::sin(ang);
-        int t = 1;
-        const int T = (int)(8.0 / res);
-        for (; t <= T; ++t) {
-          const int x = nd.vp % gw + (int)std::lround(t * ca), y = nd.vp / gw + (int)std::lround(t * sa);
-          if (x < 0 || y < 0 || x >= gw || y >= gh || mdp::cls_at(mv, x, y) == mdp::kOcc) break;
-        }
-        dsum += (t - 1) * res;
-      }
-      q.depth_m = (float)(dsum / 9);
-      q.same_room = rroom >= 0 && rid[k] == rroom;
-      for (int j = 0; j < m; ++j) q.room_left += j != k && rid[j] >= 0 && rid[j] == rid[k];
-      // 길: 시점에서 로봇 쪽으로 모따기 거리를 거슬러 감 (2 칸마다 표본)
-      double cmin = 0.6, csum = 0;
-      int ns = 0, np = 0;
-      std::vector<uint8_t> near_p(in.people ? in.people->size() / 2 : 0, 0);
-      int at = nd.vp;
-      for (int g = 0; g < 4 * n && at >= 0 && w.cd[at] > 0; ++g) {
-        if (g % 2 == 0) {
-          const int x = at % gw, y = at / gw;
-          int occ = 0, tot = 0;
-          for (int dy = -R6; dy <= R6; ++dy)
-            for (int dx = -R6; dx <= R6; ++dx) {
-              const int u = x + dx, v = y + dy;
-              if (u < 0 || v < 0 || u >= gw || v >= gh) continue;
-              const bool oc = mdp::cls_at(mv, u, v) == mdp::kOcc;
-              if (oc) cmin = std::min(cmin, std::hypot(dx, dy) * res);
-              if (std::abs(dx) <= R5 && std::abs(dy) <= R5) { occ += oc; ++tot; }
-            }
-          csum += tot ? (double)occ / tot : 0;
-          ++ns;
-          for (size_t pi = 0; pi < near_p.size(); ++pi) {
-            const double px = ((*in.people)[2 * pi] - W.ox) * c.inv_res, py = ((*in.people)[2 * pi + 1] - W.oy) * c.inv_res;
-            if (std::hypot(px - (x + 0.5), py - (y + 0.5)) * res <= 1.0) near_p[pi] = 1;
-          }
-        }
-        const int x = at % gw, y = at / gw;
-        int bj = -1, bv = w.cd[at];
-        for (int dy = -1; dy <= 1; ++dy)
-          for (int dx = -1; dx <= 1; ++dx) {
-            const int u = x + dx, v = y + dy;
-            if ((!dx && !dy) || u < 0 || v < 0 || u >= gw || v >= gh) continue;
-            const int j = v * gw + u;
-            if (pass(j) && w.cd[j] >= 0 && w.cd[j] < bv) { bv = w.cd[j]; bj = j; }
-          }
-        at = bj;
-      }
-      for (uint8_t b : near_p) np += b;
-      q.clear_m = (float)cmin;
-      q.clutter = ns ? (float)(csum / ns) : 0.f;
-      q.people = np;
-    }
-    std::vector<int> ord(m);
-    for (int k = 0; k < m; ++k) ord[k] = k;
-    std::stable_sort(ord.begin(), ord.end(), [&](int a, int b) { return all[a].gpt > all[b].gpt; });
-    std::vector<int> keep;
-    {   // gpt 큰 순 (cap − big) 개 + 남은 것에서 틈 큰 순 big 개 + 지금 목표 · fuel 고른 것
-      const int big = std::max(0, std::min(in.cand_big, in.cand_cap - 1)), nsmall = in.cand_cap - big;
-      std::vector<uint8_t> in_(m, 0);
-      for (int k : ord) if ((int)keep.size() < nsmall) { keep.push_back(k); in_[k] = 1; }
-      std::vector<int> rest;
-      for (int k : ord) if (!in_[k]) rest.push_back(k);
-      std::stable_sort(rest.begin(), rest.end(), [&](int a, int b) { return all[a].open_m > all[b].open_m; });
-      for (size_t q = 0; q < rest.size() && (int)q < big; ++q) { keep.push_back(rest[q]); in_[rest[q]] = 1; }
-      for (int k : ord) if (!in_[k] && (all[k].cur || all[k].fuel)) { keep.push_back(k); in_[k] = 1; }
-      std::stable_sort(keep.begin(), keep.end(), [&](int a, int b) { return all[a].gpt > all[b].gpt; });   // 글자 차례는 gpt 큰 순 그대로
-    }
-    if (m > (int)keep.size()) {   // cand_cap 에 걸림 (셈만)
-      st.cc_dec += 1;
-      std::vector<uint8_t> kept(m, 0);
-      for (int k : keep) kept[k] = 1;
-      for (int k = 0; k < m; ++k) if (!kept[k]) {
-        st.cc_drop += 1; st.cc_d += all[k].len_m; st.cc_s += all[k].open_m;
-        st.cc_dmax = std::max(st.cc_dmax, (double)all[k].len_m); st.cc_smax = std::max(st.cc_smax, (double)all[k].open_m);
-      }
-    }
-    in.cands->clear();
-    for (int k : keep) {   // 떠나는 값: 이 후보로 시작하는 순회 − 가장 좋은 순회
-      std::vector<int> o3;
-      bool ex = false;
-      const double ck = m > 1 ? detail::tour(C, m, k + 1, o3, &ex) : best;
-      all[k].opp_s = (float)std::max(0.0, ck - best);
-      in.cands->push_back(all[k]);
-    }
   }
   mem.vp = nodes[pick].vp;
   mem.anc = nodes[pick].anc;
