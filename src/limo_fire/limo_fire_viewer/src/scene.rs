@@ -358,6 +358,39 @@ pub struct PatrolState {
     pub planner_ready: bool,
     pub message: String,
     pub error: String,
+    /// 찍어서 순찰 ~/start 가 떠 있음 (임무 BT 가 없을 때 순찰 단추가 씀)
+    pub cp_start_ready: bool,
+    /// 이 화면이 찍어서 순찰을 출발시켰고 아직 멈추지 않음 (click_patrol 은 상태 토픽이 없어 화면이 기억)
+    pub cp_running: bool,
+}
+
+impl PatrolState {
+    /// 순찰을 켜고 끌 길이 있음: 임무 BT(/mission/set_patrol) 또는 찍어서 순찰(/click_patrol/start)
+    pub fn can_run(&self) -> bool {
+        self.ready || self.cp_start_ready
+    }
+    /// 순찰 중: 임무 BT 가 있으면 그 상태, 없으면 찍어서 순찰을 출발시킨 채인지
+    pub fn on(&self) -> bool {
+        if self.ready {
+            self.known && self.active
+        } else {
+            self.cp_running
+        }
+    }
+}
+
+/// 지도 초기화 (limo_fire_navigation map_reset)
+#[derive(Default, Clone)]
+pub struct MapResetState {
+    pub ready: bool,
+    pub pending: Option<Instant>,
+    /// 첫 누름 — 이 뒤 confirm_s 안에 다시 누르면 보냄
+    pub armed: Option<Instant>,
+    /// 마지막으로 받은 초기화 번호 (~/epoch)
+    pub epoch: Option<u32>,
+    pub status: String,
+    pub message: String,
+    pub error: String,
 }
 
 pub struct Scene {
@@ -370,6 +403,7 @@ pub struct Scene {
     /// 임무 BT 현황판(/mission/overlay)의 "단계" 줄 — 임무 BT 가 없으면 빈 글
     pub mission_stage: String,
     pub launcher: LauncherState,
+    pub map_reset: MapResetState,
     /// 영상 표시별 대신 볼 카메라 + 겹침 (표시 번호)
     pub cam: HashMap<usize, CamOverlay>,
     pub browser: TopicBrowser,
@@ -389,6 +423,7 @@ impl Scene {
             patrol: PatrolState { points: -1, ..Default::default() },
             mission_stage: String::new(),
             launcher: LauncherState::default(),
+            map_reset: MapResetState::default(),
             cam: HashMap::new(),
             browser: TopicBrowser::default(),
             ros_now_ns: 0,

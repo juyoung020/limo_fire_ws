@@ -2,6 +2,32 @@
 
 실물 LIMO Pro 켜기. WeGo 대시보드 버튼이 하던 일(`~/limo_ros2_start_shortcut/bashes/*.sh` → `wego` 패키지 launch)을 우리 XML launch 로 옮겼다. 값은 WeGo 그대로다.
 
+## 한 줄로 다 켜기 (운용)
+
+```bash
+source ~/limo_fire_ws/env.sh
+ros2 launch limo_fire_bringup real.launch.xml                  # 인자 없음 — 아래가 다 멈춘 채 뜬다
+ros2 launch limo_fire_bringup real.launch.xml slam:=false      # 저장 지도(map:=, 기본 lab_1116b)·AMCL 로 순찰만
+```
+
+| 뜨는 것 | 노드 | 켜는 곳 |
+|---|---|---|
+| 센서·섀시·EKF·ESP32 다리(열화상·초음파·레이더·발사대 레버) | `robot.launch.xml` 전부 · `/esp32_bridge` | 늘 |
+| 지도 만들기 + 지도 초기화 | `/cartographer_node` `/cartographer_occupancy_grid_node`(respawn) · `/map_reset` | 뷰어 지도 칸 **🗑 지도 초기화** (두 번) |
+| Nav2 · 연기 모드 · 지도 만들기 중 연기 넘겨받기 | `/nav2_container` · `/smoke_mode` · `/smoke_slam_handover` | 뷰어 💨 연기 · 🚩 2D Goal Pose |
+| YOLO · 물체 지도 | `/perception/object_detector` `/perception/object_map` | 늘 (보기만) |
+| 프론티어 탐사 | `/explore/explorer` (`/app`) | 뷰어 🗺 프론티어 탐사 |
+| 순찰 (찍은 점을 Nav2 로) | `/click_patrol` | 뷰어 📍 순찰 |
+| 발사대 조준 | `/launcher/approach_aim` · `/fire_observation_bridge` | 뷰어 🎯 발사 (기본은 미리보기만 — `aim_motion:=true aim_drive_verified:=true` 면 다가감) |
+| 통합 뷰어 (이 컴퓨터 화면) | `/limo_fire_viewer` | — |
+
+- 바뀐 기본값(2026-11-24): `slam` false→**true**, `rviz` true→**false**, `viewer` false→**true**, 발사대 조준 `aim` 새로 **true**. ESP32 다리 `esp32` 는 그대로 true(이제 `real.launch.xml` 인자로도 받음).
+  임무 BT `bt` 는 그대로 false — 켜면 순찰을 안 켜도 불을 보면 스스로 다가가므로 "모드를 켜기 전엔 안 움직임" 과 맞지 않는다. 순찰은 찍어서 순찰(`click_patrol`)이 맡는다.
+- 하드웨어가 없을 때: ESP32 가 안 꽂혔으면 다리가 1 초마다 포트를 다시 열며 떠 있고 뷰어 열화상·초음파·레이더 칸에 "ESP32 와 연결 안 됨"(다리가 아예 없으면 "다리 노드 소식 없음").
+  화면이 없거나(ssh) PC 에서 원격으로 볼 때는 `viewer:=false`. 대시보드 `limo_base`·`robot.launch.xml` 을 따로 켰으면 `robot:=false`. 다른 인자는 `ros2 launch limo_fire_bringup real.launch.xml --show-args`.
+
+## 단계별로 따로 켜기
+
 ```bash
 source ~/limo_fire_ws/env.sh                                   # DDS 설정(config/fastdds*.xml), 실물이면 ~/wego_ws 드라이버 + 이 컴퓨터 안에서만
 ros2 launch limo_fire_bringup robot.launch.xml [viz:=true]     # 1. 센서·구동 (항상 먼저)
@@ -33,7 +59,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 | 3 | PC 또는 로봇 | `ros2 launch limo_fire_description viewer.launch.xml` | 운용 화면 + 탐사 패널 |
 | 4 | — | 패널 버튼 **Auto explore OFF (누르면 시작)** | 탐사 시작. 다시 누르면 멈춤 |
 
-- 1·2 와 Nav2·인식·순찰까지 한 번에면 `ros2 launch limo_fire_bringup real.launch.xml slam:=true` (같은 탐사 노드가 멈춘 채 뜸).
+- 1·2 와 Nav2·인식·순찰·조준·통합 뷰어까지 한 번에면 `ros2 launch limo_fire_bringup real.launch.xml` (위 "한 줄로 다 켜기"). RViz 로 보려면 `rviz:=true viewer:=false`.
   (나) 젯슨에서 RViz 까지 한 번에면 2 에 `rviz:=true` 를 붙이고 3 은 건너뛴다.
 - 주행 전 확인은 위 [CLAUDE.md "실물 로봇"](../../../CLAUDE.md) 그대로: 충전기 뺌, 주변 비움, 사람 곁에, 리모컨 오토 모드(SWB 위). 멈춤은 패널 버튼 또는
   `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: false}"`. 리모컨을 오토에서 내리면 탐사가 `paused` 로 멈춘다.
@@ -41,7 +67,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 ### (가) PC 에서 네트워크로
 
-> 새 통합 뷰어(RViz 대신, 가벼움): 로봇은 아래 2 처럼 `fastdds.xml` 로 `real.launch.xml rviz:=false`, PC 는
+> 새 통합 뷰어(RViz 대신, 가벼움): 로봇은 아래 2 처럼 `fastdds.xml` 로 `real.launch.xml viewer:=false`, PC 는
 > `ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 테일스케일 IP>` — 테일스케일도 그대로 찾는다([limo_fire_viewer README](../limo_fire_viewer/README.md)).
 
 1. **같은 네트워크**: 로봇과 PC 가 같은 Wi-Fi(같은 서브넷)에 있어야 한다. ROS 2 Humble 기본 DDS(Fast DDS)는 서로를 UDP 멀티캐스트로 찾는다.

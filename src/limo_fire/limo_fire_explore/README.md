@@ -128,6 +128,7 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 | 라이다·TF·오도메트리 0.3 s 넘게 안 옴 | 명령 0, 돌아오면 이어 감 |
 | 닿음 (`train/explore/sim/include/contact.h` `sense_step` — 라이다·깊이·멈춤·IMU 수평 가속 > 15 m/s², 마스크 71 · 멈춤 2 걸음 — 그만둔 RL 학습 low_w3 의 값) | 명령 0 · 꺼짐. `contact_resume_s: 1.0` 이면 1 s 뒤 저절로 켬 (기본 0 = `/explore/enable` 따로) |
 | 끝 (위 표) | 명령 0 · `done` |
+| `/explore/reset` (std_srvs/Trigger — 지도 초기화 `map_reset` 이 부름) | 명령 0 · `idle`. 판·로봇 지도·본 칸·깊이 층·실패 자리와 다시 켬 이어 쓰기를 버림 — 다음에 켜면 새 지도 틀의 지금 자리에서 새 판 |
 
 - `dry_run:=true`(기본): `/cmd_vel` 발행자를 아예 안 만들고 같은 명령을 `/explore/cmd_debug`(TwistStamped)에만. dry run 에서는 닿음의 "멈춤" 신호(명령 대비 바퀴 정지)를 뺀다 — 명령이 안 나가 늘 참.
 - `max_speed`: 기본 = 시뮬 한도(자르지 않음). 토픽: `/explore/state`(idle · running · paused · done) · `/explore/status`(한 줄 — 까닭·리모컨·목표·명령·시간) · `/explore/done` · `/explore/goal`(지시 글) · `/explore/goal_status`.

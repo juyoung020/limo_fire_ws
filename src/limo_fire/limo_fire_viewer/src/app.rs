@@ -169,9 +169,9 @@ impl App {
         match m {
             Mode::Patrol => {
                 let p = &sc.patrol;
-                if !p.ready {
+                if !p.can_run() {
                     (theme::MUTED, "없음".into())
-                } else if p.known && p.active {
+                } else if p.on() {
                     (theme::OK, "순찰 중".into())
                 } else {
                     (theme::MUTED, "꺼짐".into())
@@ -297,7 +297,7 @@ impl App {
         }
         let first = if sc.smoke.known && sc.smoke.active {
             "연기 모드"
-        } else if sc.patrol.known && sc.patrol.active {
+        } else if sc.patrol.on() {
             "순찰"
         } else if matches!(sc.explore.state.as_str(), "running" | "navigating") {
             "탐사"
@@ -472,7 +472,8 @@ impl App {
                     ui.label(RichText::new(format!("{mx:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
                 });
             } else {
-                ui.label(RichText::new("열화상이 안 옴 — ESP32 다리(robot.launch.xml esp32:=true)").color(theme::MUTED));
+                let why = esp32_hint(&self.scene.lock().unwrap().launcher.lever_state, "열화상");
+                ui.label(RichText::new(format!("열화상이 안 옴 — {why}")).color(theme::MUTED));
             }
         });
         ui.add_space(10.0);
@@ -483,6 +484,7 @@ impl App {
             ui.set_width(iw);
             ui.label(RichText::new("가까운 장애물").font(font(18.0, true)));
             let rows = self.sensor_rows();
+            let all_missing = !rows.is_empty() && rows.iter().all(|r| r.1 == "안 옴");
             egui::Grid::new("sensors").num_columns(2).spacing(egui::vec2(16.0, 6.0)).show(ui, |ui| {
                 for (label, value, col) in rows {
                     ui.label(RichText::new(label).font(font(14.0, false)).color(theme::MUTED));
@@ -490,6 +492,10 @@ impl App {
                     ui.end_row();
                 }
             });
+            if all_missing {
+                let why = esp32_hint(&self.scene.lock().unwrap().launcher.lever_state, "초음파·레이더");
+                ui.label(RichText::new(why).font(font(12.0, false)).color(theme::MUTED));
+            }
         });
     }
 
@@ -518,6 +524,15 @@ impl App {
             out.push((d.label.clone(), txt, col));
         }
         out
+    }
+}
+
+/// ESP32 센서가 안 올 때 까닭 한 줄 — 다리가 내는 발사대 상태(/launcher/state, latched)로 다리가 떠 있는지·포트가 열렸는지 가림
+fn esp32_hint(lever_state: &str, what: &str) -> String {
+    match lever_state {
+        "" => "ESP32 다리 노드 소식 없음 (실물은 real.launch.xml 이 띄움 — esp32:=false 였거나 다리가 죽음, 로그 확인)".into(),
+        "disconnected" => "ESP32 와 연결 안 됨 — USB·포트(/dev/esp32 udev)·펌웨어 확인 (다리는 떠서 1 초마다 다시 엶)".into(),
+        _ => format!("ESP32 는 연결됨, {what} 줄이 안 옴 — 그 센서 배선 확인 (/diagnostics esp32_bridge)"),
     }
 }
 
@@ -611,7 +626,7 @@ impl App {
         let e = self.scene.lock().unwrap().explore.clone();
         Self::title(ui, "프론티어 탐사");
         if !e.ready {
-            Self::missing(ui, "프론티어 탐사 노드가 안 떠 있음 — app.launch.xml 을 띄우세요");
+            Self::missing(ui, "프론티어 탐사 노드가 안 떠 있음 — real.launch.xml 이 띄움 (explore:=false 였나?)");
             return;
         }
         let on = e.running();
@@ -637,10 +652,12 @@ impl App {
     fn patrol_panel(&mut self, ui: &mut egui::Ui) {
         let p = self.scene.lock().unwrap().patrol.clone();
         Self::title(ui, "순찰");
-        if !p.ready {
-            Self::missing(ui, "임무 BT 가 안 떠 있음 — real.launch.xml bt:=true 로 띄우세요");
+        if !p.can_run() {
+            Self::missing(ui, "순찰 노드가 안 떠 있음 — real.launch.xml 이 띄움 (click_patrol)");
+        } else if !p.ready {
+            ui.label(RichText::new("찍은 점을 Nav2 로 돎 (불 대응까지 하는 임무 BT 는 bt:=true)").font(font(12.0, false)).color(theme::MUTED));
         }
-        let on = p.known && p.active;
+        let on = p.on();
         let pts = if p.points < 0 { "순찰점을 받는 노드(click_patrol)가 없음".to_string() } else { format!("순찰점 {} 개", p.points) };
         ui.label(if on { format!("찍은 점을 차례로 도는 중  ({pts})") } else { pts });
         if !p.error.is_empty() {
@@ -648,7 +665,8 @@ impl App {
         }
         ui.add_space(6.0);
         let (t, fill) = if on { ("■ 순찰 멈춤", theme::MUTED) } else { ("▶ 순찰 시작", theme::OK) };
-        if big(ui, t, Some(fill), p.ready && p.known && p.pending.is_none() && (on || p.points > 0)).on_disabled_hover_text("순찰점을 먼저 찍으세요").clicked() {
+        let known = if p.ready { p.known } else { p.cp_start_ready };
+        if big(ui, t, Some(fill), known && p.pending.is_none() && (on || p.points > 0)).on_disabled_hover_text("순찰점을 먼저 찍으세요").clicked() {
             let _ = self.tx.send(Cmd::PatrolToggle);
         }
         ui.add_space(4.0);
@@ -674,9 +692,9 @@ impl App {
     fn launcher_panel(&mut self, ui: &mut egui::Ui) {
         let l = self.scene.lock().unwrap().launcher.clone();
         Self::title(ui, "발사");
-        let lever = if l.lever_state.is_empty() { "발사대 소식 없음 — ESP32 다리(esp32:=true)".to_string() } else { format!("발사대: {}", lever_ko(&l.lever_state)) };
+        let lever = if l.lever_state.is_empty() { format!("발사대 소식 없음 — {}", esp32_hint("", "")) } else { format!("발사대: {}", lever_ko(&l.lever_state)) };
         ui.label(lever).on_hover_text(if l.lever_status.is_empty() { "-".into() } else { l.lever_status.clone() });
-        let aim = if l.aim_state.is_empty() { "조준 노드가 안 떠 있음 — approach_aim.launch.xml".to_string() } else { format!("조준: {}", aim_ko(&l.aim_state)) };
+        let aim = if l.aim_state.is_empty() { "조준 노드가 안 떠 있음 — real.launch.xml 이 띄움 (aim:=false 였나?)".to_string() } else { format!("조준: {}", aim_ko(&l.aim_state)) };
         ui.label(aim).on_hover_text(if l.aim_status.is_empty() { "-".into() } else { l.aim_status.clone() });
         if ["wait_shot", "shot_done", "shot_rejected", "shot_unconfirmed"].contains(&l.aim_state.as_str()) {
             ui.label(RichText::new("발사했을 수 있음 — 공을 다시 넣고 발사대 터미널에서 r").color(theme::WARN));
@@ -772,7 +790,6 @@ impl App {
 
     /// 발사 기록 + 결과 넣기 + 보정 각 추천 (~/launcher_shots/shots.jsonl, shot_*.png)
     fn shot_log(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
-        use crate::scene::ShotKind;
         Self::title(ui, "발사 기록");
         if l.shots.is_empty() {
             ui.label(RichText::new(format!("이 화면을 켠 뒤 쏜 발이 없음. 쏘면 그때 거리·좌우·영상이 남고 결과를 넣을 수 있음 ({})", crate::shots::dir().display())).font(font(12.0, false)).color(theme::MUTED));
@@ -1118,6 +1135,70 @@ impl App {
                 self.drag_from = None;
             }
             x += w + 8.0;
+        }
+        self.map_reset_button(ui, Pos2::new(x, yb));
+    }
+
+    /// 지도 초기화: 지도 만들기(map_reset 이 떠 있음)일 때만 보임. 실수 방지로 두 번 누름 — 첫 누름은 confirm_s 동안 주황 "한 번 더"
+    fn map_reset_button(&mut self, ui: &mut egui::Ui, at: Pos2) {
+        let confirm_s = self.cfg.panels.map_reset.confirm_s as f32;
+        let (st, smoke_on) = {
+            let mut sc = self.scene.lock().unwrap();
+            if sc.map_reset.armed.map(|t| t.elapsed().as_secs_f32() > confirm_s).unwrap_or(false) {
+                sc.map_reset.armed = None;
+            }
+            (sc.map_reset.clone(), sc.smoke.known && sc.smoke.active)
+        };
+        if !st.ready && st.pending.is_none() && st.error.is_empty() {
+            return;
+        }
+        let w = 200.0;
+        let r = Rect::from_min_size(at, egui::vec2(w, 44.0));
+        let (txt, fill) = if st.pending.is_some() {
+            ("지도 비우는 중…".to_string(), theme::CARD)
+        } else if let Some(t) = st.armed {
+            (format!("한 번 더 누르면 비움 ({:.0})", (confirm_s - t.elapsed().as_secs_f32()).max(0.0).ceil()), theme::WARN)
+        } else {
+            ("🗑 지도 초기화".to_string(), Color32::WHITE)
+        };
+        let fg = if st.armed.is_some() && st.pending.is_none() { Color32::WHITE } else { theme::INK };
+        let can = st.ready && st.pending.is_none() && !smoke_on;
+        let b = egui::Button::new(RichText::new(txt).font(font(14.0, true)).color(fg)).fill(fill);
+        let resp = ui.put(r, |ui: &mut egui::Ui| ui.add_enabled(can, b));
+        let resp = if smoke_on {
+            resp.on_disabled_hover_text("연기 모드를 끈 뒤 (연기 모드는 얼린 지도 위에서 돈다)")
+        } else {
+            resp.on_hover_text("지금 지도를 버리고 로봇이 선 자리에서 새로 그림 — 탐사·순찰·조준은 멈추고, 찾은 물체·순찰점도 지움")
+        };
+        if resp.clicked() {
+            let mut sc = self.scene.lock().unwrap();
+            if sc.map_reset.armed.is_some() {
+                sc.map_reset.armed = None;
+                drop(sc);
+                let _ = self.tx.send(Cmd::MapReset);
+                self.say("지도 초기화 보냄");
+            } else {
+                sc.map_reset.armed = Some(Instant::now());
+            }
+        }
+        if st.armed.is_some() {
+            ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); // 세는 글·되돌리기
+        }
+        // 단추 위 한 줄: 진행(map_reset ~/status) · 결과 · 거절 까닭
+        let line = if !st.error.is_empty() {
+            Some((st.error.clone(), theme::WARN))
+        } else if st.pending.is_some() && !st.status.is_empty() {
+            Some((st.status.clone(), theme::INK))
+        } else if !st.message.is_empty() {
+            Some((st.message.clone(), theme::MUTED))
+        } else {
+            None
+        };
+        if let Some((t, c)) = line {
+            let g = ui.painter().layout(t, font(12.0, false), c, 420.0);
+            let lr = Rect::from_min_size(Pos2::new(at.x, at.y - g.size().y - 12.0), g.size() + egui::vec2(12.0, 6.0));
+            ui.painter().rect_filled(lr, 6.0, Color32::WHITE.gamma_multiply(0.9));
+            ui.painter().galley(lr.min + egui::vec2(6.0, 3.0), g, c);
         }
     }
 

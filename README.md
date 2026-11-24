@@ -206,14 +206,17 @@ source env.sh
 
 ```bash
 source ~/limo_fire_ws/env.sh
-colcon build --packages-select limo_fire_description limo_fire_navigation limo_fire_bringup
+colcon build --packages-select limo_fire_msgs limo_fire_description limo_fire_perception limo_fire_explore limo_fire_navigation \
+  limo_fire_esp32_bridge limo_fire_hardware limo_fire_bt limo_fire_viewer limo_fire_bringup
 source env.sh
-ros2 launch limo_fire_bringup robot.launch.xml          # 센서·구동
-ros2 launch limo_fire_bringup mapping.launch.xml        # 지도 만들기 → save_map.launch.xml 로 저장
-ros2 launch limo_fire_bringup navigation.launch.xml     # 저장한 지도로 주행
+ros2 launch limo_fire_bringup real.launch.xml           # 이 한 줄이면 다 뜬다 (아래)
+ros2 launch limo_fire_bringup real.launch.xml slam:=false [map:=<지도 yaml>]   # 저장 지도로 순찰만
 ```
 
-WeGo 대시보드 버튼과 같은 구성이다. 자세한 것은 [limo_fire_bringup](src/limo_fire/limo_fire_bringup/README.md).
+인자 없이 한 줄이면 센서·섀시·ESP32 센서(열화상·초음파·레이더)·지도 만들기·Nav2·YOLO·프론티어 탐사·순찰·발사대 조준·연기 모드와
+통합 뷰어(로봇 화면, RViz 대신)가 모두 **멈춘 채** 뜬다. 바퀴는 뷰어에서 모드를 켜야 움직인다(리모컨 오토, SWB 위).
+처음부터 지도를 다시 그리려면 뷰어 지도 칸의 **🗑 지도 초기화**(두 번 누름). ESP32 가 안 꽂혀 있어도 launch 는 그대로 돌고 그 칸만 "안 옴"과 까닭이 뜬다.
+단계별로 따로 띄우는 법(`robot.launch.xml`·`mapping.launch.xml`·`navigation.launch.xml`, WeGo 대시보드 버튼과 같은 구성)과 인자 표는 [limo_fire_bringup](src/limo_fire/limo_fire_bringup/README.md).
 
 Isaac Sim USD(`WegoLimoUSD.zip`, 약 65MB)는 용량 때문에 저장소에 없다. [WeGo 가이드](https://goofy-pleasure-a84.notion.site/Limo-Isaac-Sim-1ff09b2ac4bf8086bdf5e94521f74946)에서 받아 푼다.
 

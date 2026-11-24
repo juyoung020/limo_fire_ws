@@ -17,15 +17,23 @@
   <arg name="odom_topic" default="odometry/filtered" description="오도메트리 토픽. 실물은 EKF 출력, Webots 는 플러그인이 EKF 자리에서 내는 /odom"/>
   <arg name="use_sim_time" default="false"/>
   <arg name="rviz" default="true"/>
+  <arg name="map_reset" default="true" description="지도 초기화 노드 (/map_reset/reset — 운용 화면 '지도 초기화' 단추). Cartographer 둘을 끄면 아래 respawn 이 빈 지도로 다시 띄운다"/>
 
-  <node pkg="cartographer_ros" exec="cartographer_node" name="cartographer_node" output="screen"
+  <!-- respawn: 지도 초기화(map_reset)가 끄면 빈 지도로 다시 뜬다. 스스로 죽어도 다시 뜨고, map_reset 이 그것을 알아채 지도 위 상태를 비운다 -->
+  <node pkg="cartographer_ros" exec="cartographer_node" name="cartographer_node" output="screen" respawn="true" respawn_delay="1.0"
         args="-configuration_directory $(var configuration_directory) -configuration_basename $(var configuration_basename)">
     <param name="use_sim_time" value="$(var use_sim_time)"/>
     <remap from="odom" to="$(var odom_topic)"/>
   </node>
 
-  <node pkg="cartographer_ros" exec="cartographer_occupancy_grid_node" name="cartographer_occupancy_grid_node" output="screen"
+  <node pkg="cartographer_ros" exec="cartographer_occupancy_grid_node" name="cartographer_occupancy_grid_node" output="screen" respawn="true" respawn_delay="1.0"
         args="-resolution $(var resolution) -publish_period_sec $(var publish_period_sec)">
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+
+  <!-- 지도 초기화 (limo_fire_navigation README "지도 초기화"): 같은 launch 의 위 두 프로세스만 끈다 — 그래서 여기 같이 띄운다 -->
+  <node pkg="limo_fire_navigation" exec="map_reset" name="map_reset" output="screen" if="$(var map_reset)">
+    <param from="$(find-pkg-share limo_fire_navigation)/config/map_reset.yaml"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
 

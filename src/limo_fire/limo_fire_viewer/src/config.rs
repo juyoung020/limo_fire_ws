@@ -86,6 +86,24 @@ pub struct PanelsCfg {
     pub launcher: LauncherPanelCfg,
     pub sensors: SensorsCfg,
     pub objects: ObjectsPanelCfg,
+    pub map_reset: MapResetCfg,
+}
+
+/// 지도 초기화 (limo_fire_navigation map_reset): SLAM 지도를 비우고 로봇 자리에서 새로. 단추는 두 번 눌러야 보냄
+#[derive(Debug, Clone, Deserialize)]
+pub struct MapResetCfg {
+    /// std_srvs/Trigger — 다 끝난 뒤 답
+    pub reset: String,
+    /// std_msgs/UInt32 (latched) — 값이 바뀌면 이 화면도 지도·경로·물체 그림을 비움 (다른 데서 초기화했을 때도)
+    pub epoch: String,
+    /// std_msgs/String (latched) — 지금 단계 한 줄
+    pub status: String,
+    /// 첫 누름 뒤 이 시간(초) 안에 다시 누르면 보냄
+    pub confirm_s: f64,
+    /// 답을 기다리는 시간(초): Cartographer 를 다시 띄우고 새 지도 첫 장까지 (map_reset.yaml 시간 합보다 길게)
+    pub timeout_s: f64,
+    /// 비울 지도 표시의 토픽 — 늘 통째로 다시 오는 것만 (SLAM 지도·탐사 계획 지도). costmap 은 증분만 와서 비우면 다시 안 그려질 수 있어 뺌
+    pub clear_maps: Vec<String>,
 }
 
 /// 물체 목록 칸: 물체 지도(/perception/objects)의 물체를 고르면 탐사에 "그리로 가" 지시(/explore/goal, std_msgs/String 글)
@@ -127,6 +145,8 @@ pub struct PatrolPanelCfg {
     pub replan_s: f64,
     /// 찍어서 순찰을 멈춤 (다른 모드를 시작할 때 — click_patrol 을 직접 출발시킨 경우까지)
     pub stop: String,
+    /// 찍어서 순찰 출발 — 임무 BT(set_patrol)가 없을 때 순찰 단추가 이것으로 (real.launch.xml 기본)
+    pub start: String,
     /// 임무 BT 현황판 (OverlayText) — 그 "단계" 줄을 위 흐름 띠에 보임
     pub mission_overlay: String,
 }

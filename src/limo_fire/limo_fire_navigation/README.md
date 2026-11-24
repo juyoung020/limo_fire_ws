@@ -1,6 +1,6 @@
 # limo_fire_navigation
 
-Nav2·Cartographer 파라미터(`config/`), 저장 지도(`maps/`), 연기 모드 노드(`smoke_mode`), 깊이 장애물 층 점 노드(`depth_obstacles`).
+Nav2·Cartographer 파라미터(`config/`), 저장 지도(`maps/`), 연기 모드 노드(`smoke_mode`), 깊이 장애물 층 점 노드(`depth_obstacles`), 지도 초기화 노드(`map_reset`).
 실행은 `limo_fire_bringup` 의 `navigation.launch.xml`·`sim.launch.xml` 이 한다.
 
 ## 연기 모드
@@ -169,6 +169,40 @@ smoke_mode ── map→odom (늘 하나) ──→      + 파일 slam_<시각>.
 | 얼린 지도 파일 | 켤 때마다 `slam_<시각>.pbstream · .yaml · .pgm` 생김 |
 
 - 못 한 것: 임무 BT(이 PC 에 behaviortree_cpp 가 없어 빌드 안 됨) — 순찰은 같은 Nav2 액션으로 대신 시험. 실물 로봇. 미로(maze) 한 판은 연기 속에서 벽에 부딪혀 로봇이 뒤집힘(초음파 없는 월드라 `hold`) — 넘겨받기가 아니라 연기 모드 주행 자체의 일.
+
+## 지도 초기화
+
+지도 만들기(`mapping.launch.xml` — `real.launch.xml` 기본·`sim.launch.xml slam:=true`) 중에 지금 SLAM 지도를 버리고 **로봇이 선 자리에서 빈 지도로 새로** 그린다.
+운용 화면 지도 칸 **🗑 지도 초기화**(두 번 누름) = `ros2 service call /map_reset/reset std_srvs/srv/Trigger`. 답은 다 끝난 뒤 온다(시뮬 3 ~ 7 s).
+
+**방법 — Cartographer 를 다시 띄움.** Cartographer 에는 지도를 비우는 서비스가 없다([cartographer_ros ROS API](https://google-cartographer-ros.readthedocs.io/en/latest/ros_api.html)).
+`finish_trajectory` + `start_trajectory` 로 새 궤적을 열면 옛 서브맵이 그대로 남아 새 궤적과 같이 최적화되고 `/map` 에도 섞여 그려진다
+([ROS Answers "build a new map and clean the old one"](https://answers.ros.org/question/414553/how-can-i-start-to-build-a-new-map-and-clean-the-old-one-in-cartographer),
+[google-cartographer 메일링 "pause and resume … finish_trajectory"](https://groups.google.com/g/google-cartographer/c/4_7BtZCvAyg)). 서브맵을 지우는 길(트리머·궤적 삭제)은
+cartographer_ros 가 서비스로 내지 않아 `src/external` 을 고쳐야 한다. 그래서 `map_reset` 이 같은 launch 의 `cartographer_node`·`cartographer_occupancy_grid_node`
+를 끄고 launch `respawn`(1 s 뒤)이 다시 띄우게 했다 — 새 Cartographer 는 그때 로봇 자리를 원점으로 빈 지도에서 시작한다.
+끌 프로세스는 **부모 PID 가 `map_reset` 과 같고 실행 파일 이름이 정확히 같은 것만**(`include/limo_fire_navigation/proc_scan.hpp`) 고른다 — 다른 launch·다른 사람의 Cartographer 는 안 건드린다.
+SIGTERM 뒤 `kill_timeout_s`(3 s) 안에 안 끝나면 SIGKILL(끝낼 때 마지막 최적화를 기다리지 않음).
+
+**순서와 같이 비우는 것** (`config/map_reset.yaml`):
+
+| 차례 | 무엇 | 까닭 |
+|---|---|---|
+| 0 | 연기 모드가 켜져 있으면 거절 | 지도 만들기 중 연기 모드는 얼린 지도·끝낸 궤적 위에서 돈다(`smoke_slam_handover`). 끈 뒤 초기화 |
+| 1 | `/explore/reset` — 탐사를 멈추고 판·로봇 지도·본 칸·깊이 층·실패 자리·다시 켬 이어 쓰기를 버림 | 다음에 켜면 새 지도 틀의 지금 자리에서 새 판 (안 비우면 옛 좌표의 본 칸으로 "다 돈 곳" 판정) |
+| 1 | `/perception/clear_objects` — 물체 지도 표식을 모두 지움 | 물체 자리는 옛 `map` 좌표라 새 지도에서 엉뚱한 곳을 가리킨다. 다시 보면 다시 쌓임 |
+| 1 | `/click_patrol/clear` — 찍은 순찰점을 지움(순찰도 멈춤, `~/limo_fire_patrol.yaml` 도 빈 목록으로) | 순찰점도 옛 좌표 |
+| 2·3 | Cartographer 둘을 끄고 respawn 으로 다시 뜬 새 PID 확인 → 새 `/map` 첫 장 기다림 | |
+| 4 | Nav2 `global_costmap`·`local_costmap` 비우기 | 옛 지도 틀에 찍힌 장애물 표시 |
+| 5 | `/map_reset/epoch`(UInt32, latched) 하나 올림 | 운용 화면이 자기 지도·경로·핀 그림과 `map → odom` 이력을 비움 |
+
+- 탐사·순찰·Nav2 목표·조준을 멈추는 것은 운용 화면이 부르기 전에 한다(한 모드만 바퀴를 모는 규칙과 같은 곳). 서비스를 직접 부르면 탐사·순찰만 1 에서 멈춘다.
+- `map → odom`: 지도 만들기에서는 `smoke_mode` 가 Cartographer 자세(`/tracked_pose` → `smoke_slam_handover`)로 낸다. Cartographer 가 꺼진 1 ~ 2 s 동안은 마지막 값을 그대로 내고,
+  새 자세가 오면 새 지도 틀로 뛴다(로봇 = 새 원점). 연기 모드 중에는 초기화를 받지 않으므로 얼린 지도 위 연기 주행과 섞이지 않는다.
+- Cartographer 가 요청 없이 죽어 respawn 으로 다시 뜨면(지도가 처음부터) `map_reset` 이 1 s 안에 알아채 1·4·5 를 한다 — 옛 좌표 상태가 남지 않게.
+- 시뮬 확인(2026-11-24, Webots `limo_fire_world`, Xvfb): 탐사 중 초기화 → 지도·계획 지도·경로가 비고 새로 그려짐, 다시 켠 탐사는 새 판(`시작 자세 …`)으로 정상,
+  잇달아 4 번 + 진행 중 한 번 더 부름(거절 "이미 초기화하는 중") + `cartographer_node` 를 SIGKILL(알아채 비움) + 연기 모드 중 거절 → 끈 뒤 초기화·탐사 정상, 찍어서 순찰 중 초기화 → 순찰 멈춤·점 0 개.
+  어느 노드도 죽지 않음. 실물은 아직.
 
 ## 깊이 장애물 층
 

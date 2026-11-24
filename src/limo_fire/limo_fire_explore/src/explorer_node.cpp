@@ -53,6 +53,7 @@
 #include <std_msgs/msg/string.hpp>
 #include <vision_msgs/msg/detection3_d_array.hpp>
 #include <std_srvs/srv/set_bool.hpp>
+#include <std_srvs/srv/trigger.hpp>
 #include <tf2/LinearMath/Matrix3x3.h>
 #include <tf2/LinearMath/Quaternion.h>
 #include <tf2_ros/buffer.h>
@@ -244,6 +245,10 @@ class ExplorerNode : public rclcpp::Node {
       [this](vision_msgs::msg::Detection3DArray::ConstSharedPtr m) { objects_ = m; }, latched_sub);
     srv_enable_ = create_service<std_srvs::srv::SetBool>("enable", [this](const std::shared_ptr<std_srvs::srv::SetBool::Request> q,
                                                                              std::shared_ptr<std_srvs::srv::SetBool::Response> r) { on_enable(q->data, r.get()); });
+    // 지도 초기화 (limo_fire_navigation map_reset 이 Cartographer 를 다시 띄우기 전에 부름): 멈추고 판·로봇 지도·본 칸·깊이 층·실패 자리·
+    // 다시 켬 이어 쓰기 상태를 버림 — 다음에 켜면 새 지도 틀의 지금 자리에서 새 판
+    srv_reset_ = create_service<std_srvs::srv::Trigger>("reset", [this](const std::shared_ptr<std_srvs::srv::Trigger::Request>,
+                                                                         std::shared_ptr<std_srvs::srv::Trigger::Response> r) { on_reset(r.get()); });
     {   // 주행 목표 서버 (NavigateToPose) — 끝 판정은 scripts/task_sup.h Goto, 값은 Nav2 goal checker 꼴
       tsk::Params np;
       np.arrive_m = (float)declare_parameter<double>("nav_arrive_m", 0.25);          // 목표 xy 허용 (Nav2 xy_goal_tolerance 와 같게)
@@ -836,6 +841,25 @@ class ExplorerNode : public rclcpp::Node {
       r->success = true;
       r->message = "멈춤";
     }
+  }
+
+  void on_reset(std_srvs::srv::Trigger::Response* r) {
+    const bool was = running() || nav_gh_;
+    stop("idle", "지도 초기화 — 판을 버림, 다음에 켜면 새 판", true);
+    nav_pending_ = false;
+    started_ = false;     // 다음 켬 = start_episode 새 판 (로봇 지도·본 칸·깊이 층 새로)
+    finished_ = false;
+    rerun_ = false;       // 이어 쓰기(rerun_keep_margin_m)·실패 자리 이어 받기(Ctl::restart keep_fails) 안 함
+    rerun_idle_ = 0;
+    contact_t_ = -1.0;
+    map_.reset();         // 옛 /map — 새 지도가 오면 다시 채워짐
+    objects_.reset();     // 옛 물체 지도 (물체 지도도 같이 비워짐)
+    std_msgs::msg::Bool d;
+    d.data = false;
+    pub_done_->publish(d);
+    r->success = true;
+    r->message = was ? "탐사 멈추고 판을 비움" : "판을 비움";
+    RCLCPP_INFO(get_logger(), "지도 초기화: %s", r->message.c_str());
   }
 
   bool rc_auto_now() const {
@@ -1895,6 +1919,7 @@ class ExplorerNode : public rclcpp::Node {
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr pub_goal_, pub_cand_;
   rclcpp::Publisher<rviz_2d_overlay_msgs::msg::OverlayText>::SharedPtr pub_cand_txt_;
   rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr srv_enable_;
+  rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr srv_reset_;
   rclcpp::TimerBase::SharedPtr watchdog_, tf_retry_;
   struct Pend {   // TF 를 기다리는 장과 그때의 감각 값
     sensor_msgs::msg::LaserScan::ConstSharedPtr scan;

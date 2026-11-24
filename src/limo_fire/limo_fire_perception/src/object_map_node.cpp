@@ -643,7 +643,7 @@ private:
       }
     }
     if (!best) {
-      landmarks_.push_back({cls, 0, x, y, z, yaw, 1, score, area, ext, t_now});
+      landmarks_.push_back({cls, 0, x, y, z, yaw, 1, score, area, ext, t_now, {}});
       return landmarks_.size() - 1;
     }
     // 처음 몇 번은 평균, 그 뒤로는 천천히 따라간다 (멀리서 본 부정확한 값이 남지 않게). 움직이는 것은 최근 값(dynamic_alpha)
@@ -893,7 +893,7 @@ private:
       if (!(is >> name >> number >> x >> y >> z >> yaw >> hits >> score >> area >> ext >> last)) {continue;}
       int cls = class_index(name);
       if (cls < 0) {class_names_.push_back(name); merge_radii_.push_back(merge_radius_); counters_.push_back(0); cls = class_index(name);}
-      Landmark l{cls, 0, x, y, z, yaw, std::max(hits, min_hits_), score, area, ext, last};
+      Landmark l{cls, 0, x, y, z, yaw, std::max(hits, min_hits_), score, area, ext, last, {}};
       size_t nc = 0;
       if (is >> nc) {
         std::string tok;

@@ -12,7 +12,7 @@ RViz 운용 화면(`limo_fire_description/rviz/limo_fire.rviz` + `limo_fire_rviz
 ```bash
 ros2 launch limo_fire_viewer viewer.launch.xml [use_sim_time:=true] [fixed_frame:=base_link]   # 같은 컴퓨터·같은 망
 ros2 launch limo_fire_bringup sim.launch.xml rviz:=false viewer:=true                           # 시뮬에서 RViz 대신
-ros2 launch limo_fire_bringup real.launch.xml rviz:=false viewer:=true                          # 로봇 화면에서
+ros2 launch limo_fire_bringup real.launch.xml                                                   # 로봇 화면에서 (기본 — 로봇 쪽도 다 같이 뜸)
 ```
 
 ### PC 에서 로봇 보기 (테일스케일)
@@ -22,7 +22,7 @@ ros2 launch limo_fire_bringup real.launch.xml rviz:=false viewer:=true          
 1. **로봇**: 노드를 띄우는 터미널마다 `source ~/limo_fire_ws/env.sh` 뒤
    `export FASTRTPS_DEFAULT_PROFILES_FILE=$HOME/limo_fire_ws/src/limo_fire/limo_fire_bringup/config/fastdds.xml`
    (env.sh 기본 `fastdds_localhost.xml` 은 UDP 를 127.0.0.1 로 묶어 밖에서 안 보임 — [limo_fire_bringup README "PC 에서 로봇 보기"](../limo_fire_bringup/README.md)),
-   그리고 `ros2 launch limo_fire_bringup real.launch.xml rviz:=false` (로봇에서는 화면을 띄우지 않음).
+   그리고 `ros2 launch limo_fire_bringup real.launch.xml viewer:=false` (로봇에서는 화면을 띄우지 않음).
 2. **PC**: `ROS_DOMAIN_ID` 를 로봇과 같게 하고 `ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 테일스케일 IP 또는 MagicDNS 이름>`.
    뷰어가 이 프로세스만 쓰는 Fast DDS 설정(초기 상대 = 로봇, 참가자 32 개까지)을 만들어 쓴다(`src/main.rs remote_dds_profile`).
    Humble 의 Fast DDS 2.6 은 XML 안 `${환경변수}` 를 펴지 않아(이 PC 에서 확인) 파일을 실행 때 만든다.
@@ -51,7 +51,8 @@ PC 빌드(한 번): `sudo apt install cargo libclang1 ros-humble-rviz-2d-overlay
 | 하는 일 | 어떻게 |
 |---|---|
 | 탐사 시작·멈춤 | 🗺 탐사 → **▶ 탐사 시작** / **■ 탐사 멈춤** (`/explore/enable`) |
-| 순찰점 찍고 순찰 | 📍 순찰 → **📍 순찰점 찍기** → 지도를 누름(여러 번, 노란 안내 띠가 뜸) → **✔ 점 찍기 끝** → **▶ 순찰 시작** (`/clicked_point`, `/mission/set_patrol`). 지우기는 **↩ 마지막 점 지우기**·**🗑 모두 지우기**. 지도에 번호 핀(1, 2, 3…)과 핀 사이 실제로 갈 길(점이 바뀔 때마다 구간마다 Nav2 계획기 `/compute_path_to_pose` 에 하나씩 물어 캐시, 지도가 바뀌면 `replan_s` 마다 다시 — 못 구한 구간은 빨간 점선 + "경로 없음"), 순찰 중 지금 가는 구간은 실제 주행 경로(`/plan`·`/explore/plan_path`)를 굵게, 누른 자리에는 받기 전 임시 핀, 순찰 중 지금 가는 점은 초록 (`/patrol/route`·`/click_patrol/markers`, 임무 BT 순찰이면 Nav2 `/plan` 끝) |
+| 순찰점 찍고 순찰 | 📍 순찰 → **📍 순찰점 찍기** → 지도를 누름(여러 번, 노란 안내 띠가 뜸) → **✔ 점 찍기 끝** → **▶ 순찰 시작** (`/clicked_point`, 임무 BT 가 떠 있으면 `/mission/set_patrol`, 없으면(`real.launch.xml` 기본) 찍어서 순찰 `/click_patrol/start`·`stop` — 이때 "순찰 중" 은 이 화면이 출발시킨 뒤 멈추거나 점이 0 개가 될 때까지). 지우기는 **↩ 마지막 점 지우기**·**🗑 모두 지우기**. 지도에 번호 핀(1, 2, 3…)과 핀 사이 실제로 갈 길(점이 바뀔 때마다 구간마다 Nav2 계획기 `/compute_path_to_pose` 에 하나씩 물어 캐시, 지도가 바뀌면 `replan_s` 마다 다시 — 못 구한 구간은 빨간 점선 + "경로 없음"), 순찰 중 지금 가는 구간은 실제 주행 경로(`/plan`·`/explore/plan_path`)를 굵게, 누른 자리에는 받기 전 임시 핀, 순찰 중 지금 가는 점은 초록 (`/patrol/route`·`/click_patrol/markers`, 임무 BT 순찰이면 Nav2 `/plan` 끝) |
+| 지도 초기화 | 지도 왼쪽 아래 **🗑 지도 초기화** → 3 s 안에 한 번 더(주황 "한 번 더 누르면 비움") — 실수 방지로 두 번 누름. 지도 만들기(`slam:=true`, `/map_reset/reset` 이 떠 있을 때)만 보이고 연기 모드 중에는 못 누름. 누르면 바퀴를 모는 것(탐사·순찰·Nav2 목표·조준·물체로 가기)을 먼저 다 멈추고 `/map_reset/reset` — Cartographer 를 다시 띄워 로봇이 선 자리에서 빈 지도로 새로 그림, 탐사 판·물체 지도·찍은 순찰점도 비움([limo_fire_navigation README "지도 초기화"](../limo_fire_navigation/README.md#지도-초기화)). 진행 한 줄(`/map_reset/status`)이 단추 위에. `/map_reset/epoch` 가 바뀌면(다른 화면이 눌러도) 이 화면의 SLAM 지도·탐사 계획 지도·경로·마커·물체·순찰점 그림과 `map → odom` 이력을 비움 |
 | 연기 모드 | 💨 연기 → **💨 연기 모드 켜기** / **■ 끄기** (`/smoke_mode/set`, 바꾸는 동안 연기 모드 노드가 내는 까닭 글을 보임). **💾 연기 중 찾은 장애물 지도로 저장** (`/smoke_mode/save_map`)은 초음파로 더한 칸이 있고 지도 저장(`/map_saver/save_map`)이 떠 있을 때만 보임 |
 | 조준 | 🎯 발사 → **🎯 조준 시작** (누르면 바로 `/launcher/approach_aim/start`, 조준 노드가 거절하면 그 까닭 한 줄), 불을 찾으면 지도 위 불 띠의 **🎯 이 불로 조준** 도 같은 요청. **■ 조준 취소** |
 | 쏘기 전 점검 | 🎯 발사 칸 위: 조준 노드 `~/metrics` 의 점검 불빛(표적·리모컨 오토·주행 모드·지도 위치·정지·costmap·발사대 TF·발사대 상태) — 빨강이면 할 일 한 줄. 아래 거리·좌우 막대(초록 띠 = 허용, 바늘 = 지금, 보정 반영) |
@@ -62,6 +63,9 @@ PC 빌드(한 번): `sudo apt install cargo libclang1 ros-humble-rviz-2d-overlay
 | 물체로 가기 | 찾은 물체 행 누르면 지도가 그리로, **가기** = 탐사 지시 글 "fire-1 로 가" (`/explore/goal`) — 탐사가 꺼져 있어도 그 물체 앞까지 가서 멈춤, 진행은 목록 아래 한 줄 |
 | 지도 옮기기·확대 | 끌기·바퀴, 또는 **+ / −**, **⌖ 로봇으로** |
 | 토픽 보기 | **🔎 토픽 보기** → 토픽 목록(형·Hz·끊긴 것 빨강) → 누르면 그 토픽만 받아 내용(필드 펼침)·받은 간격 그래프·값 그래프(Range·Temperature·숫자 data)·영상. 닫으면 구독도 끊음 |
+
+ESP32 센서(열화상·초음파·레이더)가 안 오면 칸 아래 까닭 한 줄: 다리가 내는 발사대 상태(`/launcher/state`, latched)로 가린다 —
+없음 = 다리 노드가 안 떠 있음, `disconnected` = 다리는 떴지만 포트(`/dev/esp32`)·펌웨어와 연결 안 됨, 그 밖 = 연결됐는데 그 센서 줄만 안 옴(배선).
 
 입력 상태 점(위 오른쪽): 라이다(`/scan`)·위치(`map→odom`)·바퀴(`odom→base_link`)를 마지막으로 받은 뒤 0.3 s 넘으면 주황 "늦음", 1 s 넘으면 빨강 "끊김" — 2026-11-23 실물 머뭇거림이 0.3 s 끊김이었다.
 1366×768 화면에서는 영상 칸이 세로로 굴고, 위에 **◀ 영상 접기** 단추가 생긴다.
@@ -141,3 +145,6 @@ colcon build --packages-select limo_fire_msgs limo_fire_viewer   # cargo 를 ame
 - CPU (같은 PC·같은 녹화·같은 Xvfb 1920×1080, GPU 없이 Mesa 소프트웨어 렌더): RViz + sonar_overlay 158~164 %(렌더 108 %), 뷰어(앞 판) 62~68 %(렌더 60~65 %, 나머지 3 %),
   뷰어(밝은 판, 카메라 겹침 켬) 94 %(렌더 88 %, 나머지 6 %). 메모리 RViz 710 MB, 뷰어 209~274 MB. 렌더 몫은 GPU 가 있는 PC·젯슨에서는 GPU 가 맡는다.
 - 젯슨(arm64)에서는 아직 빌드·실행 안 해 봄.
+- 2026-11-24 (Webots `limo_fire_world` `slam:=true`, Xvfb, xdotool 로 단추 누름): 🗑 지도 초기화 두 번 누름 → 탐사 멈춤·지도·계획 지도·경로 비고 새 지도, 다시 켠 탐사 새 판으로 정상,
+  잇달아 3 번·진행 중 서비스 한 번 더(거절), 찍어서 순찰(`click_patrol`)로 점 2 개 순찰 시작 → "순찰 중" → 초기화로 멈춤·핀 사라짐.
+  `real.launch.xml robot:=false` 에 ESP32 다리만 따로(포트 없음): 열화상·초음파·레이더 칸에 "ESP32 와 연결 안 됨" 까닭.

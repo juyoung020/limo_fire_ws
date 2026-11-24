@@ -161,7 +161,7 @@ impl App {
                 }
                 // 지금 가는 점: 순찰 노드 마커의 초록 점, 없으면 (임무 BT 순찰 중) 주행 계획 끝에 가장 가까운 점
                 let mut target = pd.target.filter(|t| *t < pts.len());
-                if target.is_none() && sc.patrol.active {
+                if target.is_none() && sc.patrol.on() {
                     if let Some((pf, e)) = &pd.plan_end {
                         if let Some(f) = sc.tf.lookup(&fixed, if pf.is_empty() { &fixed } else { pf }, 0) {
                             let w = f.apply([e[0], e[1], 0.0]);
@@ -228,7 +228,7 @@ impl App {
                 }
                 // 지금 가는 구간: 실제 주행 경로(/plan · /explore/plan_path)를 굵게 (순찰 중 · 3 s 안에 받은 것만)
                 if let Some((ff, path, t)) = &pd.plan {
-                    if sc.patrol.active && t.elapsed().as_secs_f32() < 3.0 {
+                    if sc.patrol.on() && t.elapsed().as_secs_f32() < 3.0 {
                         if let Some(f) = sc.tf.lookup(&fixed, if ff.is_empty() { &fixed } else { ff }, 0) {
                             let line: Vec<Pos2> = path.iter().map(|q| { let w = f.apply([q[0], q[1], 0.0]); v.to_screen([w[0], w[1]]) }).collect();
                             if line.len() > 1 {

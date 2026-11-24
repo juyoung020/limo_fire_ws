@@ -30,6 +30,8 @@ pub enum Cmd {
     Goal([f64; 3]),
     /// 탐사 지시 글 (빈 글 = 지시 지움)
     ExploreGoal(String),
+    /// 지도 초기화 — 바퀴를 모는 것을 다 멈춘 뒤 /map_reset/reset
+    MapReset,
 
     /// 토픽 보기 칸 열기·닫기 (열려 있을 때만 목록을 읽음)
     BrowserOpen(bool),
@@ -260,6 +262,8 @@ enum Driver {
     Goto,
     Nav2,
     Aim,
+    /// 아무것도 몰지 않음 (지도 초기화 전에 다 멈춤)
+    Stop,
 }
 
 /// 한 모드를 시작하기 전에 다른 것들을 멈춤 — 둘이 같이 /cmd_vel 을 내면 로봇이 제자리에서 돌거나 떤다 (섀시 앞에 mux 가 없음).
@@ -281,7 +285,7 @@ fn quiet(
         (
             sc.explore.running() || sc.explore.state == "navigating",
             sc.explore.goal_status.starts_with("가는 중"),
-            sc.patrol.known && sc.patrol.active,
+            sc.patrol.ready && sc.patrol.known && sc.patrol.active,
             !matches!(a, "" | "idle" | "cancelled" | "failed" | "aim_ready" | "preview_ready" | "shot_done" | "shot_rejected" | "shot_unconfirmed" | "stop_unconfirmed"),
             sc.explore.ready,
             sc.patrol.ready,
@@ -310,7 +314,16 @@ fn quiet(
             did.push("순찰");
         }
         if cp_stop_ok {
-            request(sp, &cl.cp_stop, &r2r::std_srvs::srv::Trigger::Request {}, scene, move |sc, r| log(sc, "찍어서 순찰", r.map(|x| x.message)));
+            let was = scene.lock().unwrap().patrol.cp_running;
+            request(sp, &cl.cp_stop, &r2r::std_srvs::srv::Trigger::Request {}, scene, move |sc, r| {
+                if r.is_ok() {
+                    sc.patrol.cp_running = false;
+                }
+                log(sc, "찍어서 순찰", r.map(|x| x.message))
+            });
+            if was {
+                did.push("순찰");
+            }
         }
     }
     if !matches!(d, Driver::Nav2 | Driver::Patrol) && nav_cancel_ok {
@@ -326,6 +339,20 @@ fn quiet(
     if !did.is_empty() {
         scene.lock().unwrap().push_log(format!("바퀴는 한 모드만: {} 멈춤", did.join(" · ")));
     }
+}
+
+/// 지도 초기화 뒤: 옛 지도 틀(map)로 그린 것을 비움 — SLAM 지도·경로·마커·입자·자세·물체·순찰점, 찍다 만 핀, 구간 경로, map → odom 이력
+fn clear_for_new_map(sc: &mut Scene, clear: &[bool], fixed_frame: &str) {
+    for (i, c) in clear.iter().enumerate() {
+        if *c {
+            sc.data[i] = Data::None;
+        }
+    }
+    sc.patrol.segs.clear();
+    sc.patrol.clicks.clear();
+    sc.patrol.click_at = None;
+    sc.tf.forget_children_of(fixed_frame);
+    sc.push_log("지도 초기화: 지도·경로·물체·순찰점 그림을 비움".into());
 }
 
 fn request<T, F>(sp: &LocalSpawner, cli: &r2r::Client<T>, req: &T::Request, scene: &Shared, done: F)
@@ -416,6 +443,8 @@ struct Clients {
     aim_start: r2r::Client<Trigger>,
     aim_cancel: r2r::Client<Trigger>,
     cp_stop: r2r::Client<Trigger>,
+    cp_start: r2r::Client<Trigger>,
+    map_reset: r2r::Client<Trigger>,
     nav_cancel: r2r::Client<r2r::action_msgs::srv::CancelGoal::Service>,
     /// 연기 모드 노드가 저장 때 부르는 Nav2 map_saver — 떠 있는지만 봄
     map_saver: r2r::Client<r2r::nav2_msgs::srv::SaveMap::Service>,
@@ -537,7 +566,37 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         sc.patrol.known = true;
         sc.patrol.active = m.data;
     });
-    sub!(r2r::nav_msgs::msg::Path, pc.patrol.route, latched(), |sc, m| { sc.patrol.points = m.poses.len() as i32; });
+    sub!(r2r::nav_msgs::msg::Path, pc.patrol.route, latched(), |sc, m| {
+        sc.patrol.points = m.poses.len() as i32;
+        if m.poses.is_empty() {
+            sc.patrol.cp_running = false; // 점이 없으면 찍어서 순찰은 스스로 멈춤
+        }
+    });
+    // 지도 초기화: 번호가 바뀌면(이 화면이 누르지 않았어도) 옛 지도 틀의 그림을 비움
+    {
+        let clear: Vec<bool> = cfg
+            .displays
+            .iter()
+            .map(|d| match d.kind {
+                crate::config::DisplayKind::Map => pc.map_reset.clear_maps.contains(&d.topic),
+                crate::config::DisplayKind::Path
+                | crate::config::DisplayKind::MarkerArray
+                | crate::config::DisplayKind::ParticleCloud
+                | crate::config::DisplayKind::PoseCov
+                | crate::config::DisplayKind::Objects
+                | crate::config::DisplayKind::Patrol => true,
+                _ => false,
+            })
+            .collect();
+        let fixed = cfg.fixed_frame.clone();
+        sub!(r2r::std_msgs::msg::UInt32, pc.map_reset.epoch, latched(), |sc, m| {
+            if sc.map_reset.epoch.map(|e| e != m.data).unwrap_or(false) {
+                clear_for_new_map(&mut sc, &clear, &fixed);
+            }
+            sc.map_reset.epoch = Some(m.data);
+        });
+    }
+    sub!(RString, pc.map_reset.status, latched(), |sc, m| { sc.map_reset.status = m.data; });
     sub!(RString, pc.launcher.state, latched(), |sc, m| { sc.launcher.lever_state = m.data; });
     sub!(RString, pc.launcher.status, latched(), |sc, m| { sc.launcher.lever_status = m.data; });
     sub!(RString, format!("{aim}/state"), latched(), |sc, m| {
@@ -564,6 +623,8 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             aim_start: node.create_client::<Trigger>(&format!("{aim}/start"), svc.clone())?,
             aim_cancel: node.create_client::<Trigger>(&format!("{aim}/cancel"), svc.clone())?,
             cp_stop: node.create_client::<Trigger>(&pc.patrol.stop, svc.clone())?,
+            cp_start: node.create_client::<Trigger>(&pc.patrol.start, svc.clone())?,
+            map_reset: node.create_client::<Trigger>(&pc.map_reset.reset, svc.clone())?,
             nav_cancel: node.create_client::<r2r::action_msgs::srv::CancelGoal::Service>(&cfg.tools.nav_cancel_service, svc.clone())?,
             map_saver: node.create_client::<r2r::nav2_msgs::srv::SaveMap::Service>(&pc.smoke.map_saver, svc.clone())?,
         })
@@ -575,7 +636,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             return;
         }
     };
-    let mut av: Vec<Avail> = (0..10).map(|_| Avail::new()).collect();
+    let mut av: Vec<Avail> = (0..12).map(|_| Avail::new()).collect();
 
     // ---- 도구 (RViz Publish Point · 2D Pose Estimate · 2D Goal Pose 와 같은 토픽) ----
     let tq = QosProfile::default().keep_last(5).reliable().volatile();
@@ -711,25 +772,67 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                     });
                 }
                 Cmd::PatrolToggle => {
-                    let want = {
+                    // 임무 BT(/mission/set_patrol)가 있으면 그것으로, 없으면 찍어서 순찰(click_patrol ~/start·~/stop)로 — real.launch.xml 기본은 뒤
+                    let (want, mission) = {
                         let mut sc = scene.lock().unwrap();
-                        if !sc.patrol.ready {
-                            sc.patrol.error = format!("{} 서비스 없음 — 임무 BT 를 띄웠나? (real.launch.xml bt:=true)", pc.patrol.set_patrol);
+                        if !sc.patrol.can_run() {
+                            sc.patrol.error = format!("{} · {} 서비스 없음 — 순찰 노드가 안 떠 있음 (real.launch.xml 이 띄움)", pc.patrol.set_patrol, pc.patrol.start);
                             continue;
                         }
                         sc.patrol.pending = Some(Instant::now());
                         sc.patrol.error.clear();
-                        !sc.patrol.active
+                        (!sc.patrol.on(), sc.patrol.ready)
                     };
                     if want {
                         quiet(Driver::Patrol, &scene, &cl, &sp, &node, nav_cancel_ok, cp_stop_ok, &pub_instr);
                     }
-                    request(&sp, &cl.patrol, &r2r::std_srvs::srv::SetBool::Request { data: want }, &scene, |sc, r| {
-                        sc.patrol.pending = None;
+                    if mission {
+                        request(&sp, &cl.patrol, &r2r::std_srvs::srv::SetBool::Request { data: want }, &scene, |sc, r| {
+                            sc.patrol.pending = None;
+                            match r {
+                                Ok(r) if r.success => sc.patrol.message = r.message,
+                                Ok(r) => sc.patrol.error = format!("거절: {}", r.message),
+                                Err(e) => sc.patrol.error = format!("요청 실패: {e}"),
+                            }
+                        });
+                    } else {
+                        let c = if want { &cl.cp_start } else { &cl.cp_stop };
+                        request(&sp, c, &r2r::std_srvs::srv::Trigger::Request {}, &scene, move |sc, r| {
+                            sc.patrol.pending = None;
+                            match r {
+                                Ok(r) if r.success => {
+                                    sc.patrol.cp_running = want;
+                                    sc.patrol.message = r.message;
+                                }
+                                Ok(r) => sc.patrol.error = format!("거절: {}", r.message),
+                                Err(e) => sc.patrol.error = format!("요청 실패: {e}"),
+                            }
+                        });
+                    }
+                }
+                Cmd::MapReset => {
+                    {
+                        let mut sc = scene.lock().unwrap();
+                        if !sc.map_reset.ready {
+                            sc.map_reset.error = format!("{} 서비스 없음 — 지도 만들기(slam:=true)로 띄웠나?", pc.map_reset.reset);
+                            continue;
+                        }
+                        if sc.smoke.known && sc.smoke.active {
+                            sc.map_reset.error = "연기 모드가 켜져 있음 — 끈 뒤 초기화".into();
+                            continue;
+                        }
+                        sc.map_reset.pending = Some(Instant::now());
+                        sc.map_reset.error.clear();
+                        sc.map_reset.message.clear();
+                    }
+                    // 탐사·순찰·Nav2 목표·조준·물체로 가기를 먼저 멈춤 (탐사 판은 map_reset 이 /explore/reset 으로 비움)
+                    quiet(Driver::Stop, &scene, &cl, &sp, &node, nav_cancel_ok, cp_stop_ok, &pub_instr);
+                    request(&sp, &cl.map_reset, &r2r::std_srvs::srv::Trigger::Request {}, &scene, |sc, r| {
+                        sc.map_reset.pending = None;
                         match r {
-                            Ok(r) if r.success => sc.patrol.message = r.message,
-                            Ok(r) => sc.patrol.error = format!("거절: {}", r.message),
-                            Err(e) => sc.patrol.error = format!("요청 실패: {e}"),
+                            Ok(r) if r.success => sc.map_reset.message = r.message,
+                            Ok(r) => sc.map_reset.error = format!("거절: {}", r.message),
+                            Err(e) => sc.map_reset.error = format!("요청 실패: {e}"),
                         }
                     });
                 }
@@ -841,6 +944,8 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                 av[8].poll(&cl.map_saver, &sp),
                 av[7].poll(&cl.nav_cancel, &sp),
                 av[9].poll(&cl.cp_stop, &sp),
+                av[10].poll(&cl.cp_start, &sp),
+                av[11].poll(&cl.map_reset, &sp),
             ];
             let now_ns = node.get_ros_clock().lock().unwrap().get_now().unwrap_or_default().as_nanos() as i64;
             let mut sc = scene.lock().unwrap();
@@ -854,6 +959,8 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             sc.smoke.saver_ready = r[7];
             nav_cancel_ok = r[8];
             cp_stop_ok = r[9];
+            sc.patrol.cp_start_ready = r[10];
+            sc.map_reset.ready = r[11];
             sc.ros_now_ns = now_ns;
             repaint(); // 서비스가 뜨고 짐·답 없음 같은 패널 글 (0.5 s 마다)
             // 답이 안 오는 요청은 버튼을 다시 살리고 알린다 (RViz 패널은 영영 기다림)
@@ -869,6 +976,11 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                     *pending = None;
                     *err = msg.clone();
                 }
+            }
+            // 지도 초기화는 Cartographer 를 다시 띄우고 새 지도 첫 장까지 기다려 답이 늦음 — 따로 긴 시간
+            if st.map_reset.pending.map(|t| t.elapsed().as_secs_f64() > pc.map_reset.timeout_s).unwrap_or(false) {
+                st.map_reset.pending = None;
+                st.map_reset.error = format!("답 없음 ({:.0} s) — map_reset 로그 확인", pc.map_reset.timeout_s);
             }
             if st.smoke.saving.map(|t| t.elapsed() > reply_timeout).unwrap_or(false) {
                 st.smoke.saving = None;

@@ -47,6 +47,7 @@ panels:
     undo: /click_patrol/undo
     clear: /click_patrol/clear
     stop: /click_patrol/stop
+    start: /click_patrol/start   # 임무 BT(set_patrol)가 없으면 순찰 단추가 찍어서 순찰을 이것으로 출발 (real.launch.xml 기본)
     # 순찰점 사이 계획 경로: 점이 바뀔 때마다 구간마다 하나씩 Nav2 planner_server 에 물음 (우리 회피 A* 는 경로만 묻는 길이 없어 같은 지도의 Nav2 계획기로)
     plan_action: /compute_path_to_pose
     replan_s: 30.0          # 지도가 바뀌었으면 이 간격으로 다시 물음 (점을 안 바꿔도)
@@ -59,6 +60,13 @@ panels:
     goal_topic: /explore/goal              # std_msgs/String 지시 글 — 탐사 노드가 그 물체 앞까지 감 (limo_fire_explore README)
     goal_status_topic: /explore/goal_status
     goal_text: "{label} 로 가"            # {label} = 물체 이름(fire-1), {class} = 클래스
+  map_reset:                # 지도 초기화 (limo_fire_navigation map_reset — 지도 만들기 slam:=true 일 때만 단추가 보임)
+    reset: /map_reset/reset
+    epoch: /map_reset/epoch   # 값이 바뀌면 이 화면의 지도·경로·물체·순찰점 그림을 비움
+    status: /map_reset/status
+    confirm_s: 3.0            # 실수 방지: 첫 누름 뒤 이 안에 한 번 더 눌러야 보냄
+    timeout_s: 40.0           # map_reset.yaml: 서비스 3 개 × 3 s + 끄기 3 + 다시 뜨기 10 + 새 지도 15 s 보다 길게
+    clear_maps: [/map, /explore/plan_map]   # 비울 지도 표시 (늘 통째로 다시 오는 것만 — costmap 은 증분이라 뺌)
   sensors:                  # 센서 값 글 (limo_fire_rviz config/sonar_overlay.yaml 과 같은 값)
     stale_s: 1.0
     near_m: 0.6

@@ -117,7 +117,7 @@ pub fn enable(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, i: usize,
                     let end = m.poses.last().map(|p| (m.header.frame_id.clone(), [p.pose.position.x, p.pose.position.y]));
                     let pts: Vec<[f64; 2]> = m.poses.iter().map(|p| [p.pose.position.x, p.pose.position.y]).collect();
                     let mut sc = s3.lock().unwrap();
-                    let active = sc.patrol.active;
+                    let active = sc.patrol.on();
                     if let Data::Patrol(p) = &mut sc.data[i] {
                         p.plan_end = end;
                         // 순찰 중일 때만 그림 (탐사 · 가기의 경로까지 순찰 구간에 덧그리지 않게)

@@ -149,6 +149,12 @@ impl TfBuffer {
         }
     }
 
+    /// parent 가 이 프레임인 움직이는 변환을 모두 잊음 (지도 초기화: 옛 map → odom 이력으로 보간하지 않게)
+    pub fn forget_children_of(&mut self, parent: &str) {
+        let parent = strip(parent);
+        self.dynamic.retain(|_, e| e.parent != parent);
+    }
+
     /// child 프레임 변환을 마지막으로 받은 뒤 지난 시간 (정적이면 0, 없으면 None)
     pub fn age_of(&self, child: &str) -> Option<std::time::Duration> {
         let child = strip(child);

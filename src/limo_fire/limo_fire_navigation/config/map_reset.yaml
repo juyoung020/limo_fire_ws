@@ -1,0 +1,18 @@
+# 지도 초기화 (limo_fire_navigation map_reset — README "지도 초기화"). mapping.launch.xml 이 Cartographer 옆에 띄운다.
+# 운용 화면 "지도 초기화" 단추 = ros2 service call /map_reset/reset std_srvs/srv/Trigger
+map_reset:
+  ros__parameters:
+    # 끄고 respawn 으로 다시 띄울 실행 파일 (같은 launch 가 띄운 것만 — 부모 PID 가 같은 것). 둘 다 다시 띄워야 /map 에 옛 서브맵이 안 남는다
+    processes: ["cartographer_node", "cartographer_occupancy_grid_node"]
+    kill_timeout_s: 3.0        # SIGTERM 뒤 이만큼 안 끝나면 SIGKILL (끝낼 때 마지막 최적화 — 큰 지도면 몇 초)
+    respawn_timeout_s: 10.0    # 다시 뜬 새 PID 를 기다림 (launch respawn_delay 1 s + 뜨는 시간)
+    map_timeout_s: 15.0        # 새 /map 첫 장 (Cartographer 첫 서브맵 + occupancy grid publish_period 1 s)
+    service_timeout_s: 3.0     # 아래 서비스 답 하나 기다림
+    # 1) 끄기 전에 비움 (std_srvs/Trigger, 안 떠 있는 것은 건너뜀): 탐사 판·본 칸·실패 자리 · 물체 지도 표식 · 찍은 순찰점(지우면 순찰도 멈춤).
+    #    셋 다 옛 지도 좌표라 새 지도에서는 엉뚱한 자리를 가리킨다. 새로 비울 것이 생기면 여기에 더한다
+    before_services: ["/explore/reset", "/perception/clear_objects", "/click_patrol/clear"]
+    # 4) 새 지도가 온 뒤 비움 (nav2_msgs/ClearEntireCostmap): 옛 지도 틀에 찍힌 장애물 표시
+    after_costmap_services: ["/global_costmap/clear_entirely_global_costmap", "/local_costmap/clear_entirely_local_costmap"]
+    map_topic: /map
+    smoke_status_topic: /smoke_mode/status   # 켜져 있으면 거절 (연기 모드는 얼린 지도 위에서 돈다)
+    watch_period_s: 1.0        # 요청 없이 다시 뜬 Cartographer(죽었다 respawn)를 알아채는 간격
