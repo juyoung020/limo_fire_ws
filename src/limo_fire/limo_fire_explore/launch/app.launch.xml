@@ -14,7 +14,7 @@
   <arg name="debug" default="$(var rviz)" description="true: RViz 표시 토픽(/explore/candidates …)도 냄 — 기본은 rviz 와 같음"/>
   <arg name="require_rc" default="true" description="true: 리모컨 오토(/rc_state)일 때만 주행 · false: 리모컨이 없는 시뮬(sim.launch.xml)만"/>
   <arg name="record" default="" description="입력·명령 녹화 파일 (비우면 안 씀 — low_explore_replay 로 다시 돌림)"/>
-  <arg name="perception_config" default="yolo_coco.yaml" description="인식 설정 (limo_fire_perception/config): yolo_coco.yaml (COCO 80 종) · yolo_fire.yaml (화재 7 종)"/>
+  <arg name="perception_config" default="yolo_fire.yaml" description="인식 설정 (limo_fire_perception/config) — 우리 화재 7 종 탐지기"/>
   <arg name="objects_file" default="" description="물체 지도 파일 (있으면 켤 때 읽음)"/>
   <arg name="camera_in_app" default="false" description="true: 카메라 드라이버(Orbbec)를 /app 안에 — 카메라 → 우리 노드가 공유 메모리·UDP 없이 프로세스 안. robot.launch.xml camera:=false 와 같이"/>
   <arg name="params_override" default="$(find-pkg-share limo_fire_explore)/config/explorer.yaml" description="explorer.yaml 위에 덮을 설정 (시뮬: explorer_sim.yaml)"/>

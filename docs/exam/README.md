@@ -234,7 +234,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 | 노드 | 받음 | 냄 | 서비스·액션 | 파라미터 | 스레드 |
 |---|---|---|---|---|---|
 | **`/explore/explorer`** (모드 ①) | `/scan` BE (= 걸음 시계), `/odom`(섀시 원값, EKF 아님), `/imu`, `/camera/depth/image_raw`+info BE, `/rc_state` BE(깊이 5), `/perception/objects` R/TL, `~/goal`(지시 글), TF `map→base_link` (스캔 stamp 시각) | `/cmd_vel` 10 Hz (**`dry_run:=false` 일 때만 발행자 생성**), `~/status` 1 Hz, `~/state`·`~/done`·`~/goal_status` (TL), debug 일 때만 `~/cmd_debug`(dry run 이면 늘)·`~/goal_marker`·`~/candidates`(+`_text`) | 서버 `~/enable` SetBool (리모컨 오토일 때만 켜짐) | `limo_fire_explore/config/explorer.yaml` + 시뮬 공용 `train/explore/sim/config/env.yaml` | 실행기 1, 타이머 50 ms(입력 감시)·5 ms(TF 기다림 장) |
-| `/perception/object_detector` 📄 | `/camera/color/image_raw` BE (실행기 콜백, GPU 가 일하는 동안 최근 장만 쥠) | `~/detections` Detection2DArray, `~/mask` mono8(먼저), `~/image`(구독자 있을 때만) | — | `limo_fire_perception/config/yolo_coco.yaml`·`yolo_fire.yaml` | `/app` 실행기 1 (2 ms 타이머가 GPU 끝났나 물음 — 2026-11-18 전엔 GPU 작업 스레드) |
+| `/perception/object_detector` 📄 | `/camera/color/image_raw` BE (실행기 콜백, GPU 가 일하는 동안 최근 장만 쥠) | `~/detections` Detection2DArray, `~/mask` mono8(먼저), `~/image`(구독자 있을 때만) | — | `limo_fire_perception/config/yolo_fire.yaml` | `/app` 실행기 1 (2 ms 타이머가 GPU 끝났나 물음 — 2026-11-18 전엔 GPU 작업 스레드) |
 | `/perception/object_map` 📄 | `/perception/detections`+`/camera/depth/image_raw` (ApproximateTime 0.05 s), `~/mask`, depth `camera_info`, TF, `/clicked_point`, `~/save_to` | `~/objects` Detection3DArray **R/TL 10 Hz** (map 틀), `~/markers`, `~/summary`, `~/selected` | 서버 `~/clear` `~/save` `~/load` (Trigger) | 같은 파일 `object_map:` | 컨테이너 실행기 1, 20 ms 처리 타이머 |
 | `/explore/object_goto` (저장 지도만) | `/explore/goal` String(사람 지시), `/perception/objects`, `/map` + TF | `/explore/goal_status`(TL) | 클라이언트 액션 `/navigate_to_pose` | `limo_fire_navigation/config/object_goto.yaml` + `explorer.yaml` `/explore/**` (`class_files` · `goal_class_words`) | 실행기 1 + TF 스레드 |
 | `/limo_fire_rviz` (RViz2) | 지도·스캔·경로·물체·상태 글 | `/goal_pose`(2D Goal Pose), `/initialpose`(2D Pose Estimate), `/clicked_point`(Publish Point) | 클라이언트 `/explore/enable` (탐사 패널) | `limo_fire_description/rviz/limo_fire.rviz` (운용 화면 하나) | Qt + ROS 스레드 |
@@ -339,7 +339,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 | 8 | 아래층이 로봇 지도 위 A* 경로를 따라 속도 명령 | `/cmd_vel` 10 Hz (`dry_run:=false` 일 때만), `~/cmd_debug`(dry run·debug 일 때) |
 | 9 | 섀시는 SWB 오토일 때만 따름 | UART |
 | 10 | (perception) YOLO → 물체 지도 | `/perception/mask`·`detections`(프로세스 안) → `object_map` ← 깊이 → `/perception/objects` R/TL 10 Hz → `explorer` (모두 `/app` 한 스레드 안) |
-| 11 | (지시) 사람이 글을 줌 | `/explore/goal "의자로 가"` → explorer 가 규칙(`object_pick.h`)으로 클래스 낱말을 풀어(chair) 가장 가까운 chair 앞 설 자리로 → `/explore/goal_status "물체 후보를 고름: chair-1 …"` … `"도착: …"` |
+| 11 | (지시) 사람이 글을 줌 | `/explore/goal "소화기로 가"` → explorer 가 규칙(`object_pick.h`)으로 클래스 낱말을 풀어(fire_extinguisher) 가장 가까운 소화기 앞 설 자리로 → `/explore/goal_status "가는 중: fire_extinguisher-1 (클래스 fire_extinguisher) 앞 …"` … `"도착: …"` |
 | 12 | 끝: 대충 다 앎·지도 닫힘·진척 없음·시간 한도 | `~/state = done`, `~/done = true` |
 | 13 | 저장 | `save_map.launch.xml name:=<이름>` → `map_saver_cli` 가 `/map` 을 받아 PGM+YAML, `/perception/save_objects_to` 로 `<이름>_objects.txt` |
 
@@ -426,7 +426,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - 해결: `object_map` 가 `message_filters` ApproximateTime(근사 시각 맞춤), 줄 10, **시각 차 ≤ `max_sync_dt` 0.05 s**. 마스크는 탐지와 같은 컬러 header 를 쓰므로 최근 10 장에서 **같은 stamp** 를 찾는다(YOLO 가 `~/mask` 를 `~/detections` 보다 먼저 냄).
 - 결과: 결정적 재생 `1116_fuel_rl_1` 에서 2687 장 중 58 장(2.2 %)만 짝 못 지음. 부하 걸린 PC 실시간 재생에서는 23~49 %(입력이 12~18 fps 로 듬성듬성) — 로봇에서 다시 잴 것.
 - 다른 선택지의 문제: ExactTime 은 거의 영원히 짝이 안 남. 창을 넓히면(0.2 s) 로봇이 돌 때 다른 순간의 깊이를 써서 물체가 옆으로 번진다. 30 Hz 면 한 장 33 ms 라 0.05 s ≈ 1.5 장.
-- 📁 커밋 1059059, `limo_fire_perception/README.md` "스레드·메모리", `config/yolo_coco.yaml` `max_sync_dt`.
+- 📁 커밋 1059059, `limo_fire_perception/README.md` "스레드·메모리", `config/yolo_fire.yaml` `max_sync_dt`.
 
 **Q5. 처리보다 입력이 빠르면? 줄(queue) 은 어떻게 두나?**
 - 원칙: 센서·인식은 **가장 최근 것만**. 밀린 장을 다 처리하면 지연이 계속 쌓인다(지연 = 줄 길이 × 처리 시간).

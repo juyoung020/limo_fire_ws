@@ -274,7 +274,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | `/smoke_slam_handover` (`limo_fire_navigation`, `navigation.launch.xml localization:=false` 일 때만) | `/tracked_pose`, `/map`, `/smoke_mode/map`, `/explore/state` `/explore/goal_marker`, `/mission/patrol_active`, TF | `~/slam_pose` (20 Hz → `smoke_mode` 의 `amcl_pose` 자리), `~/map` (TL, 연기 켤 때 얼린 지도 → `smoke_mode` 의 `map` 자리), `~/state` (TL: `slam` `entering` `smoke` `leaving`) · `~/status` (TL, 한글 한 줄). 서비스 `/smoke_mode/set` (이때 `smoke_mode` 의 것은 `/smoke_mode/set_direct`), 부름: Cartographer `finish_trajectory` · `start_trajectory` · `trajectory_query` · `write_state` · `get_trajectory_states`, `/map_saver/save_map`, `/explore/enable`, 액션 `/navigate_to_pose` |
 | `cartographer_occupancy_grid_node` (`-resolution 0.05 -publish_period_sec 1.0`) | `/submap_list` | `/map` (`nav_msgs/OccupancyGrid`, 1 Hz) — 합친 탐사에서는 RViz 만 읽음 |
 
-### 인식 — `/perception/object_detector` (`limo_fire_perception/src/object_detector_node.cpp`, 설정 `config/yolo_coco.yaml` · `yolo_fire.yaml`)
+### 인식 — `/perception/object_detector` (`limo_fire_perception/src/object_detector_node.cpp`, 설정 `config/yolo_fire.yaml`)
 
 <!-- io:/perception/object_detector -->
 | 방향 | 이름 | 타입 |
@@ -304,7 +304,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 |---|---|
 | `bbox.center.position.x/y` | 상자 가운데, 컬러 영상 픽셀 |
 | `bbox.size_x/size_y` | 상자 너비·높이, 픽셀 |
-| `results[0].hypothesis.class_id` | **클래스 이름 글** (`class_names` 의 것, 예 `chair`) — 번호가 아님 |
+| `results[0].hypothesis.class_id` | **클래스 이름 글** (`class_names` 의 것, 예 `fire_extinguisher`) — 번호가 아님 |
 | `results[0].hypothesis.score` | 신뢰도 0~1 (`conf_threshold` 0.40 넘는 것만) |
 | `/perception/mask` 픽셀 값 | `detections` 안 차례 + 1, 0 = 배경 |
 
@@ -351,7 +351,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 | 칸 | 뜻 |
 |---|---|
-| `id` | `"<클래스>-<번호>"` (예 `chair-3`). 번호는 클래스마다 1 부터, 같은 물체는 같은 번호 유지 |
+| `id` | `"<클래스>-<번호>"` (예 `fire_extinguisher-3`). 번호는 클래스마다 1 부터, 같은 물체는 같은 번호 유지 |
 | `results[0].hypothesis.class_id` / `.score` | 클래스 이름 / 지금까지 가장 높은 점수 |
 | `bbox.center.position` | 물체 위치 (map, m). 정지 물체는 평균, 움직이는 클래스(`dynamic_classes`)는 가장 최근 측정 |
 | `bbox.size.x` | 물체 너비 m (모르면 0) |

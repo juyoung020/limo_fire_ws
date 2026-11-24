@@ -47,7 +47,7 @@ class ObjectGoto : public rclcpp::Node {
     stand_.occupied = static_cast<int>(declare_parameter<int>("occupied_threshold", stand_.occupied));
     words_ = limo_fire_explore::parse_class_words(declare_parameter<std::vector<std::string>>("goal_class_words", std::vector<std::string>{}));
     {   // 탐지기 클래스 목록 (explorer 와 같은 설정 /explore/** — object_pick.h load_class_files)
-      const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_coco.yaml"});
+      const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_fire.yaml"});
       try {
         classes_ = limo_fire_explore::load_class_files(files, ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config");
       } catch (const std::exception & e) {

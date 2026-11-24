@@ -12,10 +12,10 @@ using limo_fire_explore::PickObj;
 
 TEST(ObjectPick, LoadClassFiles) {
   const std::string a = testing::TempDir() + "/cls_a.yaml", b = testing::TempDir() + "/cls_b.yaml";
-  std::ofstream(a) << "/perception/object_detector:\n  ros__parameters:\n    class_names: [person, chair]\n/perception/object_map:\n  ros__parameters:\n    min_score: 0.5\n";
+  std::ofstream(a) << "/perception/object_detector:\n  ros__parameters:\n    class_names: [person, door]\n/perception/object_map:\n  ros__parameters:\n    min_score: 0.5\n";
   std::ofstream(b) << "/perception/object_map:\n  ros__parameters:\n    class_names: [fire, person]\n";
   const auto c = limo_fire_explore::load_class_files({a, b}, "/nowhere");
-  EXPECT_EQ(c, (std::vector<std::string>{"person", "chair", "fire"}));
+  EXPECT_EQ(c, (std::vector<std::string>{"person", "door", "fire"}));
   std::remove(a.c_str());
   std::remove(b.c_str());
 }
@@ -35,24 +35,25 @@ TEST(ObjectPick, NameBeatsClassAndLongerNameFirst) {
 }
 
 TEST(ObjectPick, ClassWordPicksNearest) {
-  const std::vector<PickObj> objs = {{"chair-1", "chair", 4.0, 0.0}, {"chair-2", "chair", 1.0, 0.0}, {"tv-1", "tv", 0.5, 0.0}};
-  const auto words = limo_fire_explore::parse_class_words({"의자=chair"});
-  const auto pk = limo_fire_explore::pick_object("의자로 가", objs, {"chair", "tv"}, words, std::make_pair(0.0, 0.0));
+  const std::vector<PickObj> objs = {{"fire_extinguisher-1", "fire_extinguisher", 4.0, 0.0}, {"fire_extinguisher-2", "fire_extinguisher", 1.0, 0.0},
+                                     {"door-1", "door", 0.5, 0.0}};
+  const auto words = limo_fire_explore::parse_class_words({"소화기=fire_extinguisher"});
+  const auto pk = limo_fire_explore::pick_object("소화기로 가", objs, {"fire_extinguisher", "door"}, words, std::make_pair(0.0, 0.0));
   EXPECT_EQ(pk.index, 1);
-  EXPECT_EQ(pk.how, "클래스 chair");
+  EXPECT_EQ(pk.how, "클래스 fire_extinguisher");
   // 밑줄 클래스는 띄어 쓴 낱말로도
-  const std::vector<PickObj> plant = {{"potted_plant-1", "potted_plant", 1.0, 1.0}};
-  EXPECT_EQ(limo_fire_explore::pick_object("go to the potted plant", plant, {"potted_plant"}, {}, std::nullopt).index, 0);
+  const std::vector<PickObj> sign = {{"exit_sign-1", "exit_sign", 1.0, 1.0}};
+  EXPECT_EQ(limo_fire_explore::pick_object("go to the exit sign", sign, {"exit_sign"}, {}, std::nullopt).index, 0);
 }
 
 TEST(ObjectPick, NotRecognizedOrNotOnMap) {
-  const std::vector<PickObj> objs = {{"chair-1", "chair", 1.0, 0.0}};
-  const auto none = limo_fire_explore::pick_object("피아노로 가", objs, {"chair", "tv"}, {}, std::nullopt);
+  const std::vector<PickObj> objs = {{"fire_extinguisher-1", "fire_extinguisher", 1.0, 0.0}};
+  const auto none = limo_fire_explore::pick_object("피아노로 가", objs, {"fire_extinguisher", "door"}, {}, std::nullopt);
   EXPECT_EQ(none.index, -1);
   EXPECT_EQ(none.why, "물체 이름·종류를 못 알아봄");
-  const auto missing = limo_fire_explore::pick_object("tv", objs, {"chair", "tv"}, {}, std::nullopt);
+  const auto missing = limo_fire_explore::pick_object("door", objs, {"fire_extinguisher", "door"}, {}, std::nullopt);
   EXPECT_EQ(missing.index, -1);
-  EXPECT_EQ(missing.how, "클래스 tv");
+  EXPECT_EQ(missing.how, "클래스 door");
   EXPECT_FALSE(missing.why.empty());
 }
 

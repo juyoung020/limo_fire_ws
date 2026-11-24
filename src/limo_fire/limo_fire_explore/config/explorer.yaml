@@ -3,8 +3,9 @@
 # "○○ 로 가": 이름공간 explore 의 모든 노드 (explorer · 저장 지도 object_goto — navigation.launch.xml 도 이 파일을 읽음)
 /explore/**:
   ros__parameters:
-    # 탐지기 클래스 목록 = 인식 설정의 class_names (이름만 쓰면 limo_fire_perception 설치 config/, 여러 개면 합침). app.launch.xml 은 explorer 에 perception_config 를 넣음
-    class_files: ["yolo_coco.yaml"]
+    # 탐지기 클래스 목록 = 인식 설정의 class_names (이름만 쓰면 limo_fire_perception 설치 config/, 여러 개면 합침). 실물·시뮬 모두 우리 화재 7 종 탐지기.
+    # app.launch.xml 은 explorer 에 perception_config 를 넣음
+    class_files: ["yolo_fire.yaml"]
     # 규칙 (include/limo_fire_explore/object_pick.h): 글에 물체 이름(fire-1)이 있으면 그 물체,
     # 아니면 아래 낱말(낱말=클래스) 또는 클래스 이름 그대로로 클래스를 찾아 로봇에서 가장 가까운 그 물체. 긴 낱말부터 봄
     goal_class_words: ["불=fire", "화재=fire", "연기=smoke", "소화기=fire_extinguisher", "비상구=exit_sign", "출구=exit_sign",

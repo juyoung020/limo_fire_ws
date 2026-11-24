@@ -102,7 +102,7 @@ class ExplorerNode : public rclcpp::Node {
     record_ = declare_parameter<std::string>("record", "");
     debug_ = declare_parameter<bool>("debug", false);   // RViz 표시 토픽 (끄면 안 만듦 — 판단·명령은 같음)
     {   // "○○ 로 가" (object_pick.h): 탐지기 클래스 목록(인식 설정 class_names) · 클래스 낱말 · 설 자리 (저장 지도 object_goto 와 같은 값 — explorer.yaml /explore/**)
-      const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_coco.yaml"});
+      const auto files = declare_parameter<std::vector<std::string>>("class_files", std::vector<std::string>{"yolo_fire.yaml"});
       try {
         goal_classes_ = load_class_files(files, ament_index_cpp::get_package_share_directory("limo_fire_perception") + "/config");
       } catch (const std::exception& e) {

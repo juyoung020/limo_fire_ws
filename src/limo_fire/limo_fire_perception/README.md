@@ -185,10 +185,9 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 
 틀린 것: 이전과 같은 사람(person_1) → 소화기, 북쪽 벽 → 문에 더해 작은 불 자리에 연기 1 개. 노드 25 ms 안팎 (Webots 와 같이 돌 때).
 
-## 모델 고르기(COCO 80 종 · 화재 7 종) · 지도 위 물체 모양 · 물체 지도 파일 (2026-11-17)
+## 지도 위 물체 모양 · 물체 지도 파일 (2026-11-17)
 
-모델은 설정 파일로 고른다: `perception.launch.xml config:=yolo_coco.yaml`(기본, Ultralytics 공식 YOLO26s-seg COCO 80 종 — 의자·컵·노트북 …) ·
-`config:=yolo_fire.yaml`(우리 화재 7 종 분할). 노드·물체 지도·표시는 같고 엔진 경로·클래스 이름·색(`class_colors`)만 다르다.
+모델 설정은 `config/yolo_fire.yaml` 하나(우리 화재 7 종 분할 — 실물·시뮬 같음). 아래 1116 실험실 녹화 수치는 그때 시험한 공개 80 종 모델로 잰 것이다(그 설정은 2026-11-24 지움).
 
 - **물체 모양(발자국)**: 분할 모델이면 물체 마스크 픽셀(`footprint_stride` 칸마다)의 깊이로 3D 점을 만들어 지도 칸(`cell_size` 0.05 m)에 내린다.
   물체 깊이 가운데 값 ± 0.5 m 밖(배경)은 버리고, 여러 장에서 본 칸을 쌓아 `footprint_min_count` 번 넘게 본 칸만 클래스 색으로 칠한다 (`/perception/markers`, CUBE_LIST).
@@ -207,34 +206,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 - **물체 지도 파일**: 한 줄에 물체 하나 — 클래스 · 번호 · 가운데 x y z · 방향 · 본 횟수 · 최고 점수 · 넓이 · 너비 · 마지막 본 시각 · 발자국 칸(`gx,gy,횟수`). map 좌표.
   `objects_file` 이 있으면 켤 때 읽고(저장한 지도로 다시 돌 때), `~/save` 는 그 파일에, `~/save_to`(std_msgs/String 경로)는 준 경로에 쓴다.
   `limo_fire_bringup save_map.launch.xml` 이 지도와 같은 이름으로 `<이름>_objects.txt` 를 옆에 저장한다. 다시 돌 때 `objects_file:=…/<이름>_objects.txt`.
-- 탐사 중 보기: `ros2 launch limo_fire_explore app.launch.xml … perception:=true [perception_config:=yolo_coco.yaml]` — 탐사 RViz 가 같은 `/perception/markers` 를 그린다.
-
-### COCO 80 종 분할 엔진 만들기 (로봇에서 한 번)
-
-Ultralytics 공식 `yolo26s-seg.pt`(COCO 80 종, 인터넷에서 처음 한 번 받음)를 화재 엔진과 같은 꼴(480×640 uint8 RGB 입력, end2end)로 내보낸다. 위 "엔진 만들기" 2 와 같은 코드에서 파일 이름만 바꾼다:
-
-```bash
-mkdir -p ~/yolo_coco && cd ~/yolo_coco
-env -u PYTHONPATH ~/venvs/yolo_export/bin/python - <<'PY'
-import onnx, numpy as np
-from onnx import helper, TensorProto, numpy_helper
-from ultralytics import YOLO
-YOLO('yolo26s-seg.pt').export(format='onnx', imgsz=(480, 640), opset=17, simplify=True, nms=False)
-m = onnx.load('yolo26s-seg.onnx'); g = m.graph; old = g.input[0]
-_, c, h, w = [d.dim_value for d in old.type.tensor_type.shape.dim]
-g.initializer.append(numpy_helper.from_array(np.array(255.0, dtype=np.float32), 'k255'))
-for i, n in enumerate([helper.make_node('Cast', ['rgb_u8'], ['rgb_f'], to=TensorProto.FLOAT),
-                       helper.make_node('Transpose', ['rgb_f'], ['rgb_chw'], perm=[0, 3, 1, 2]),
-                       helper.make_node('Div', ['rgb_chw', 'k255'], [old.name])]):
-    g.node.insert(i, n)
-g.input.remove(old); g.input.insert(0, helper.make_tensor_value_info('rgb_u8', TensorProto.UINT8, [1, h, w, 3]))
-onnx.checker.check_model(m); onnx.save(m, 'yolo26s-seg_coco_u8_480.onnx')
-PY
-/usr/src/tensorrt/bin/trtexec --onnx=yolo26s-seg_coco_u8_480.onnx --fp16 \
-  --saveEngine=$WS/src/limo_fire/limo_fire_perception/models/yolo26s_seg_coco_u8_480.engine   # WS = 로봇의 이 저장소 폴더, 뒤에 colcon build
-```
-
-`config/yolo_coco.yaml` 의 `engine_path` 는 파일 이름만 쓴다 — `models/` 의 엔진이 `colcon build` 때 설치 폴더로 복사되고 노드가 거기서 찾는다.
+- 탐사 중 보기: `ros2 launch limo_fire_explore app.launch.xml … perception:=true` — 탐사 RViz 가 같은 `/perception/markers` 를 그린다.
 
 ## 바닥 광선 거리 (가상 깊이)
 
@@ -290,7 +262,7 @@ PY
 가짜 YOLO 는 TensorRT 대신 11 ms 잠자고 상자·마스크 하나를 내는 대역 — 실행기·영상 받기 구조만 본다. 옛 판 RSS 가 큰 것은 결과·원본 영상을 늘 구독해 10 장씩 들고 있던 몫이 크다.
 NEON: `row_has`·깊이 열 표 반복은 x86 GCC 11 `-O3` 에서 "loop vectorized using 16 byte vectors" 를 확인했고, aarch64 는 이 PC 에 교차 컴파일러가 없어 못 봄(같은 GCC 자동 벡터화라 NEON 16 바이트가 기대값).
 
-Orin 메모리 어림 (기본: yolo_coco + 매퍼, 로봇에서 RViz 안 켬):
+Orin 메모리 어림 (그때 기본이던 공개 80 종 모델 + 매퍼, 로봇에서 RViz 안 켬 — 화재 7 종 엔진도 같은 YOLO26s-seg 크기):
 - GPU(NvMap): 결과 영상 버퍼 2.8 MB + 그래프 2 개(어림 1~4 MB) ≈ **4~7 MB** 덜 씀. 엔진 가중치(~21 MB)·TensorRT 작업 메모리·CUDA 문맥은 그대로 —
   켤 때 로그 `GPU 메모리(대략): 엔진 … 실행 문맥 … (TensorRT 작업 메모리 …)` 로 잰다. 지연 로딩은 CUDA 12.2+ 리눅스(535 드라이버~)에서 이미 기본이라([CUDA 12.2 릴리스 노트](https://docs.nvidia.com/cuda/archive/12.2.0/cuda-toolkit-release-notes/index.html)) JetPack 6 에선 보통 그대로 — 환경에서 EAGER 로 꺼져 있던 경우만 준다(TensorRT 가 `CUDA lazy loading is not enabled` 경고를 냈었는지 로봇에서 확인).
 - CPU(RSS 436 MB 였음): 매퍼 영상 줄 18 MB + 스레드(멀티 → 한 스레드 컨테이너·TF 스레드) ≈ **20~35 MB** 덜 씀

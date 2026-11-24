@@ -67,7 +67,7 @@ constexpr std::array<Style, 7> kStyles{{
   {"door", "DOOR", "문", 0.72f, 0.48f, 0.26f},
   {"stairs", "STAIRS", "계단", 0.66f, 0.42f, 0.92f},
 }};
-// 화재 7 종 밖의 물체(COCO 80 종 등): 지도 라벨 = 이름 대문자(12 자까지), 현황판 = 이름 그대로, 색 = 이름 해시로 고른 밝은 색.
+// 화재 7 종 밖의 클래스(설정 class_names 에 다른 이름을 넣었을 때): 지도 라벨 = 이름 대문자(12 자까지), 현황판 = 이름 그대로, 색 = 이름 해시로 고른 밝은 색.
 // 이 문자열들은 노드가 살아 있는 동안 남아야 해서(Style 은 const char *) 한 번 만들어 둔다
 // 설정 class_colors 로 준 색 (노드가 켤 때 채움). 있으면 정해진 색보다 앞섬
 std::unordered_map<std::string, std::array<float, 3>> & color_override()
@@ -118,7 +118,7 @@ const Style & style_of(const std::string & name)
   return made.back();
 }
 
-// 배지 아이콘 파일(icons/<클래스>.obj)이 설치돼 있는지 (화재 7 종 + COCO 80 종 — icons/README). 없으면 클래스 색 원판
+// 배지 아이콘 파일(icons/<클래스>.obj)이 설치돼 있는지 (화재 7 종 — icons/README). 없으면 클래스 색 원판
 bool has_icon(const std::string & name)
 {
   static std::unordered_map<std::string, bool> cache;
@@ -187,7 +187,7 @@ public:
       }
     }
     counters_.assign(class_names_.size(), 0);
-    // 지도에 안 올릴 클래스 (실내 로봇에 없는 것 — COCO 의 비행기·버스·트럭은 실험실 큰 가구를 잘못 본 것이 대부분)
+    // 지도에 안 올릴 클래스 (설정 ignore_classes — 탐지는 하되 지도·목록에는 안 둘 것)
     for (const auto & n : declare_parameter<std::vector<std::string>>("ignore_classes", std::vector<std::string>{})) {ignored_.push_back(n);}
     // 물체 지도 파일 (클래스·위치·크기·본 횟수·마지막 본 시각). 있으면 켤 때 읽는다 — 저장한 지도(map_saver)와 같이 다시 쓰려고
     objects_file_ = declare_parameter<std::string>("objects_file", "");
@@ -264,7 +264,7 @@ public:
     // 움직이는 클래스(사람·동물): 위치·발자국은 가장 최근 장 것(dynamic_alpha 1 = 그대로 — 평균하면 걷는 사람을 늦게 따라감),
     // 같은 물체로 볼 거리는 merge 반경 + dynamic_speed × 못 본 시간 (dynamic_max_radius 까지 — 잠깐 가려졌다 다시 나와도 같은 번호),
     // 시야 안에서 dynamic_neg_misses 번 못 보면 · 시야 밖이면 dynamic_ttl 초 안 보이면 뺌
-    dynamic_ = declare_parameter<std::vector<std::string>>("dynamic_classes", std::vector<std::string>{"person", "cat", "dog", "bird"});
+    dynamic_ = declare_parameter<std::vector<std::string>>("dynamic_classes", std::vector<std::string>{"person"});
     dynamic_ttl_ = declare_parameter<double>("dynamic_ttl", 3.0);
     dynamic_alpha_ = std::clamp(declare_parameter<double>("dynamic_alpha", 1.0), 0.05, 1.0);
     dynamic_speed_ = declare_parameter<double>("dynamic_speed", 1.5);
@@ -902,7 +902,7 @@ private:
           if (std::sscanf(tok.c_str(), "%d,%d,%d", &gx, &gy, &c) == 3) {l.cells[cell_key(gx, gy)] = static_cast<uint16_t>(c);}
         }
       }
-      l.number = number > 0 ? number : counters_[cls] + 1;   // 저장한 번호 그대로 (물체 이름 "chair-3" 이 사진 묶음 파일과 맞게)
+      l.number = number > 0 ? number : counters_[cls] + 1;   // 저장한 번호 그대로 (물체 이름 "fire_extinguisher-3" 이 사진 묶음 파일과 맞게)
       counters_[cls] = std::max(counters_[cls], l.number);
       landmarks_.push_back(l);
       ++n;
@@ -964,7 +964,7 @@ private:
       icon.mesh_resource = "package://limo_fire_perception/icons/" + std::string(s.name) + ".obj";
       icon.mesh_use_embedded_materials = true;  // 색 0 = 텍스처 그대로
       arr.markers.push_back(icon);
-    } else {   // 아이콘이 없는 물체(COCO 80 종 등): 클래스 색 원판
+    } else {   // 아이콘이 없는 클래스: 클래스 색 원판
       arr.markers.push_back(make(3, Marker::CYLINDER, 0.9, size * 0.7, size * 0.7, 0.02, rgba(s.r, s.g, s.b, 0.95f)));
     }
     // 바닥 발자국: 분할 마스크로 쌓은 칸(footprint_min_count 번 넘게 본 칸)을 클래스 색으로 칠함 — 지도(2D)에서 물체 모양.
