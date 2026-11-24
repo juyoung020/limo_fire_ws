@@ -149,7 +149,11 @@ colcon build --packages-select limo_fire_msgs limo_fire_viewer   # cargo 를 ame
   eframe 0.27.2(마지막 1.72 MSRV 판), r2r 0.9.7. wayland 는 뺐다(그 의존성이 1.79 이상) — X11 로 띄운다.
 - r2r 의 bindgen 이 `stdbool.h` 를 못 찾는 PC(libclang 헤더 패키지 없음)를 위해 CMake 가 `gcc -print-file-name=include` 를 넘긴다.
 - 처음 빌드는 r2r 메시지 생성 때문에 약 2 분(이 PC). 메시지 패키지는 `.cargo/config.toml` `IDL_PACKAGE_FILTER` 로 고른다 — 새 메시지 형을 쓰면 거기와 package.xml 에 더한다.
-  `IDL_PACKAGE_FILTER` 를 바꾸면 cargo 1.75 가 r2r 를 다시 만들지 않는다 → `cargo clean -p r2r -p r2r_msg_gen` (colcon 이면 `CARGO_TARGET_DIR=build/limo_fire_viewer/cargo`, `--profile colcon`).
+- 메시지가 바뀌면(예: `limo_fire_msgs` 에 새 메시지·서비스, 칸 추가) colcon 빌드가 r2r 바인딩을 스스로 다시 만든다 — `cmake/r2r_msg_cache.cmake` 가
+  `IDL_PACKAGE_FILTER` 패키지들의 인터페이스 파일 내용을 해시해 지난 빌드(`build/limo_fire_viewer/cargo/r2r_msgs.sha256`)와 다를 때에만
+  `cargo clean -p r2r_msg_gen -p r2r` 을 한다 (그 빌드는 이 PC 약 75 s, 안 바뀌면 그대로 1 s). `IDL_PACKAGE_FILTER` 를 바꾼 것도 같이 잡는다.
+  전에는 r2r 의 build.rs 가 환경 변수가 바뀔 때만 다시 돌아 "cannot find type … in r2r::limo_fire_msgs::msg" 로 깨져 손으로 지워야 했다.
+  colcon 없이 `cargo build` 만 쓸 때는 여전히 손으로: `cargo clean -p r2r -p r2r_msg_gen`.
 - 토픽 보기의 내용 펼침은 그 형이 `IDL_PACKAGE_FILTER` 에 있어야 한다(없으면 "이 형은 볼 수 없음").
 
 ## 확인 (2026-11-23, 이 PC: x86 12 코어·RTX 3060, Humble, rustc 1.75)
