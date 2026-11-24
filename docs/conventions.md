@@ -11,7 +11,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 ├── src/
 │   ├── external/              남의 코드 — 고치지 않음, 출처·커밋은 README 표에
 │   └── limo_fire/             우리 패키지
-│       ├── limo_fire_description/   URDF/xacro, 메시, RViz 설정
+│       ├── limo_fire_description/   URDF/xacro, 메시
 │       ├── limo_fire_bringup/       launch(실물·시뮬), config/*.yaml 파라미터
 │       ├── limo_fire_base/          섀시(구동·IMU·리모컨·모터 상태) 시리얼 드라이버 — WeGo limo_base 그대로 + 확장(C++)
 │       ├── limo_fire_msgs/          우리 메시지·서비스·액션
@@ -23,8 +23,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_sim/           Webots 우리 판: 드라이버 설정, 인식 벤치마크 정답 카메라 플러그인(C++)
 │       ├── limo_fire_bt/            BT 플러그인 + 트리 XML
 │       ├── limo_fire_explore/       탐사 노드: 합친 탐사(규칙 위층 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
-│       ├── limo_fire_rviz/          운용 화면: RViz 패널 플러그인(탐사·연기·순찰 버튼)·화면 글 노드(초음파 거리) — limo_fire_viewer 검증이 끝나면 지울 차례
-│       ├── limo_fire_viewer/        운용 화면 통합 뷰어(Rust: r2r + egui) — RViz 화면·패널·발사 상태를 창 하나로, PC 에서 원격으로도
+│       ├── limo_fire_viewer/        운용 화면 하나(Rust: r2r + egui) — 지도·센서·영상과 순찰·탐사·발사·연기 단추를 창 하나로, PC 에서 원격으로도 (2026-11-24 RViz 화면을 대신함)
 │       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]
@@ -42,7 +41,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 ```
 
 - 패키지는 역할마다 하나, 이름은 `limo_fire_<역할>`. 새 패키지는 위 목록에 맞춰 만들고, 목록에 없는 역할이면 이 목록부터 고친다.
-- 지금 있는 패키지는 description·bringup·base·navigation·perception·sim·esp32_bridge·hardware·bt·explore·rviz·viewer 다 (explore 는 2026-11-18 rl 에서 이름을 바꿈 — 강화학습을 그만둬서). 나머지는 만들 때 위 이름을 쓴다.
+- 지금 있는 패키지는 description·bringup·base·navigation·perception·sim·esp32_bridge·hardware·bt·explore·viewer 다 (explore 는 2026-11-18 rl 에서 이름을 바꿈 — 강화학습을 그만둬서). 나머지는 만들 때 위 이름을 쓴다.
 - 패키지 안: `include/<패키지명>/`, `src/`, `launch/`, `config/`, `test/` (ROS 2 기본 배치).
 - 실행 파일·파라미터를 바꾸고 싶은 외부 패키지는 고치지 말고 `limo_fire_bringup` 에 우리 판을 만든다. 코드(플러그인)가 필요한 Webots 쪽 우리 판은 `limo_fire_sim`.
 
@@ -91,7 +90,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 | (2026-11-18) `/explore/object_goto/goal` · `/explore/instruction` · `/explore/target_class` | `/explore/goal` (explorer 가 직접 받음) |
 | (2026-11-18) `/explore/goto_status` · `/explore/object_goto/status` | `/explore/goal_status` (`object_goto/target` · `overlay` 는 지움) |
 | 설정 `low_rl.yaml` · `explore_frontier.yaml` | `explorer.yaml` · `frontier_explorer.yaml`(2026-11-20 지움) |
-| RViz `explore_fuel_rl.rviz` · (2026-11-18) `explore.rviz` | `limo_fire_description/rviz/limo_fire.rviz` 하나로 합침 |
+| RViz 설정 `explore_fuel_rl.rviz` · `explore.rviz` · `limo_fire.rviz`, 패널 패키지 | 통합 뷰어 `limo_fire_viewer` 하나 (2026-11-24 RViz 쪽 지움) |
 
 ## 언어
 

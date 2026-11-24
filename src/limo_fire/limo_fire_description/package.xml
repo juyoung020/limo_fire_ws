@@ -3,7 +3,7 @@
 <package format="3">
   <name>limo_fire_description</name>
   <version>0.1.0</version>
-  <description>화재 대응 LIMO Pro 로봇 모델(URDF/xacro)과 RViz 표시</description>
+  <description>화재 대응 LIMO Pro 로봇 모델(URDF/xacro)과 TF 발행 launch</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
   <license>MIT</license>
 
@@ -13,10 +13,6 @@
   <exec_depend>xacro</exec_depend>
   <exec_depend>robot_state_publisher</exec_depend>
   <exec_depend>joint_state_publisher_gui</exec_depend>
-  <exec_depend>rviz2</exec_depend>
-  <exec_depend>rviz_2d_overlay_plugins</exec_depend>
-  <exec_depend>nav2_rviz_plugins</exec_depend>
-  <exec_depend>limo_fire_rviz</exec_depend>
 
   <export>
     <build_type>ament_cmake</build_type>

@@ -36,7 +36,7 @@
     fire_zone_radius: 1.0  # m, 불 둘레 위험 반경 표시
     label_offset: [0.0, 0.55]  # m (화면 기준 오른쪽, 위쪽), 지도 라벨을 아이콘 위로 비켜 둠
     icon_size: 0.6       # m, 지도 아이콘 지름
-    view_angle: 0.0      # rad, RViz 위에서 보기(limo_fire.rviz TopDownOrtho)의 Angle 과 같게. 아이콘·라벨을 화면 위쪽에 맞춘다
+    view_angle: 0.0      # rad, 화면 위에서 보기 각도(limo_fire_viewer viewer.yaml view.angle)와 같게. 아이콘·라벨을 화면 위쪽에 맞춘다
     robot_frame: base_link
     min_hits: 5          # 이만큼 본 것만 지도에 올림 (잘못 탐지 한두 번은 무시)
     class_names: [fire, smoke, fire_extinguisher, exit_sign, person, door, stairs]

@@ -77,7 +77,7 @@ pub struct ToolsCfg {
     pub nav_cancel_service: String,
 }
 
-/// 패널이 부르는 토픽·서비스 (limo_fire_rviz 패널·발사대 터미널과 같은 이름 — 값은 config/viewer.yaml)
+/// 패널이 부르는 토픽·서비스 (발사대 터미널과 같은 이름 — 값은 config/viewer.yaml)
 #[derive(Debug, Clone, Deserialize)]
 pub struct PanelsCfg {
     pub explore: ExplorePanelCfg,
@@ -168,7 +168,7 @@ pub struct LauncherPanelCfg {
     pub aim: String,
 }
 
-/// 센서 값 글 (초음파 좌우 거리 — limo_fire_rviz sonar_overlay 와 같은 규칙)
+/// 센서 값 글 (초음파 좌우 거리 — 끊김·가까움 규칙)
 #[derive(Debug, Clone, Deserialize)]
 pub struct SensorsCfg {
     pub stale_s: f64,

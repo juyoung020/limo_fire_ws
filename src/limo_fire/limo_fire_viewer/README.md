@@ -1,6 +1,6 @@
 # limo_fire_viewer — 운용 화면 통합 뷰어 (Rust)
 
-RViz 운용 화면(`limo_fire_description/rviz/limo_fire.rviz` + `limo_fire_rviz` 패널·`sonar_overlay` 글)을 **창 하나·프로그램 하나·명령 하나**로 대신한다.
+운용 화면 하나 — **창 하나·프로그램 하나·명령 하나**. 옛 RViz 화면(설정 파일·패널 패키지·초음파 글 노드)을 대신하고, 2026-11-24 실물에서 확인한 뒤 RViz 쪽은 지웠다.
 시연 때 로봇을 모는 사람이 한눈에 "로봇이 어디서 무엇을 하고, 불·소화기·사람이 어디 있고, 지금 괜찮은가"를 보고 네 모드(순찰·탐사·발사·연기)를 단추로 바꾼다.
 
 - 까닭: 실물 Jetson 에서 RViz 가 CPU 67 % 를 먹어 탐사 입력이 끊겼다(2026-11-23). 이 뷰어는 PC 에서 테일스케일로 로봇을 볼 수 있어 로봇에 화면 부담이 없다.
@@ -11,7 +11,7 @@ RViz 운용 화면(`limo_fire_description/rviz/limo_fire.rviz` + `limo_fire_rviz
 
 ```bash
 ros2 launch limo_fire_viewer viewer.launch.xml [use_sim_time:=true] [fixed_frame:=base_link]   # 같은 컴퓨터·같은 망
-ros2 launch limo_fire_bringup sim.launch.xml rviz:=false viewer:=true                           # 시뮬에서 RViz 대신
+ros2 launch limo_fire_bringup sim.launch.xml                                                    # 시뮬 (기본으로 뷰어가 뜸, 화면 없이면 viewer:=false)
 ros2 launch limo_fire_bringup real.launch.xml                                                   # 로봇 화면에서 (기본 — 로봇 쪽도 다 같이 뜸)
 ```
 
@@ -84,7 +84,7 @@ text_overlay · image · range · pose_array · point_cloud2 · tf · temperatur
 
 ## RViz 대응표 — 어디로 갔나
 
-`limo_fire.rviz` 의 표시 35 개(묶음 5 개 안 포함)·도구 6 개·보기, `limo_fire_rviz` 패널 3 개, `sonar_overlay` 글.
+옛 RViz 화면(2026-11-24 지움)의 표시 35 개(묶음 5 개 안 포함)·도구 6 개·보기, 패널 3 개(탐사·연기·순찰), 초음파 거리 글 노드.
 "뷰어" 칸: **화면** = 기본 화면에 보임, **설정** = `viewer.yaml enabled` 로 켜야 보임(화면 목록 없음), **뺌** = 뷰어에 두지 않음(까닭). 확인: B 녹화 · W Webots · M 손으로 낸 메시지 · — 구현만.
 
 | RViz | 뷰어 | 확인 |
@@ -142,7 +142,7 @@ colcon build --packages-select limo_fire_msgs limo_fire_viewer   # cargo 를 ame
 - 순찰: 이 PC 에 BehaviorTree.CPP v4 가 없어 `limo_fire_bt` 전체는 못 빌드 → 실제 `click_patrol` 만 따로 빌드해 띄우고, 임무 BT `/mission/set_patrol` 은 그것의 ~/start·~/stop 으로 넘기는 가짜 서버로:
   점 3 개 찍기 → 번호 핀 3 개·순서 선 → 마지막 점 지우기 → 2 개 → 순찰 시작 → 지금 가는 점 초록·Nav2 로 돎.
 - 발사: 실제 `approach_aim` 노드로 조준 시작·취소 (자동 발사 꺼짐 기본값). **실제 발사 명령은 보내지 않았다.**
-- CPU (같은 PC·같은 녹화·같은 Xvfb 1920×1080, GPU 없이 Mesa 소프트웨어 렌더): RViz + sonar_overlay 158~164 %(렌더 108 %), 뷰어(앞 판) 62~68 %(렌더 60~65 %, 나머지 3 %),
+- CPU (같은 PC·같은 녹화·같은 Xvfb 1920×1080, GPU 없이 Mesa 소프트웨어 렌더): 옛 RViz 화면 + 초음파 글 노드 158~164 %(렌더 108 %), 뷰어(앞 판) 62~68 %(렌더 60~65 %, 나머지 3 %),
   뷰어(밝은 판, 카메라 겹침 켬) 94 %(렌더 88 %, 나머지 6 %). 메모리 RViz 710 MB, 뷰어 209~274 MB. 렌더 몫은 GPU 가 있는 PC·젯슨에서는 GPU 가 맡는다.
 - 젯슨(arm64)에서는 아직 빌드·실행 안 해 봄.
 - 2026-11-24 (Webots `limo_fire_world` `slam:=true`, Xvfb, xdotool 로 단추 누름): 🗑 지도 초기화 두 번 누름 → 탐사 멈춤·지도·계획 지도·경로 비고 새 지도, 다시 켠 탐사 새 판으로 정상,

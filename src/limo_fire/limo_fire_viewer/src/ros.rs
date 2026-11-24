@@ -517,7 +517,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         }
     }
 
-    // ---- 패널 상태 토픽 (limo_fire_rviz 패널·발사대 터미널과 같은 토픽) ----
+    // ---- 패널 상태 토픽 (발사대 터미널과 같은 토픽) ----
     let pc = cfg.panels.clone();
     let ns = pc.explore.ns.trim_end_matches('/').to_string();
     let aim = pc.launcher.aim.trim_end_matches('/').to_string();

@@ -1,9 +1,9 @@
 # limo_fire_explore — 탐사 노드 (합친 탐사)
 
 탐사 노드는 하나다: `explorer`(`/explore/explorer`, `app.launch.xml`). 위층이 고른 목표까지 아래층 A* 경로 추종이 바로 `/cmd_vel` 을 낸다 — Nav2 는 쓰지 않는다.
-`/explore/enable`(std_srvs/SetBool)로 켜고 끄며, 운용 화면 RViz 의 **탐사 패널**
-("Auto explore ON/OFF" 버튼, [limo_fire_rviz](../limo_fire_rviz/README.md))이 이 서비스를 부른다. 실물에서 RViz 를 켜는 법은
-[limo_fire_bringup README "실물에서 운용 화면(RViz) 켜기"](../limo_fire_bringup/README.md#실물에서-운용-화면rviz-켜기).
+`/explore/enable`(std_srvs/SetBool)로 켜고 끄며, 운용 화면 통합 뷰어([limo_fire_viewer](../limo_fire_viewer/README.md))의
+**🗺 탐사 → ▶ 탐사 시작 / ■ 탐사 멈춤** 단추가 이 서비스를 부른다. 실물에서 화면을 켜는 법은
+[limo_fire_bringup README "실물에서 운용 화면 켜기"](../limo_fire_bringup/README.md#실물에서-운용-화면-켜기).
 
 | 노드 | 무엇 | 켜기 |
 |---|---|---|
@@ -75,7 +75,7 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
   - 깊이 층 높이 띠 0.02 ~ 0.25 m (바닥 전선 — 바닥 틈 24 mm 보다 굵은 것, 차체 높이 아래 매달린 책상 상판 · 선반 밑 — 발사대 위 끝 0.29 m 까지는 못 덮음). 0.03 m 아래(전선 띠)는 1.0 m 안만 표시.
     벽 둘레 · 라이다 막힘 둘레 · 라이다 빔이 지나간 칸(`nav_lidar_clear_m` 3 m) 지움은 라이다 면 높이에 걸친 표시만, 바닥 칸 지움(`nav_floor_tol` 0.018 m — 띠 아래 끝보다 작게)은 바닥에 닿은 표시만 · 같은 장에 보이는 물체 칸은 빼고
     → 매달린 것 · 전선 표시가 지워지지 않음. 범퍼 앞 0.35 m 카메라 사각은 층 기억으로.
-  - 통합 뷰어(`limo_fire.rviz` "우리 회피·탐사"): `/explore/plan_map`(100 라이다 · 99 약한 막힘 · 90 깊이 낮은 층 · 70 깊이 높은 층 · 50 깊이 · 30 사람 예측),
+  - 통합 뷰어(`viewer.yaml` 묶음 "우리 회피·탐사"): `/explore/plan_map`(100 라이다 · 99 약한 막힘 · 90 깊이 낮은 층 · 70 깊이 높은 층 · 50 깊이 · 30 사람 예측),
     `/explore/plan_path`(A* 경로) · `/explore/lp_traj`(고른 궤적) · `/explore/footprint` — `viz` · `viz_period_s` 0.5 · `viz_range_m` 4.0.
 - 시뮬(Webots) 덮어쓰기 `config/explorer_sim.yaml`: 깊이 카메라 자리(Webots 모델은 실물보다 낮고 수평 — 실측 TF), 깊이 32FC1 도 받음.
 - 시뮬 확인 (2026-11-20, `limo_fire_obstacles` — 문 0.70 m + 문 앞 상자 · 낮은 상자 · 막다른 칸 · 구석 · 뜬 판 · 걷는 사람, 3 판씩, 보고서 `limo_upper_keep/reports/obstacle_nav.md`):
@@ -93,7 +93,7 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
 > **구성:** 위층 규칙(`scripts/cand_view.h` 후보 0 번 = 점수 1 등, 지금 목표 붙듦 — `Ctl::cand_pick`) + 아래층 A* 경로 추종(규칙 추종기 — 유일한 아래층).
 > 노드에는 이 위층 하나만 있다 — 기준선 위층(fuel · slot0)은 2026-11-18 노드에서 빼고 시뮬 도구(`low_explore_check --upper …` · `combine_run`)에만 남겼다.
 > 위층 언어 모델(로봇 안 서버에 묻던 것)은 2026-11-23 에 지웠다 — 쓰지 않는다. 그때 코드는 이 커밋 전 이력에.
-> 실행: ① `robot.launch.xml` → ② `ros2 launch limo_fire_explore app.launch.xml stack:=true rviz:=true dry_run:=false [perception:=true]` → 리모컨 SWB 위 + 패널 버튼. 멈춤은 SWB 내림.
+> 실행: ① `robot.launch.xml` → ② `ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=false [perception:=true]` + 통합 뷰어 → 리모컨 SWB 위 + 뷰어 탐사 단추. 멈춤은 SWB 내림.
 
 **한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 우리 노드 전부(`/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`)를
 컨테이너 `/app` 하나(`component_container` — 실행기 스레드 하나)에 올린다. 그 스레드가 차례로: 영상을 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 물체 지도에 → `/scan` 한 장마다 걸음 하나
@@ -132,9 +132,9 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 
 - `dry_run:=true`(기본): `/cmd_vel` 발행자를 아예 안 만들고 같은 명령을 `/explore/cmd_debug`(TwistStamped)에만. dry run 에서는 닿음의 "멈춤" 신호(명령 대비 바퀴 정지)를 뺀다 — 명령이 안 나가 늘 참.
 - `max_speed`: 기본 = 시뮬 한도(자르지 않음). 토픽: `/explore/state`(idle · running · paused · done) · `/explore/status`(한 줄 — 까닭·리모컨·목표·명령·시간) · `/explore/done` · `/explore/goal`(지시 글) · `/explore/goal_status`.
-  `debug:=true`(`app.launch.xml` 은 `rviz:=true` 면 켬)일 때만 RViz 표시 토픽 `/explore/goal_marker` · `/explore/candidates` · `/explore/candidates_text`, `cmd_debug` 는 dry run 이거나 debug 일 때.
-- `/explore/candidates` (MarkerArray, map 틀, 결정마다): 새 후보(`train/explore/scripts/cand_view.h`)마다 구(서는 자리)·글(글자 · 안정 번호 · 예상 넓이/시간)·덩어리 대표 칸까지 선·덩어리 프론티어 칸, 색 초록 보통 · 파랑 지금 목표 · 주황 실패 기억 · 회색 쉬는 덩어리, 로봇 자취(60 s). 운용 화면 `limo_fire.rviz` 의 Candidates 표시.
-- RViz 탐사 패널: 고르기에서 "합친 탐사 (/explore)". `paused` 면 상세 줄에 까닭.
+  `debug:=true`(`real` · `sim.launch.xml` 은 켬)일 때만 화면 표시 토픽 `/explore/goal_marker` · `/explore/candidates` · `/explore/candidates_text`, `cmd_debug` 는 dry run 이거나 debug 일 때.
+- `/explore/candidates` (MarkerArray, map 틀, 결정마다): 새 후보(`train/explore/scripts/cand_view.h`)마다 구(서는 자리)·글(글자 · 안정 번호 · 예상 넓이/시간)·덩어리 대표 칸까지 선·덩어리 프론티어 칸, 색 초록 보통 · 파랑 지금 목표 · 주황 실패 기억 · 회색 쉬는 덩어리, 로봇 자취(60 s). 통합 뷰어의 Candidates 표시.
+- 통합 뷰어 탐사 칸: `paused` 면 상태 줄에 까닭.
 - 리모컨 칸 확인: 녹화 `1103_M_drive3`(리모컨으로 몬 것)의 `/rc_state` buttons 는 모두 `[3, 1, 3, 3]`, `1104_M_cmd_mix`(ROS 명령으로 몬 것)는 모두 `[3, 2, 3, 3]`.
 
 | 확인 (이 PC, 2026-11-16) | 결과 |
@@ -153,20 +153,22 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 ```bash
 # 빌드 (한 번)
 cd $WS && git pull --rebase --autostash && source env.sh
-colcon build --packages-select limo_fire_explore limo_fire_navigation limo_fire_perception limo_fire_rviz && source install/local_setup.bash
+colcon build --packages-select limo_fire_explore limo_fire_navigation limo_fire_perception limo_fire_viewer && source install/local_setup.bash
 
 # 터미널 1 — 센서·섀시·EKF (대시보드 limo_base 가 떠 있으면 켜지 않는다 — 섀시 포트는 하나만)
 ros2 launch limo_fire_bringup robot.launch.xml
 
-# 터미널 2 — 1) dry run 먼저: Cartographer + /app(explorer [+ 인식]) + RViz, /cmd_vel 안 냄
-ros2 launch limo_fire_explore app.launch.xml stack:=true rviz:=true dry_run:=true [perception:=true]
-#   RViz 탐사 패널 "합친 탐사 (/explore)" → Auto explore ON. 확인할 것:
+# 터미널 2 — 1) dry run 먼저: Cartographer + /app(explorer [+ 인식]), /cmd_vel 안 냄
+ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=true [perception:=true]
+# 터미널 3 — 화면 (통합 뷰어)
+ros2 launch limo_fire_viewer viewer.launch.xml
+#   뷰어 🗺 탐사 → ▶ 탐사 시작. 확인할 것:
 ros2 topic echo /explore/status          # running · 리모컨 오토 · 목표 칸 · 명령 · 시간
 ros2 topic echo /explore/cmd_debug       # 낼 명령 (v ≤ 1.0 m/s, ω ≤ 3.14 rad/s)
 #   리모컨 SWB 를 내렸다 올림 → /explore/state paused 로 바뀌고, 올려도 paused 그대로인지 (다시 버튼을 눌러야 running)
 
 # 2) 점검표를 다 확인한 뒤에만 — 실제 주행
-ros2 launch limo_fire_explore app.launch.xml stack:=true rviz:=true dry_run:=false [perception:=true]
+ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=false [perception:=true]
 ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"    # 버튼과 같음
 ros2 topic echo /explore/done            # true 면 끝 (지도 닫힘)
 ```

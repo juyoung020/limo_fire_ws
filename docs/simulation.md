@@ -14,7 +14,7 @@ flowchart LR
   M[mapping.launch.xml<br/>Cartographer]
   N[navigation.launch.xml<br/>AMCL + Nav2]
   Y[perception.launch.xml<br/>YOLO + 물체 지도]
-  V[viewer.launch.xml<br/>RViz 운용 화면]
+  V[limo_fire_viewer<br/>통합 뷰어 운용 화면]
   R --> D
   S --> D
   D --> M & N & Y
@@ -51,17 +51,14 @@ WeGo 값으로 시작했지만 덕트호스 미로에서 막혀 바꿨다. **모
 
 지도 만들기는 실물 Cartographer 설정(`cartographer_2d.lua`, IMU 사용)을 그대로 쓴다. 교수님 시뮬 설정은 긴 직선 통로를 두 번 돌면 벽이 두 겹으로 어긋났다.
 
-## 운용 화면 (`limo_fire_description` `viewer.launch.xml` · `rviz/limo_fire.rviz`)
+## 운용 화면 (`limo_fire_viewer`)
 
-지도 만들기·주행·인식 어디서나 이 화면 하나를 띄운다.
+지도 만들기·주행·인식 어디서나 통합 뷰어 하나를 띄운다(`sim.launch.xml`·`real.launch.xml` 기본, 따로는 `ros2 launch limo_fire_viewer viewer.launch.xml`).
+화면·단추·설정은 [limo_fire_viewer README](../src/limo_fire/limo_fire_viewer/README.md).
 
-- 왼쪽: YOLO 탐지 영상(분할 마스크 덧칠 + 테두리). 오른쪽: 로봇 중심 지도, 물체 아이콘·현황판, Nav2 경로, AMCL 입자. costmap 은 Displays 에서 켠다.
-- 툴바 도구:
-  - **2D Pose Estimate**: 로봇 위치를 다시 잡는다 (AMCL)
-  - **2D Goal Pose**: 누르고 끌어 목표와 방향을 준다 (Nav2)
-- 도구를 쓴 뒤 지도를 움직이려면 Move Camera 로 돌아간다.
-- 물체 아이콘·이름표는 화면 각도(`object_map` `view_angle`)에 맞춰 놓인다. RViz 위에서 보기 Angle 을 바꾸면 같이 바꾼다.
-- 화면 갱신은 10 fps. 모니터 출력을 끈 Jetson 에서는 RViz 가 쉬지 않고 다시 그려 CPU 를 106 % 썼다(10 fps 로 76 %).
+- 영상 칸(YOLO 탐지 겹침·열화상), 지도(평면도 + 물체 표지·Nav2 경로·AMCL 입자·탐사 후보), 모드 단추(순찰·탐사·발사·연기).
+- **📌 2D Pose Estimate**: 로봇 위치를 다시 잡는다 (AMCL). **🚩 2D Goal Pose**: 누르고 끌어 목표와 방향을 준다 (Nav2).
+- 옛 RViz 화면(`limo_fire.rviz`)은 2026-11-24 지웠다 — 모니터 출력을 끈 Jetson 에서 RViz 가 CPU 를 106 %(10 fps 로 76 %) 썼고, 뷰어가 같은 일을 한다.
 
 ## 알려진 것
 

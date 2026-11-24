@@ -222,7 +222,7 @@ class ExplorerNode : public rclcpp::Node {
     rerun_keep_margin_ = declare_parameter<double>("rerun_keep_margin_m", 2.0);   // 다시 켠 판: 로봇이 지도 창 가장자리에서 이만큼 안이면 지도를 이어 감 (음수 = 늘 새로)
     // 지시 "○○ 로 가" 진행 (rule_goto)
     pub_goal_status_ = create_publisher<std_msgs::msg::String>("goal_status", tl, latched);
-    // 계획 지도 · 경로 · 궤적 · 발자국 (통합 뷰어 limo_fire.rviz "우리 회피·탐사"): 지역 계획기 · A* 가 실제로 쓰는 막힘을 층별 값으로 —
+    // 계획 지도 · 경로 · 궤적 · 발자국 (통합 뷰어 limo_fire_viewer "우리 회피·탐사"): 지역 계획기 · A* 가 실제로 쓰는 막힘을 층별 값으로 —
     // 100 라이다 지도 막힘 · 99 약한 막힘(3 m 안 맞음 > 지나감) · 90 깊이 낮은 층(라이다 면 아래 — 낮은 물체·전선) · 70 깊이 높은 층(라이다 면 위 — 매달린 것) ·
     // 50 깊이 층(라이다 면 높이 포함) · 30 사람 예측 칸(지평 동안 예측 중심 둘레) · 0 빈 칸 · −1 모름. 로봇 둘레 viz_range_m 만, viz_period_s 마다 (Jetson 부하 — 기본 0.5 s)
     viz_on_ = declare_parameter<bool>("viz", true);
@@ -396,7 +396,7 @@ class ExplorerNode : public rclcpp::Node {
       enabled_ = false;
       RCLCPP_WARN(get_logger(), "enabled:=true 지만 리모컨 오토를 아직 못 봄 — /explore/enable true 로 켤 것");
     }
-    set_state(enabled_ ? "running" : "idle", enabled_ ? "켬" : "꺼짐 — /explore/enable true (RViz 탐사 패널) 로 켬");
+    set_state(enabled_ ? "running" : "idle", enabled_ ? "켬" : "꺼짐 — /explore/enable true (뷰어 탐사 단추) 로 켬");
     std_msgs::msg::Bool d;
     d.data = false;
     pub_done_->publish(d);
@@ -727,7 +727,7 @@ class ExplorerNode : public rclcpp::Node {
     return false;
   }
 
-  // ---- 상태 (RViz 탐사 패널: state running 이면 켜짐, done, status)
+  // ---- 상태 (통합 뷰어 탐사 칸: state running 이면 켜짐, done, status)
   void set_state(const std::string& st, const std::string& why) {
     if (st != state_ || why != why_) RCLCPP_INFO(get_logger(), "상태 %s — %s", st.c_str(), why.c_str());
     state_ = st;

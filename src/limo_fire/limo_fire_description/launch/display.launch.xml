@@ -1,9 +1,9 @@
-<!-- 로봇 모델만 RViz 에 띄워 확인: ros2 launch limo_fire_description display.launch.xml [gui:=false] [platform:=webots]
+<!-- 로봇 모델만 띄워 확인: ros2 launch limo_fire_description display.launch.xml [gui:=false] [platform:=webots]
+     화면은 통합 뷰어 따로: ros2 launch limo_fire_viewer viewer.launch.xml fixed_frame:=base_link (뷰어가 이 패키지를 쓰므로 여기서 include 하지 않음)
      모델 → TF 는 실물·시뮬과 같은 description.launch.xml 하나를 쓴다 (robot_state_publisher 를 따로 띄우지 않음) -->
 <launch>
   <arg name="platform" default="real" description="real: 실물 LIMO, webots: Webots 모델"/>
   <arg name="gui" default="true" description="true: 관절 슬라이더(joint_state_publisher_gui) · false: description.launch.xml 의 joint_state_publisher"/>
-  <arg name="rviz" default="true"/>
 
   <group>   <!-- group 으로 가둠: Humble 에서 include 인자가 밖으로 샘 (docs/exam Q27) -->
     <include file="$(find-pkg-share limo_fire_description)/launch/description.launch.xml">
@@ -15,10 +15,4 @@
   <node pkg="joint_state_publisher_gui" exec="joint_state_publisher_gui" if="$(var gui)">
     <param name="zeros.launcher_pitch_joint" value="0.2618"/>
   </node>
-  <!-- 화면은 운용 화면 하나(viewer.launch.xml), 지도 없이 base_link 기준 -->
-  <group if="$(var rviz)">
-    <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml">
-      <arg name="fixed_frame" value="base_link"/>
-    </include>
-  </group>
 </launch>

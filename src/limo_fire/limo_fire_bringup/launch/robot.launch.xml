@@ -68,10 +68,12 @@
     <param from="$(find-pkg-share limo_fire_bringup)/config/ekf.yaml"/>
   </node>
 
-  <!-- 센서 점검 화면도 운용 화면 하나(viewer.launch.xml), 지도 없이 base_link 기준 -->
+  <!-- 센서 점검 화면도 통합 뷰어 하나(limo_fire_viewer), 지도 없이 base_link 기준 -->
   <group if="$(var viz)">   <!-- group 으로 가둠: Humble 에서 include 인자가 밖으로 샘 (docs/exam Q27) -->
-    <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml">
+    <include file="$(find-pkg-share limo_fire_viewer)/launch/viewer.launch.xml">
       <arg name="fixed_frame" value="base_link"/>
+      <!-- real.launch.xml 의 robot(true/false)이 새어 들어오면 뷰어 원격 주소가 됨 — 같은 컴퓨터라 비움 -->
+      <arg name="robot" value=""/>
     </include>
   </group>
 </launch>

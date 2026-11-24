@@ -18,7 +18,7 @@ ros2 service call /smoke_mode/set std_srvs/srv/SetBool "{data: false}"   # 평�
 ros2 topic echo /smoke_mode/active                                        # 지금 상태 (마지막 값 유지)
 ```
 
-운용 화면(`limo_fire.rviz`)의 **Smoke 패널** 버튼이 같은 서비스를 부른다 — [limo_fire_rviz](../limo_fire_rviz/README.md#연기-모드-패널-limo_fire_rvizsmokepanel-smoke).
+운용 화면 통합 뷰어의 **💨 연기** 단추(켜기·끄기·갱신 지도 저장)가 같은 서비스를 부른다 — [limo_fire_viewer](../limo_fire_viewer/README.md).
 
 저장 지도 위치 추정(`navigation.launch.xml`, 기본 `localization:=true`)과 지도 만들기(SLAM, `sim`·`real.launch.xml slam:=true`) 둘 다 같은 서비스로 켠다.
 지도 만들기 중이면 그때까지 만든 지도를 얼려 그 위에서 돌고, 끄면 지도 만들기를 이어 간다 — 아래 [지도 만들기 중 연기 모드](#지도-만들기-중-연기-모드).
@@ -110,7 +110,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 
 ## 지도 만들기 중 연기 모드
 
-지도 만들기(`sim`·`real.launch.xml slam:=true`) 중에도 같은 버튼(`/smoke_mode/set`, Smoke 패널)으로 바로 연기 모드에 들어간다.
+지도 만들기(`sim`·`real.launch.xml slam:=true`) 중에도 같은 버튼(`/smoke_mode/set`, 뷰어 💨 연기)으로 바로 연기 모드에 들어간다.
 그때까지 만든 지도를 얼려 연기 모드의 저장 지도로 쓰고, 끄면 그 자리에서 지도 만들기를 이어 간다. 연기 모드 노드(`smoke_mode`)는 고치지 않고,
 바깥의 `smoke_slam_handover` 노드와 launch 가 엮는다(2026-11-23).
 
@@ -253,7 +253,7 @@ Nav2 장애물 지도(전역·지역 costmap)가 라이다(바닥 위 0.111 m �
 정답은 `limo_fire_sim` `GroundTruthPose`(월드에서 LIMO `supervisor TRUE`) 의 `/sim/ground_truth` — 평가에만 쓰고 주행·위치 추정에는 안 쓴다.
 
 ```bash
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze rviz:=false        # 먼저 시뮬 (Nav2 가 다 켜질 때까지)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze viewer:=false      # 먼저 시뮬 (Nav2 가 다 켜질 때까지)
 ros2 run limo_fire_navigation nav_benchmark --ros-args -p use_sim_time:=true \
   -p world_file:=sim/webots/worlds/limo_fire_maze.yaml -p label:=wheel_imu -p smoke:=true -p report_dir:=docs/benchmarks
 ```

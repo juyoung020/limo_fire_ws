@@ -4,7 +4,7 @@ version = "0.1.0"
 edition = "2021"
 # 로봇(Jetson, Ubuntu 22.04 apt rustc 1.75)과 PC 가 같은 툴체인으로 빌드되게 — 의존성은 1.75 로 되는 판으로 Cargo.lock 에 고정
 rust-version = "1.75"
-description = "운용 화면(RViz limo_fire.rviz + limo_fire_rviz 패널)을 대신하는 가벼운 2D 통합 뷰어 (r2r + egui)"
+description = "운용 화면 하나 — 지도·센서·영상과 순찰·탐사·발사·연기 단추를 창 하나로 그리는 가벼운 2D 통합 뷰어 (r2r + egui)"
 license = "Apache-2.0"
 
 [dependencies]

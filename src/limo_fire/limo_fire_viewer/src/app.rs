@@ -504,7 +504,7 @@ impl App {
         });
     }
 
-    /// 초음파·레이더 값 (limo_fire_rviz sonar_overlay 와 같은 규칙: 1 s 끊김, 0.6 m 보다 가까우면 주황)
+    /// 초음파·레이더 값 (1 s 끊김, 0.6 m 보다 가까우면 주황 — config sensors)
     fn sensor_rows(&self) -> Vec<(String, String, Color32)> {
         let sc = self.scene.lock().unwrap();
         let near = self.cfg.panels.sensors.near_m;

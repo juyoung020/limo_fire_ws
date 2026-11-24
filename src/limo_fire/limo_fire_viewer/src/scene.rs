@@ -1,5 +1,4 @@
-//! ROS 스레드가 채우고 화면 스레드가 읽는 공유 상태. 콜백은 값만 바꾸고 그리기는 화면 스레드가 한다
-//! (limo_fire_rviz 패널과 같은 나눔).
+//! ROS 스레드가 채우고 화면 스레드가 읽는 공유 상태. 콜백은 값만 바꾸고 그리기는 화면 스레드가 한다.
 use std::collections::HashMap;
 use std::time::Instant;
 
@@ -256,7 +255,7 @@ pub struct GoalSent {
 }
 
 impl ExploreState {
-    /// limo_fire_rviz ExplorePanel::running 과 같은 셈
+    /// 탐사 켜짐: state 가 왔으면 running 인지, 아직 안 왔으면 켜기 응답과 done 으로
     pub fn running(&self) -> bool {
         if !self.state.is_empty() {
             return self.state == "running";

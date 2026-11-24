@@ -1,6 +1,6 @@
 <!-- Cartographer 로 지도 만들기 (대시보드 "맵" = WeGo wego/cartographer_launch.py 와 같은 구성)
      먼저 robot.launch.xml 을 켜 둔다. 다 돌았으면 save_map.launch.xml 로 저장
-     ros2 launch limo_fire_bringup mapping.launch.xml [rviz:=false]
+     ros2 launch limo_fire_bringup mapping.launch.xml   (화면은 따로: ros2 launch limo_fire_viewer viewer.launch.xml)
      시뮬은 sim.launch.xml 이 이 파일을 그대로 쓴다 (odom_topic:=/odom use_sim_time:=true)
      map_odom_tf:=false 는 navigation.launch.xml localization:=false 와 짝 (sim.launch.xml · real.launch.xml slam:=true 가 씀):
        Cartographer 는 map → odom TF 대신 /tracked_pose 만 내고, map → odom 은 연기 모드 노드(smoke_mode)가 낸다 —
@@ -16,7 +16,6 @@
   <arg name="publish_period_sec" default="1.0" description="/map 발행 주기(s)"/>
   <arg name="odom_topic" default="odometry/filtered" description="오도메트리 토픽. 실물은 EKF 출력, Webots 는 플러그인이 EKF 자리에서 내는 /odom"/>
   <arg name="use_sim_time" default="false"/>
-  <arg name="rviz" default="true"/>
   <arg name="map_reset" default="true" description="지도 초기화 노드 (/map_reset/reset — 운용 화면 '지도 초기화' 단추). Cartographer 둘을 끄면 아래 respawn 이 빈 지도로 다시 띄운다"/>
 
   <!-- respawn: 지도 초기화(map_reset)가 끄면 빈 지도로 다시 뜬다. 스스로 죽어도 다시 뜨고, map_reset 이 그것을 알아채 지도 위 상태를 비운다 -->
@@ -36,8 +35,4 @@
     <param from="$(find-pkg-share limo_fire_navigation)/config/map_reset.yaml"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
-
-  <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml" if="$(var rviz)">
-    <arg name="use_sim_time" value="$(var use_sim_time)"/>
-  </include>
 </launch>

@@ -1,4 +1,4 @@
-# limo_fire_viewer 운용 화면 설정 — limo_fire_description/rviz/limo_fire.rviz 의 표시·도구·보기를 그대로 옮김(이름·토픽·QoS·색·투명도).
+# limo_fire_viewer 운용 화면 설정 — 옛 RViz 화면(2026-11-24 지움)의 표시·도구·보기를 그대로 옮겨 왔음(이름·토픽·QoS·색·투명도).
 # 표시 하나 = displays 의 항목 하나. 새 표시는 항목만 더하면 된다(type 은 src/config.rs DisplayKind).
 # 차례가 Displays 목록 차례이고, 같은 높이(z)로 겹치면 뒤 항목이 위에 그려진다.
 fixed_frame: map            # 실행 때 fixed_frame:=base_link 로 바꿈 (센서 점검·로봇 모델만 볼 때)
@@ -19,7 +19,7 @@ right_frac: 0.24            # 조작 칸 너비
 narrow_px: 1500             # 창이 이보다 좁으면 영상 칸을 접을 수 있게 (1366×768 노트북)
 input_late_s: [0.3, 1.0]    # 입력 상태 점: 0.3 s 넘으면 주황(늦음), 1 s 넘으면 빨강(끊김) — 2026-11-23 실물 머뭇거림이 0.3 s 끊김
 tf_history_s: 10
-service_poll_s: 0.5         # 패널 서비스가 떠 있는지 다시 보기 (limo_fire_rviz 패널 0.5 s 타이머)
+service_poll_s: 0.5         # 패널 서비스가 떠 있는지 다시 보기 (0.5 s)
 reply_timeout_s: 5.0
 
 tools:                      # RViz Tools 와 같은 토픽·공분산
@@ -32,15 +32,15 @@ tools:                      # RViz Tools 와 같은 토픽·공분산
   nav_cancel_service: /navigate_to_pose/_action/cancel_goal   # 다른 모드를 시작하면 Nav2 목표를 모두 취소 (바퀴를 모는 것은 한 번에 하나)
 
 panels:
-  explore:                  # limo_fire_rviz ExplorePanel
+  explore:                  # 탐사 칸 (limo_fire_explore explorer)
     ns: /explore
-  smoke:                    # limo_fire_rviz SmokePanel (limo_fire_navigation smoke_mode 인터페이스 — 팀원 모듈, 부르기만)
+  smoke:                    # 연기 칸 (limo_fire_navigation smoke_mode 인터페이스 — 팀원 모듈, 부르기만)
     set: /smoke_mode/set
     status: /smoke_mode/status
     pose: /smoke_mode/pose
     save_map: /smoke_mode/save_map
     map_saver: /map_saver/save_map   # 연기 모드 노드가 저장 때 부르는 곳 (Nav2 map_saver) — 떠 있고 더한 칸이 있을 때만 저장 단추
-  patrol:                   # limo_fire_rviz PatrolPanel (limo_fire_bt 임무 /mission · 찍어서 순찰 /click_patrol)
+  patrol:                   # 순찰 칸 (limo_fire_bt 임무 /mission · 찍어서 순찰 /click_patrol)
     set_patrol: /mission/set_patrol
     active: /mission/patrol_active
     route: /patrol/route
@@ -74,7 +74,7 @@ panels:
     confirm_s: 3.0            # 실수 방지: 첫 누름 뒤 이 안에 한 번 더 눌러야 보냄
     timeout_s: 40.0           # map_reset.yaml: 서비스 3 개 × 3 s + 끄기 3 + 다시 뜨기 10 + 새 지도 15 s 보다 길게
     clear_maps: [/map, /explore/plan_map]   # 비울 지도 표시 (늘 통째로 다시 오는 것만 — costmap 은 증분이라 뺌)
-  sensors:                  # 센서 값 글 (limo_fire_rviz config/sonar_overlay.yaml 과 같은 값)
+  sensors:                  # 센서 값 글 (초음파 좌우 거리 — 1 s 끊김, 연기 모드 감속 거리 0.6 m 보다 가까우면 주황)
     stale_s: 1.0
     near_m: 0.6
 

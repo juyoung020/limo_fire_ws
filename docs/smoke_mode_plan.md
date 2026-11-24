@@ -61,7 +61,7 @@
 2. 실험 월드: 원본 월드에서 `LimoFire` 에 `wheelRadiusScale 1.03`(거리 +3 %) · `ultrasonic TRUE` 를 넣은 사본을 같은 폴더에(상대 EXTERNPROTO 그대로). 4 단계는 고정 상자
    `Solid { translation -2.3 -2.45 0.15  boundingObject Box { size 0.4 0.5 0.3 } … }` 를 미로 월드 끝에 더한다(물리 없음, 출발 직후 통로, 위로 0.65 m 틈).
    로봇의 `~/smoke_run2/mkworld.sh <월드> 1.03 1.0 TRUE [x,y,가로,세로]` 가 이것을 만든다.
-3. 시뮬: `ros2 launch limo_fire_bringup sim.launch.xml world:=<실험 월드> port:=1235 rviz:=false map:=<원본 월드 지도>.yaml`
+3. 시뮬: `ros2 launch limo_fire_bringup sim.launch.xml world:=<실험 월드> port:=1235 viewer:=false map:=<원본 월드 지도>.yaml`
 4. 측정: `ros2 run limo_fire_navigation nav_benchmark --ros-args -p use_sim_time:=true -p world_file:=sim/webots/worlds/<원본 월드>.yaml -p smoke:=true -p smoke_localization:=<hold|wall> -p label:=<이름> -p report_dir:=docs/benchmarks`
    (4 단계는 `-p max_goals:=1 -p "obstacle_box:=[-2.3,-2.45,0.4,0.5]"`)
    로봇의 `~/smoke_run2/run_one.sh` 가 3·4 를 한 번에, `when_free.sh` 가 아래 목록 전부를 (빈 때를 기다렸다가) 돈다.

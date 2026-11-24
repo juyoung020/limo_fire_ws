@@ -32,8 +32,6 @@
   <exec_depend>nav2_bt_navigator</exec_depend>
   <exec_depend>nav2_waypoint_follower</exec_depend>
   <exec_depend>nav2_velocity_smoother</exec_depend>
-  <exec_depend>nav2_rviz_plugins</exec_depend>
-  <exec_depend>rviz2</exec_depend>
   <exec_depend>limo_fire_viewer</exec_depend>
   <exec_depend>limo_fire_description</exec_depend>
   <exec_depend>limo_fire_navigation</exec_depend>

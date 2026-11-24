@@ -44,9 +44,9 @@ LIMO Pro 화재 대응 로봇이 **실제로 돌 때** 어떤 launch 가 어떤 
 
 | 소유 | 모듈 |
 |---|---|
-| **우리(김주영)** | 섀시 드라이버 확장 `limo_fire_base`, 탐사 `explorer`, 인식 `object_detector`·`object_map`, 저장 지도 `object_goto`, RViz 탐사 패널, launch·config(`limo_fire_bringup`), URDF(`limo_fire_description`), 시뮬 우리 판(`limo_fire_sim`) |
+| **우리(김주영)** | 섀시 드라이버 확장 `limo_fire_base`, 탐사 `explorer`, 인식 `object_detector`·`object_map`, 저장 지도 `object_goto`, 통합 뷰어 `limo_fire_viewer`, launch·config(`limo_fire_bringup`), URDF(`limo_fire_description`), 시뮬 우리 판(`limo_fire_sim`) |
 | **팀원** | 임무 BT `mission`(`limo_fire_bt`), 연기 모드 `smoke_mode`, ESP32 다리 `esp32_bridge`, 펌웨어 |
-| **남의 코드(base)** | WeGo 드라이버(Orbbec·YDLIDAR·`robot_localization`), Nav2(Humble apt), Cartographer(`cartographer_ros`), `robot_state_publisher`·`joint_state_publisher`, Webots + `webots_ros2_driver` + 교수님 `webots_ros2_limo`, RViz2 |
+| **남의 코드(base)** | WeGo 드라이버(Orbbec·YDLIDAR·`robot_localization`), Nav2(Humble apt), Cartographer(`cartographer_ros`), `robot_state_publisher`·`joint_state_publisher`, Webots + `webots_ros2_driver` + 교수님 `webots_ros2_limo` |
 
 ### 세 가지 임무 모드
 
@@ -71,13 +71,13 @@ robot.launch.xml  (항상 먼저)
 ├─ camera_container         컴포넌트 컨테이너 1 개 — /camera/camera (Orbbec)
 ├─ ydlidar_ros2_driver_node /scan
 ├─ ekf_filter_node_odom     /odom + /imu → /odometry/filtered, TF odom→base_link
-└─ (esp32:=true) esp32_bridge, (viz:=true) rviz2
+└─ (esp32:=true) esp32_bridge, (viz:=true) limo_fire_viewer (센서 점검, base_link 기준)
 
 ① app.launch.xml stack:=true perception:=true
 ├─ mapping.launch.xml: cartographer_node, cartographer_occupancy_grid_node
 ├─ /app (component_container — 프로세스 하나, 실행기 스레드 하나, intra-process)
 │     ← explorer (+ perception:=true 면 object_detector + object_map)
-└─ (rviz:=true) rviz2 (limo_fire.rviz — 운용 화면 하나)
+└─ (화면은 따로) limo_fire_viewer viewer.launch.xml — 운용 화면 하나
 
 ② navigation.launch.xml  (+ perception.launch.xml, bt.launch.xml)
 ├─ nav2_container (component_container_isolated) ← controller_server, smoother_server, planner_server,
@@ -85,7 +85,6 @@ robot.launch.xml  (항상 먼저)
 │     map_server, amcl, lifecycle_manager_localization
 ├─ smoke_mode            (늘 뜸: 스캔 중계 + map→odom)
 ├─ object_goto (저장 지도 "○○ 로 가", /explore/goal)
-├─ (rviz:=true) rviz2 (limo_fire.rviz)
 └─ bt.launch.xml: mission (BT 4.x, 한 스레드 실행기 + Groot2 :1667)
 
 save_map.launch.xml : map_saver_cli × 2 (src·install) + /perception/save_objects_to 두 번 → 끝나면 사라짐
@@ -108,7 +107,7 @@ record.launch.xml   : ros2 bag record (늘 같은 토픽 묶음)
 | `object_goto` (저장 지도) | 실행기 1 + TF 리스너 스레드 | 글 → 클래스 → 설 자리 → `navigate_to_pose` |
 | `nav2_container` | **컴포넌트마다 실행기 스레드**(isolated) + 각 서버 안 TF 리스너 스레드 | 아래 Nav2 표 |
 | `mission` | `SingleThreadedExecutor` 를 틱 사이 `spin_some` + Groot2 ZMQ 스레드 | BT 10 Hz 틱 |
-| `rviz2` | Qt 화면 스레드 + ROS 실행 스레드 | 표시, 탐사 패널 서비스 부름 |
+| `limo_fire_viewer` | 화면 스레드(egui) + ROS 스레드(r2r) | 표시, 모드 단추 서비스 부름 (2026-11-24 RViz 를 대신함) |
 | 모든 ROS 프로세스 | Fast DDS 받기·이벤트·발견 스레드(약 10 개) | 역직렬화해 실행기 줄에 넣음 (Q8) |
 
 ### a-2. Webots 시뮬 (🧪 실측)
@@ -116,7 +115,7 @@ record.launch.xml   : ros2 bag record (늘 같은 토픽 묶음)
 `sim.launch.xml` 은 실물 `robot.launch.xml` 자리에 `sim_robot.launch.xml` 을 쓰고, 그 뒤 지도·주행·인식 launch 는 **실물과 같은 파일**을 인자만 바꿔 include 한다(`use_sim_time:=true`, `odom_topic:=/odom`, `params_override:=nav2_sim.yaml`).
 
 ```
-sim.launch.xml world:=limo_fire_maze [slam:=true] [nav:=true] [explore:=$(slam)] [perception] [bt] [rviz]
+sim.launch.xml world:=limo_fire_maze [slam:=true] [nav:=true] [explore:=$(slam)] [perception] [bt] [viewer]
 ├─ sim_robot.launch.xml
 │   ├─ webots (→ webots-bin, 물리·렌더)                 33 스레드, CPU 310~380 %
 │   ├─ Ros2Supervisor (python) → /clock
@@ -129,7 +128,7 @@ sim.launch.xml world:=limo_fire_maze [slam:=true] [nav:=true] [explore:=$(slam)]
 ├─ nav:=true   → navigation.launch.xml (nav2_container + smoke_mode + object_goto nav2, slam 이면 map_server·amcl 없음)
 ├─ explore     → limo_fire_explore app.launch.xml (/explore/explorer, 2026-11-20 부터 — 아래 sim A 실측은 옛 구성 frontier_explorer)
 ├─ perception  → perception.launch.xml (이 PC 는 못 띄움)
-├─ rviz        → viewer.launch.xml (limo_fire_rviz)
+├─ viewer      → limo_fire_viewer viewer.launch.xml (통합 뷰어, 기본 켬)
 └─ bt          → bt.launch.xml sim:=true (이 PC 는 못 띄움)
 ```
 
@@ -149,7 +148,7 @@ sim.launch.xml world:=limo_fire_maze [slam:=true] [nav:=true] [explore:=$(slam)]
 | `smoke_mode` | 14 | 34 MB | `/smoke_mode` |
 | `object_goto` | 14 | 34 MB | `/object_goto` (nav2 모드) |
 | `frontier_explorer` | 14 | 35 MB | `/explore/frontier_explorer` |
-| `rviz2` | 43 | 692 MB | `/limo_fire_rviz` (소프트웨어 렌더 llvmpipe 스레드 12 개 포함) |
+| `rviz2` | 43 | 692 MB | 옛 RViz 화면 (소프트웨어 렌더 llvmpipe 스레드 12 개 포함, 2026-11-24 지움) |
 | 숨은 노드 | | | `/launch_ros_<pid>`(launch 자신), `/transform_listener_impl_*` × 9 (TF 리스너마다 하나) |
 
 노드 38 개, 토픽 99, 서비스 248(그중 파라미터 서비스 6 × 28 노드 = 168, 수명 주기 서비스 45), 액션 11 — `nodes.txt`·`topics.txt`·`services.txt`·`actions.txt`.
@@ -198,7 +197,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 | `/amcl` (모드 ②) | Nav2 | `scan_localization`(smoke_mode 가 넘김), `/map`, `/initialpose`, TF | `/amcl_pose`, `/particle_cloud` — **TF 는 안 냄** (`tf_broadcast: false`) | 수명 주기 | `nav2_params.yaml` amcl |
 | `/smoke_mode` | 팀원 | `/scan` BE, `/imu`, `/map`, `/ultrasonic/*`, `/amcl_pose`, `/initialpose` | **TF `map→odom`**(모드 ②, `publish_map_odom`), `scan_localization`·`scan_obstacles` BE, `/speed_limit`, `/smoke_mode/active`(TL)·`status`(TL)·`map`(TL, 갱신 지도)·`pose`·`bump`·`wall_fix`, `/initialpose`(연기 모드에서 나올 때) | 서버 `/smoke_mode/set` SetBool·`clear_map`·`save_map` Trigger, 클라이언트 `*/clear_entirely_*_costmap`·`/map_saver/save_map` | `limo_fire_navigation/config/smoke_mode.yaml` (타이머 5 개: TF·스캔·속도·상태 1 s·벽 맞추기·갱신 지도, 노드 시계) |
 
-🧪 sim A(옛 구성)에서 `/scan` 구독자 = `cartographer_node`·`smoke_mode`·`limo_fire_rviz` (모두 BE), `/scan_obstacles`(smoke_mode BE) → local·global costmap, `/map`(occupancy_grid_node R/TL) → global_costmap·smoke_mode·object_goto·RViz(TL), **`frontier_explorer` 만 R/V**(Q3).
+🧪 sim A(옛 구성)에서 `/scan` 구독자 = `cartographer_node`·`smoke_mode`·옛 RViz 화면 (모두 BE), `/scan_obstacles`(smoke_mode BE) → local·global costmap, `/map`(occupancy_grid_node R/TL) → global_costmap·smoke_mode·object_goto·RViz(TL), **`frontier_explorer` 만 R/V**(Q3).
 🧪 sim C(저장 지도): `/map` 은 `map_server`(R/TL, 한 번) → global_costmap·amcl·smoke_mode·object_goto, `/scan_localization` 은 `smoke_mode`(BE) → `amcl`, `/amcl_pose` 는 `amcl`(R/TL) → `smoke_mode` — 그래서 `map → odom` 을 smoke_mode 가 계산해 낸다. 벽시계로 `/scan` 6.5 Hz 와 `/scan_localization`·`/scan_obstacles` 6.5 Hz 가 같다 = 중계가 장마다 하나씩 넘김([`raw/sim_C_patrol/hz.txt`](raw/sim_C_patrol/hz.txt)).
 
 ### b-3. Nav2 (모드 ② ③) — base, 한 컨테이너
@@ -229,7 +228,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 | `/perception/object_detector` 📄 | `/camera/color/image_raw` BE (실행기 콜백, GPU 가 일하는 동안 최근 장만 쥠) | `~/detections` Detection2DArray, `~/mask` mono8(먼저), `~/image`(구독자 있을 때만) | — | `limo_fire_perception/config/yolo_fire.yaml` | `/app` 실행기 1 (2 ms 타이머가 GPU 끝났나 물음 — 2026-11-18 전엔 GPU 작업 스레드) |
 | `/perception/object_map` 📄 | `/perception/detections`+`/camera/depth/image_raw` (ApproximateTime 0.05 s), `~/mask`, depth `camera_info`, TF, `/clicked_point`, `~/save_to` | `~/objects` Detection3DArray **R/TL 10 Hz** (map 틀), `~/markers`, `~/summary`, `~/selected` | 서버 `~/clear` `~/save` `~/load` (Trigger) | 같은 파일 `object_map:` | 컨테이너 실행기 1, 20 ms 처리 타이머 |
 | `/explore/object_goto` (저장 지도만) | `/explore/goal` String(사람 지시), `/perception/objects`, `/map` + TF | `/explore/goal_status`(TL) | 클라이언트 액션 `/navigate_to_pose` | `limo_fire_navigation/config/object_goto.yaml` + `explorer.yaml` `/explore/**` (`class_files` · `goal_class_words`) | 실행기 1 + TF 스레드 |
-| `/limo_fire_rviz` (RViz2) | 지도·스캔·경로·물체·상태 글 | `/goal_pose`(2D Goal Pose), `/initialpose`(2D Pose Estimate), `/clicked_point`(Publish Point) | 클라이언트 `/explore/enable` (탐사 패널) | `limo_fire_description/rviz/limo_fire.rviz` (운용 화면 하나) | Qt + ROS 스레드 |
+| `/limo_fire_viewer` (통합 뷰어) | 지도·스캔·경로·물체·영상·상태 글 (꺼진 표시는 구독 안 함) | `/goal_pose`(2D Goal Pose), `/initialpose`(2D Pose Estimate), `/clicked_point`(순찰점 찍기) | 클라이언트 `/explore/enable`·`/smoke_mode/set`·순찰·조준 서비스 (모드 단추) | `limo_fire_viewer/config/viewer.yaml` (운용 화면 하나) | 화면 + ROS 스레드 |
 | `/mission` 📄 (팀원) | `IsTopicAlive` 로 `/scan /odom /imu /odometry/filtered /camera/* /perception/detections`(generic 구독, SensorData), `/rc_state`, `/perception/objects`(R/TL), `/map`, `/amcl_pose`, TF | `/mission/events`(JSON 한 줄, R 깊이 50), `/mission/overlay`, `/cmd_vel`(StopRobot 0), `/nozzle/command`, `/mission/call119`(꺼짐) | 서버 `/mission/request_survivor_search` SetBool; 클라이언트 액션 `/navigate_to_pose`, 서비스 `/lifecycle_manager_*/is_active`(Trigger)·`/smoke_mode/set`·`/explore/enable`·`/pump/set`·`/speaker/evacuation` | `limo_fire_bt/config/limo_fire_bt.yaml` (+ `_sim.yaml`), 트리 `behavior_trees/limo_fire_bt.xml` | 한 스레드, 10 Hz 틱 |
 
 지시 흐름(지금): `/explore/goal "소화기로 가"` → 규칙(`object_pick.h`, 물체 이름·클래스 낱말 → 가장 가까운 그 물체 앞 설 자리) → `/explore/goal_status` 한 줄.
@@ -264,7 +263,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 
 | 서비스 (타입) | 서버 | 클라이언트 | 요청 / 응답 | 언제 |
 |---|---|---|---|---|
-| `/explore/enable` (`std_srvs/SetBool`) | `explorer` | RViz 탐사 패널, 사람 | `data` / `success`, `message` (리모컨 오토 아님·`/rc_state` 없음이면 `success: false` + 까닭) | 탐사 켜기·끄기 (늘 꺼진 채 뜸) |
+| `/explore/enable` (`std_srvs/SetBool`) | `explorer` | 통합 뷰어 탐사 단추, 사람 | `data` / `success`, `message` (리모컨 오토 아님·`/rc_state` 없음이면 `success: false` + 까닭) | 탐사 켜기·끄기 (늘 꺼진 채 뜸) |
 | `/smoke_mode/set` (SetBool) | `smoke_mode` | 임무 BT `SweepSmokeZone`, 사람 | `data: true` 연기 모드 / 저장 지도·AMCL 자세·TF 없으면 거절 + 까닭 | 연기 속 주행 |
 | `/mission/request_survivor_search` (SetBool) | `mission` | 사람·웹 | `data` → 블랙보드 | 탐사 모드 요청 |
 | `/lifecycle_manager_navigation/is_active` (`std_srvs/Trigger`) | lifecycle manager | 임무 BT `WaitForLifecycleActive` | — / `success` | 시작 때 Nav2 준비 확인 |
@@ -325,7 +324,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 | 2 | EKF 가 `/odom`+`/imu` 를 합쳐 TF 를 냄 | `/odometry/filtered` 30 Hz, TF `odom→base_link` |
 | 3 | Cartographer 가 스캔 맞추기로 위치를 고침 | 받음 `/scan` `/imu` `/odometry/filtered` → TF `map→odom` 50 Hz, `/submap_list` → `/map` 1 Hz(RViz·저장용) |
 | 4 | `explorer` 이 늘 꺼진 채 뜸 (`~/state = idle`) | |
-| 5 | 사람이 리모컨 SWB 를 위로(오토), RViz 패널 버튼 | `/explore/enable` SetBool `true` → `success` (오토가 아니면 거절) |
+| 5 | 사람이 리모컨 SWB 를 위로(오토), 뷰어 ▶ 탐사 시작 | `/explore/enable` SetBool `true` → `success` (오토가 아니면 거절) |
 | 6 | 걸음마다(0.1 s, 스캔 한 장): 스캔 stamp 시각 TF `map→base_link` 를 얻으면 → 라이다·깊이로 자기 지도 갱신 → 프론티어 후보 최대 8 곳 | 받음 `/scan` `/odom` `/imu` 깊이, TF |
 | 7 | 위층 규칙이 결정 차례(1 s)·실패 때 점수 1 등 후보를 고름(지금 목표가 넉넉히 가까우면 이어 감) | 노드 안 (`low_explore_ctl.h` `cand_pick`) |
 | 8 | 아래층이 로봇 지도 위 A* 경로를 따라 속도 명령 | `/cmd_vel` 10 Hz (`dry_run:=false` 일 때만), `~/cmd_debug`(dry run·debug 일 때) |
@@ -343,7 +342,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 |---|---|---|
 | 0 | `robot.launch.xml` + `navigation.launch.xml map:=…` + `perception.launch.xml objects_file:=…` + `bt.launch.xml patrol_file:=…` | |
 | 1 | `map_server` 가 지도를 한 번 냄, lifecycle manager 가 map_server·amcl → Nav2 서버들을 configure → activate | `/map` R/TL, `manage_nodes`, bond |
-| 2 | 사람이 RViz 2D Pose Estimate | `/initialpose` → `amcl` |
+| 2 | 사람이 뷰어 📌 2D Pose Estimate | `/initialpose` → `amcl` |
 | 3 | `smoke_mode` 가 스캔을 넘기고 `map→odom` 을 냄 | `/scan` → `scan_localization`(AMCL), `scan_obstacles`(costmap); `/amcl_pose` → TF `map→odom` |
 | 4 | BT 시작: 깊이 정렬 확인 → Nav2 준비 확인 → 센서 주기 확인 → 리모컨 오토 확인 | `IsDepthAlignedToColor`, `/lifecycle_manager_*/is_active`, `IsTopicAlive`(`/scan` ≥ 7 Hz, `/odom` ≥ 35, `/imu` ≥ 70, `/odometry/filtered` ≥ 20, 영상 ≥ 20, 탐지 ≥ 10), `IsAutoMode`(`/rc_state`) — 실패면 `SENSOR_FAULT` 알림, 5 s 뒤 다시 |
 | 5 | 순찰점을 하나씩 | `LoadPatrolRoute` → `GetNextWaypoint` → `NavigateToWaypoint` = 액션 `/navigate_to_pose` |
@@ -409,7 +408,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 
 **Q3. 나중에 켠 노드가 지도·상태를 못 받는다(늦게 온 구독자).**
 - 원리: Durability TRANSIENT_LOCAL(TL, 마지막 값 보관) 발행자 + TL 구독자면 늦게 와도 마지막 값을 받는다. VOLATILE 구독자는 못 받는다.
-- 이 프로젝트: `/map`(Cartographer occupancy grid, map_server), `/robot_description`, `~/state`·`~/done`·`~/goal_status`, `/perception/objects` 가 R/TL/1. RViz 탐사 패널은 켜자마자 `~/state` 를 알아야 버튼 색을 정하므로 TL 로 구독한다(`explore_panel.cpp`).
+- 이 프로젝트: `/map`(Cartographer occupancy grid, map_server), `/robot_description`, `~/state`·`~/done`·`~/goal_status`, `/perception/objects` 가 R/TL/1. 통합 뷰어는 켜자마자 `~/state` 를 알아야 탐사 단추 상태를 정하므로 TL 로 구독한다(`limo_fire_viewer/src/ros.rs`).
 - 🧪 (옛 구성, 지운 노드) `frontier_explorer` 는 `/map` 을 `QoS(1).reliable()` = VOLATILE 로 구독한다(edges: `/explore/frontier_explorer[R,V]`). Cartographer 가 1 s 마다 다시 내므로 괜찮지만, 한 번만 내는 map_server `/map` 이었다면 켠 뒤 지도를 영영 못 받는다.
 - 대가: TL 은 프로세스 안 전달(intra-process)과 같이 못 쓴다 → `/perception/objects` 는 같은 컨테이너라도 직렬화된다(`docs/runtime_io.md` 복사 표 5).
 

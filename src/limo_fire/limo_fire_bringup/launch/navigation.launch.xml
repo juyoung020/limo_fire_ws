@@ -1,6 +1,6 @@
 <!-- 저장한 지도에서 AMCL 위치 추정 + Nav2 주행 (대시보드 "네비게이션" = WeGo wego/navigation_diff_launch.py 와 같은 구성)
-     먼저 robot.launch.xml 을 켜 둔다. RViz 에서 2D Pose Estimate 로 처음 위치를 찍고 Nav2 Goal 로 목표를 준다
-     ros2 launch limo_fire_bringup navigation.launch.xml [map:=/경로/map.yaml] [rviz:=false]
+     먼저 robot.launch.xml 을 켜 둔다. 통합 뷰어(ros2 launch limo_fire_viewer viewer.launch.xml)의 2D Pose Estimate 로 처음 위치를 찍고 2D Goal Pose 로 목표를 준다
+     ros2 launch limo_fire_bringup navigation.launch.xml [map:=/경로/map.yaml]
      시뮬은 sim.launch.xml 이 이 파일을 그대로 쓰고, 다른 점만 params_override(nav2_sim.yaml)로 덮는다.
      localization:=false 면 지도·AMCL 없이 주행만 (SLAM 이 /map 을 낼 때 — mapping.launch.xml map_odom_tf:=false 와 짝, map → odom 은 smoke_mode 가 Cartographer 자세로)
      nav_depth:=true 면 장애물 지도에 깊이 카메라 층을 더한다 (기본 false = 라이다만 — limo_fire_navigation README "깊이 장애물 층") -->
@@ -12,7 +12,6 @@
   <arg name="params_override" default="$(var params_file)" description="params_file 위에 덮어쓸 파라미터 (시뮬: nav2_sim.yaml)"/>
   <arg name="use_sim_time" default="false"/>
   <arg name="localization" default="true" description="false 면 map_server·AMCL 을 띄우지 않는다 (SLAM 과 같이 쓸 때)"/>
-  <arg name="rviz" default="true"/>
   <arg name="nav_depth" default="false"
        description="true: 장애물 지도에 깊이 카메라 층(낮은 상자·책상 상판·전선) + depth_obstacles 노드. false(기본): 라이다만"/>
   <arg name="smoke_map_dir" default="$(env HOME)/limo_fire_maps"
@@ -176,9 +175,6 @@
     </composable_node>
   </load_composable_node>
 
-  <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml" if="$(var rviz)">
-    <arg name="use_sim_time" value="$(var use_sim_time)"/>
-  </include>
   <!-- "○○ 로 가" (저장 지도): 물체 지도(limo_fire_perception perception.launch.xml objects_file:=…)에서 찾아 Nav2 로 그 옆 설 자리로.
        ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '소화기'}" · 상태 /explore/goal_status (지도에 없으면 "지도에 없음"). 클래스 낱말 · 클래스 목록은 explorer.yaml 과 같은 것 -->
   <arg name="object_goto" default="true" description="물체 이름·설명으로 Nav2 주행 (object_goto)"/>

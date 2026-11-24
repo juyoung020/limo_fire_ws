@@ -145,7 +145,7 @@ cd train/detect/trainer && cmake -S . -B build -DYT_CUDA_ARCH=86 && cmake --buil
 
 ### 로봇에 넣기 (설정·launch 그대로 — 엔진 파일만 바꿈)
 
-`yolo_fire.yaml` 의 `engine_path`(= `real.launch.xml` 이 쓰는 것) 자리에 그대로 만든다. 결과는 운용 화면(`limo_fire.rviz`)의 `/perception/detection_image`.
+`yolo_fire.yaml` 의 `engine_path`(= `real.launch.xml` 이 쓰는 것) 자리에 그대로 만든다. 결과는 운용 화면(통합 뷰어) 영상 칸의 `/perception/detection_image`.
 ONNX 는 [limo_fire_perception README](../../src/limo_fire/limo_fire_perception/README.md#엔진-만들기-기기마다-한-번) 와 같은 순서(uint8 480×640 입력 노드)로 만든 것이다.
 
 파일(아직 Release 에 안 올림 — 올릴 때 이름 그대로): `yolo26s-seg_fire7_target.safetensors`(학습기 형식, sha256 `2c05abff…e6be6e`)와

@@ -3,7 +3,7 @@
 카메라 영상에서 불·연기·소화기·유도등·사람·문·계단을 찾는 C++ TensorRT YOLO 노드. 실물 Orbbec 카메라와 Webots 시뮬 카메라에 똑같이 쓴다.
 
 ```bash
-ros2 launch limo_fire_perception perception.launch.xml          # 탐지 + 물체 지도 + 운용 화면 (이미 화면을 띄웠으면 rviz:=false)
+ros2 launch limo_fire_perception perception.launch.xml          # 탐지 + 물체 지도 (화면은 ros2 launch limo_fire_viewer viewer.launch.xml)
 ```
 
 - `object_detector`·`object_map` 는 컴포넌트(`limo_fire_perception::ObjectDetectorNode`, `::ObjectMapNode`). 같은 이름의 실행 파일도 있다
@@ -138,13 +138,11 @@ PY
 `map` 프레임이 있어야 하므로 SLAM(Cartographer) 또는 AMCL 과 같이 돌린다.
 다른 노드가 읽는 물체 목록은 `/perception/objects` (`vision_msgs/Detection3DArray`, map frame, 지도에 올라간 것만): `id` 는 `fire-1` 꼴, 결과 클래스·최고 점수, 위치, `bbox.size.y` = 앞면 넓이의 제곱근(m, 모르면 0). 임무 BT([limo_fire_bt](../limo_fire_bt/README.md))가 불 위치·크기·사람 수를 여기서 읽는다. 마커는 표시용이라 읽지 않는다.
 
-운용 화면 (`limo_fire_description` 의 `viewer.launch.xml` · `rviz/limo_fire.rviz`, 지도 만들기·Nav2 와 같은 화면):
-- 왼쪽: YOLO 탐지 영상. 오른쪽: 지도 + 물체 + 로봇(축) + Nav2 경로(전역·지역), costmap 은 Displays 에서 켠다
-- 도구: 2D Pose Estimate, 2D Goal Pose(Nav2 목표). (Publish Point 로 아이콘을 눌러 물체 사진을 보던 기능은 2026-11-18 지움)
-- 왼쪽 위 현황판(`/perception/summary`, `rviz_2d_overlay_plugins`): 화재 경고, 종류별 개수, 로봇에서 가장 가까운 것과 거리
-- 물체마다 원형 아이콘 배지(`icons/`, Material Symbols) + 번호 라벨(`EXT-1` …). 불은 위험 반경(`fire_zone_radius`)이 깜빡인다
-- 표시 켜고 끄기: 메뉴 Panels → Displays. 지도 물체 모두 지우기: `ros2 service call /perception/clear_objects std_srvs/srv/Trigger`
-- 필요한 apt 패키지: `ros-humble-rviz-2d-overlay-plugins`, `ros-humble-nav2-rviz-plugins`
+운용 화면은 통합 뷰어([limo_fire_viewer](../limo_fire_viewer/README.md), 지도 만들기·Nav2 와 같은 화면):
+- 영상 칸: YOLO 탐지 영상(`/perception/detection_image/compressed`, 없으면 카메라 원본에 탐지 상자·분할을 뷰어가 겹침)
+- 지도: `/perception/objects` 로 물체 표지(불꽃·소화기·비상구·사람·문·계단)와 이름표, 불 위험 원. 오른쪽 **찾은 물체** 칸에서 보기·가기
+- 마커 `/perception/markers`(아이콘 배지 `icons/` + 번호 라벨)·현황판 `/perception/summary` 는 노드가 그대로 내고, 뷰어에서는 `viewer.yaml` 로 켜야 보임
+- 지도 물체 모두 지우기: `ros2 service call /perception/clear_objects std_srvs/srv/Trigger`
 
 ```bash
 # Webots: 로봇 + 저장 지도 + Nav2 + 인식 + 운용 화면 한 번에

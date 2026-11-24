@@ -5,11 +5,12 @@
 
 ```bash
 source ~/limo_fire_ws/env.sh
-ros2 launch limo_fire_description display.launch.xml          # RViz + 관절 슬라이더
-ros2 launch limo_fire_description display.launch.xml gui:=false rviz:=false   # TF 만
+ros2 launch limo_fire_description display.launch.xml          # 모델 → TF + 관절 슬라이더
+ros2 launch limo_fire_description display.launch.xml gui:=false   # TF 만
+ros2 launch limo_fire_viewer viewer.launch.xml fixed_frame:=base_link   # 화면 (통합 뷰어 — 위에서 본 로봇 모양)
 ```
 
-![RViz](../../../docs/assets/limo_pro_rviz.png)
+![RViz (옛 화면, 2026-11-24 지움)](../../../docs/assets/limo_pro_rviz.png)
 
 ## 값과 출처
 

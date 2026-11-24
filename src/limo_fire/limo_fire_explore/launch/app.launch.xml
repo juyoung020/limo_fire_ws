@@ -1,17 +1,16 @@
 <!-- 우리 노드 전부를 한 프로세스 · 한 스레드에 (컨테이너 /app, rclcpp component_container = 한 스레드 실행기, 프로세스 안 전달 켬).
      먼저 로봇 드라이버: ros2 launch limo_fire_bringup robot.launch.xml   (센서·섀시·EKF — 따로 프로세스)
-     그리고:          ros2 launch limo_fire_explore app.launch.xml [perception:=true] [stack:=true] [rviz:=true] [dry_run:=false]
+     그리고:          ros2 launch limo_fire_explore app.launch.xml [perception:=true] [stack:=true] [debug:=true] [dry_run:=false]
      /app 안:  /explore/explorer (탐사: 위층 규칙 + 아래층 A*)
                + perception:=true 면 /perception/object_detector (YOLO, GPU 비동기) · /perception/object_map (물체 지도)
      흐름: 카메라 → object_detector → (탐지·마스크, 복사 없음) → object_map → /perception/objects → explorer → /cmd_vel
-     늘 꺼진 채 뜬다 → RViz 탐사 패널 "합친 탐사" 또는 ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}" (리모컨 오토일 때만)
+     늘 꺼진 채 뜬다 → 통합 뷰어(limo_fire_viewer) 🗺 탐사 → ▶ 탐사 시작 또는 ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}" (리모컨 오토일 때만)
      "○○ 로 가": ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}" (빈 글 = 지움) · 진행 /explore/goal_status -->
 <launch>
   <arg name="dry_run" default="true" description="true: /cmd_vel 안 냄 (/explore/cmd_debug 에만) · false: 실제 주행"/>
   <arg name="perception" default="false" description="true: YOLO 탐지 + 물체 지도를 같은 프로세스에 (찾은 물체가 지도에 남고 '○○ 로 가' 후보가 됨)"/>
   <arg name="stack" default="false" description="true: Cartographer(지도 TF map → odom) 같이"/>
-  <arg name="rviz" default="false" description="true: 운용 화면 RViz (limo_fire_description viewer.launch.xml · limo_fire.rviz 하나 — 탐사 패널·후보 포함)"/>
-  <arg name="debug" default="$(var rviz)" description="true: RViz 표시 토픽(/explore/candidates …)도 냄 — 기본은 rviz 와 같음"/>
+  <arg name="debug" default="false" description="true: 화면 표시 토픽(/explore/candidates …)도 냄 — 통합 뷰어 탐사 후보 (real · sim.launch.xml 은 true)"/>
   <arg name="require_rc" default="true" description="true: 리모컨 오토(/rc_state)일 때만 주행 · false: 리모컨이 없는 시뮬(sim.launch.xml)만"/>
   <arg name="record" default="" description="입력·명령 녹화 파일 (비우면 안 씀 — low_explore_replay 로 다시 돌림)"/>
   <arg name="perception_config" default="yolo_fire.yaml" description="인식 설정 (limo_fire_perception/config) — 우리 화재 7 종 탐지기"/>
@@ -20,9 +19,7 @@
   <arg name="params_override" default="$(find-pkg-share limo_fire_explore)/config/explorer.yaml" description="explorer.yaml 위에 덮을 설정 (시뮬: explorer_sim.yaml)"/>
 
   <group if="$(var stack)">
-    <include file="$(find-pkg-share limo_fire_bringup)/launch/mapping.launch.xml">
-      <arg name="rviz" value="false"/>
-    </include>
+    <include file="$(find-pkg-share limo_fire_bringup)/launch/mapping.launch.xml"/>
   </group>
 
   <!-- CUDA 커널을 쓸 때만 올림(지연 로딩): GPU·CPU 메모리를 줄인다 -->
@@ -47,7 +44,6 @@
       <arg name="container" value="/app"/>
       <arg name="config" value="$(var perception_config)"/>
       <arg name="objects_file" value="$(var objects_file)"/>
-      <arg name="rviz" value="false"/>
     </include>
   </group>
 
@@ -62,7 +58,4 @@
       </composable_node>
     </load_composable_node>
   </group>
-
-  <!-- 운용 화면은 하나(limo_fire.rviz): 순찰·주행·탐사가 같은 창 -->
-  <include file="$(find-pkg-share limo_fire_description)/launch/viewer.launch.xml" if="$(var rviz)"/>
 </launch>

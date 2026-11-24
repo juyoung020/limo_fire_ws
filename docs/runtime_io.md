@@ -24,16 +24,16 @@
 | 물체로 가기 | (탐사 안) `/explore/explorer` | `/explore/goal` (글, 빈 글 = 지움) | `/explore/goal_status` | `app.launch.xml perception:=true` | `ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}"` · `ros2 topic echo /explore/goal_status` |
 | 인식 | `/perception/object_detector` · `/perception/object_map` (컨테이너 `/app`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `app.launch.xml perception:=true` | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
 | 주행 (Nav2, 저장 지도) | Nav2 노드들 · `/explore/object_goto` | `/map` `/scan` TF, `/goal_pose`, `/explore/goal` | `/cmd_vel`, `/plan`, `/explore/goal_status` | `limo_fire_bringup navigation.launch.xml` | `ros2 action list` |
-| 화면 | `rviz2` + 탐사 패널 | 위 표시 토픽 | `/explore/enable` 부름 | `app.launch.xml rviz:=true` | |
+| 화면 | `/limo_fire_viewer` (통합 뷰어) | 위 표시 토픽 | `/explore/enable` 등 모드 단추 서비스 부름 | `limo_fire_viewer viewer.launch.xml` (따로) | |
 
-로봇에서 띄우는 것은 둘뿐이다:
+로봇에서 띄우는 것은 둘뿐이다(화면은 통합 뷰어를 따로 — PC 에서 원격으로도):
 
 ```bash
 ros2 launch limo_fire_bringup robot.launch.xml                                  # 1) 로봇 드라이버 (센서·섀시·EKF)
-ros2 launch limo_fire_explore app.launch.xml perception:=true stack:=true rviz:=true   # 2) 우리 프로세스 /app (+ Cartographer · RViz)
+ros2 launch limo_fire_explore app.launch.xml perception:=true stack:=true debug:=true  # 2) 우리 프로세스 /app (+ Cartographer)
 ```
 
-`app.launch.xml` 인자: `perception`(인식 같이) · `stack`(Cartographer) · `rviz` · `dry_run`(기본 true — `/cmd_vel` 안 냄) · `debug`(RViz 표시 토픽, 기본 = rviz) · `record` · `perception_config` · `objects_file` · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에").
+`app.launch.xml` 인자: `perception`(인식 같이) · `stack`(Cartographer) · `dry_run`(기본 true — `/cmd_vel` 안 냄) · `debug`(화면 표시 토픽 — 탐사 후보, 기본 false) · `record` · `perception_config` · `objects_file` · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에").
 
 ## 한눈에 — 데이터 흐름
 
@@ -82,7 +82,7 @@ flowchart LR
 | launch | 프로세스 (노드) | 켜는 조건 |
 |---|---|---|
 | `limo_fire_bringup/robot.launch.xml` | `robot_state_publisher` · `joint_state_publisher` · `/limo/limo_fire_base` · `/camera/camera_container`(컴포넌트 `/camera/camera`) · `/ydlidar_ros2_driver_node` · `/ekf_filter_node_odom` · `esp32_bridge` · `rviz2` · `jetson_clocks`(한 번 돌고 끝) | 섀시·EKF 는 `base:=true`(기본), 카메라는 `camera:=true`(기본 — `false` 면 `/app` 이 올림), ESP32 는 `esp32:=true`, RViz 는 `viz:=true` |
-| `limo_fire_explore/app.launch.xml` | **`/app`** (`component_container` — 한 스레드 실행기, 컴포넌트 `/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`, 모두 `use_intra_process_comms`) · `limo_fire_rviz` (RViz) | 인식은 `perception:=true`, RViz 는 `rviz:=true` |
+| `limo_fire_explore/app.launch.xml` | **`/app`** (`component_container` — 한 스레드 실행기, 컴포넌트 `/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`, 모두 `use_intra_process_comms`) | 인식은 `perception:=true` (화면은 통합 뷰어 따로) |
 | ↳ `stack:=true` | `mapping.launch.xml`: `cartographer_node` · `cartographer_occupancy_grid_node` | |
 
 - 시뮬(`sim.launch.xml perception:=true`)은 인식만 `limo_fire_perception/perception.launch.xml`(자기 컨테이너 `/perception_container`)로 띄운다 — 탐사 노드 없이.
@@ -102,7 +102,7 @@ flowchart LR
 | `cartographer_node` | 실행기 + Cartographer 뒤 작업 스레드 | `/scan` `/imu` `/odometry/filtered` + TF | SLAM | TF `map→odom`, `/submap_list` 등 → `occupancy_grid_node` 가 `/map` (1 s) |
 | **`/app`** | **실행기 (component_container, 한 스레드)** — 우리 코드는 모두 여기서 차례로 | 아래 셋의 모든 구독·타이머·서비스, `/tf` `/tf_static` (TF 스레드 없음) | ① `object_detector`: 영상 콜백이 GPU 에 걸고(비동기) · 2 ms 타이머가 `cudaEventQuery` 로 끝났나만 묻고 끝나면 꺼내 발행 ② 깊이 한 장을 한 번 받아(구독 하나) `object_map`·`explorer` 콜백을 차례로 부름 ③ `object_map`: 탐지·깊이 짝 → 20 ms 타이머가 그 시각 TF 있는 장부터 지도에 ④ `explorer`: `/scan` 한 장 = 걸음 하나(감각 → 판 끝 → 깊이 → 규칙 위층 → A* 추종 → 명령), TF 는 5 ms 타이머로 막지 않고 기다림 | `/perception/*` `/explore/*` `/cmd_vel` |
 | | DDS 안 스레드 (Fast DDS 받기·이벤트·타이머 — 우리 코드 아님) · CUDA·TensorRT 드라이버 안 스레드 | 네트워크·공유 메모리 | 역직렬화해 실행기 줄에 넣음 | |
-| RViz | Qt 화면 스레드 + ROS 실행 스레드 | 화면 토픽 | 탐사 패널: 콜백은 값만 바꾸고 Qt 타이머가 그림 | `/explore/enable` 서비스 부름 |
+| 통합 뷰어 `limo_fire_viewer` | 화면 스레드(egui) + ROS 스레드(r2r) | 화면 토픽 (켠 표시만) | 콜백은 값만 바꾸고 화면 스레드가 새 메시지 때만 그림 | 모드 단추 서비스 부름 (`/explore/enable` 등) |
 
 `/app` 이 막히지 않는 까닭: 오래 걸리는 일은 다 기다리지 않는다 — GPU 는 걸고 묻기만(`TrtYolo::ready`), TF 는 줄에 두고 다시 봄.
 재는 곳: `object_detector` 5 초 로그의 "콜백 최대 ms", `/explore/status` 의 "평균 ms: 걸음 · 관측 · 위층 (최대)".
@@ -387,7 +387,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 서비스 | `/explore/enable` | `std_srvs/srv/SetBool` |
 <!-- /io -->
 
-(위 생성 칸은 `debug:=true` 로 띄운 것. 기본 `debug: false` 면 `candidates` · `candidates_text` · `goal_marker` 가 없고 `cmd_debug` 는 dry run 에만 — `app.launch.xml` 은 `rviz:=true` 면 debug 를 켬)
+(위 생성 칸은 `debug:=true` 로 띄운 것. 기본 `debug: false` 면 `candidates` · `candidates_text` · `goal_marker` 가 없고 `cmd_debug` 는 dry run 에만 — `real.launch.xml` · `sim.launch.xml` 은 debug 를 켬)
 
 아래 표는 QoS·주기·뜻까지 적은 손 표 (위 생성 칸이 이름·타입의 기준).
 
@@ -469,10 +469,10 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 냄 | `/explore/goal_status` | `String` | R / TL / 1 | `대기 — …` · `'<글>' → <id> … Nav2 주행` · `'<글>' → 클래스 <c> — 지도에 없음 …` · `'<글>' — 클래스 없음 …` · `도착: <id>` · `지시 지움` |
 | 액션 | `/navigate_to_pose` | `nav2_msgs/NavigateToPose` | | 설 자리 (물체를 바라봄) |
 
-### RViz 탐사 패널 (`limo_fire_rviz/src/explore_panel.cpp`)
+### 통합 뷰어 탐사 칸 (`limo_fire_viewer`)
 
 탐사 `/explore/explorer` 하나만 본다 (고르기 없음): `/explore/state`(R / TL / 1), `/explore/done`(R / TL / 1), `/explore/status`(10) 구독, `/explore/enable` 부름. `/explore/state == "running"` 이면 켜짐으로 그린다.
-운용 화면(`limo_fire_description/rviz/limo_fire.rviz`, 순찰·주행과 같은 창)이 그리는 탐사 토픽: `/map` `/scan` `/perception/markers` `/perception/summary` `/explore/candidates` `/explore/candidates_text` `/explore/goal_marker` `/perception/detection_image` `/robot_description` (`/explore/*` 표시 토픽은 `debug` 일 때만 — `rviz:=true` 면 켜짐).
+지도에 그리는 탐사 토픽: `/map` `/scan` `/explore/candidates` `/explore/goal_marker` `/explore/plan_map` `/explore/plan_path` `/perception/objects` `/perception/detection_image` `/robot_description` (`/explore/candidates` · `goal_marker` 는 `debug` 일 때만 — `real` · `sim.launch.xml` 은 켬). 표시 목록은 `limo_fire_viewer/config/viewer.yaml`.
 
 ## I/O 표 맞추기 (`tools/io_table`)
 

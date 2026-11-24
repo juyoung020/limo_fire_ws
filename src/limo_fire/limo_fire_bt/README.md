@@ -17,7 +17,7 @@ ros2 service call /mission/request_survivor_search std_srvs/srv/SetBool "{data: 
 
 Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 면 판마다 `.btlog` 를 남겨 Groot2 로 다시 본다.
 
-RViz 운용 화면(`limo_fire_description` `viewer.launch.xml`) 왼쪽 아래 **Mission** 현황판(`/mission/overlay`)에 지금 모드·단계(실행 중인 서브트리)·실행 중인 노드·순찰점·사건·실패 사유·최근 알림 3 개가 뜬다. 0.5 초마다 갱신하고, 크기·줄 수는 설정 `overlay.*`.
+운용 화면(통합 뷰어 `limo_fire_viewer`)의 임무 흐름 띠·현황판(`/mission/overlay`)에 지금 모드·단계(실행 중인 서브트리)·실행 중인 노드·순찰점·사건·실패 사유·최근 알림 3 개가 뜬다. 0.5 초마다 갱신하고, 크기·줄 수는 설정 `overlay.*`.
 
 ## 구조
 
