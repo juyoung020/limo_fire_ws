@@ -49,8 +49,16 @@ recorder:
       - /map_reset/epoch
       - /map_reset/status
       - /perception/objects
-      # 연기 모드
+      # 연기 모드 (record.launch.xml 과 같은 묶음 + 추정 자세) — 2026-11-24 실물 연기 모드 두 번은 녹화가 없어 정확도·벽 맞추기 쉼 까닭을 못 봄
       - /smoke_mode/status
+      - /smoke_mode/active
+      - /smoke_mode/pose        # 연기 속 추정 자세
+      - /smoke_mode/wall_fix    # 벽 맞추기 틱마다 고침·잔차·쓴 메아리 수 (건강 검사 판정 근거)
+      - /smoke_mode/map         # 초음파로 더한 갱신 지도 (바뀔 때 1 s 마다)
+      - /amcl_pose              # 저장 지도 모드의 평상시 자세
+      - /smoke_slam_handover/slam_pose   # 지도 만들기 모드의 평상시 자세 (Cartographer)
+      - /smoke_slam_handover/status
+      - /smoke_slam_handover/state
       # 발사대 (ESP32 다리 레버 상태 · 조준 노드 상태·점검·후보 · 불 관측)
       - /launcher/state
       - /launcher/status
