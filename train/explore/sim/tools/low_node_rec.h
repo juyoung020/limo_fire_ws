@@ -1,6 +1,10 @@
 // 실물 합친 탐사 노드 녹화 꼴 (limo_fire_explore explorer record:= · 시뮬 room_run --rec 가 쓰고, low_explore_replay · node_stats 가 읽는다):
 // RobotEnv 가 받은 입력을 부른 차례대로 + 그때 낸 명령. 노드 차례를 그대로 다시 돌려 위층 결정·명령이 같은지 본다.
 //
+// 판 12 (2026-11-25 —): 판 11 과 같고 EnvHostCfg 의 EnvCfg 끝에 wlim (섀시 바퀴 한도 WheelLimit — drive.h "돌 때"). 판 11 이하는 그 칸에 0 (= 한도 끔)을 끼워 읽는다.
+//   DriveModel 의 돌 때 표는 자리 · 크기가 그대로고 뜻만 바뀜 (판 11 이하: 명령 ω 몫 turn_gain → 판 12: 몸통 ω / 바퀴 ω turn_slip — 추종기 · 지역 계획기 식은 같음).
+// 판 11 (2026-11-24): 판 10 과 같고 EnvCfg 끝에 con_cam_age (깊이 닿음은 최근 표시만). 판 10 이하는 그 칸에 0 (= 옛 동작).
+// 판 10 (2026-11-21 — 11-24): 판 9 와 같고 lp 가 7 차 꼴(LpCfg — 추적 칸), EnvCfg 끝에 cam_low_h · cam_low_range. 판 9 이하는 lp 를 이름대로 옮기고 새 칸 0.
 // 판 9 (2026-11-20 —): 판 8 과 같고 EnvHostCfg 에 EnvCfg::rec_nobk · imm_rot · rec_abort(막힘 처리 — 물러나기 없음·막히면 회전·목표 버림) ·
 //   spin_free · spin_v(제자리 회전 대신 달리며 돎) · rough_wait('대충 다 앎' 끝 기다림) 칸 (lp 뒤). 판 8 이하는 그 칸들에 0 (= 물러남 · 회전 없음 · 버림 없음 ·
 //   제자리 회전 · close_idle_s — 그때 동작)을 끼워 읽는다.
@@ -36,7 +40,7 @@
 
 namespace lowrec {
 constexpr int32_t kMagic = 0x4E574F4C;   // "LOWN"
-constexpr int32_t kVersion = 11;
+constexpr int32_t kVersion = 12;
 // 판 5 꼴 EnvHostCfg (1616 바이트) — 판 6 에서 지운 칸 [시작, 끝) 바이트: finish_declare · max_delay … goal_margin. 나머지는 차례·크기 그대로라 이 자리만 빼면 지금 구조체
 constexpr size_t kV5Size = 1616;
 constexpr std::pair<size_t, size_t> kV5Gone[] = {{788, 792}, {868, 900}};
@@ -79,7 +83,12 @@ constexpr size_t kV10Size = kV9Size - kV8Len + kV10Lp + kV10Len;
 // 판 11: EnvCfg 끝(cam_low_range 뒤)에 con_cam_age (깊이 닿음은 최근 표시만 — 0 = 옛 동작)
 constexpr size_t kV11Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, con_cam_age), kV11Len = sizeof(int32_t);
 static_assert(kV11Off == kV10Off + kV10Len, "판 11 칸은 cam_low_range 바로 뒤");
-static_assert(kV10Size + kV11Len == sizeof(sim::EnvHostCfg),
+constexpr size_t kV11Size = kV10Size + kV11Len;
+// 판 12: EnvCfg 끝(con_cam_age 뒤)에 wlim (섀시 바퀴 한도 — 0 = 끔). 판 11 이하의 DriveModel 돌 때 표(n_ts·ts_v·ts_g 자리)는 옛 turn_gain 표(명령 ω 몫)라
+//   추종기 · 지역 계획기가 그때처럼 ω 명령 = v κ / 몫 으로 굴림 (같은 식 — drive.h turn_slip)
+constexpr size_t kV12Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, wlim), kV12Len = sizeof(sim::WheelLimit);
+static_assert(kV12Off == kV11Off + kV11Len, "판 12 칸은 con_cam_age 바로 뒤");
+static_assert(kV11Size + kV12Len == sizeof(sim::EnvHostCfg),
               "EnvHostCfg 가 바뀜 — 녹화 판 번호(kVersion)를 올리고 옛 판을 새 구조체로 옮기는 길을 Reader 에 더할 것");
 using Window = limo_fire_explore::RobotEnv::Window;
 // 'A' 사건의 아래층 목적지: 0 없음 · 1 세계 좌표 (x, y) · 2 판 1 녹화 — 지도 자세 기준 (x = 거리 m, y = 방향 rad, 그 걸음 지도 자세에서 셈)
@@ -159,7 +168,7 @@ class Reader {
     if (hd[1] >= 2 && hd[1] <= kVersion) {
       int32_t sz[3];
       r(sz, sizeof(sz));
-      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 10 ? kV10Size : hd[1] == 9 ? kV9Size : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
+      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 11 ? kV11Size : hd[1] == 10 ? kV10Size : hd[1] == 9 ? kV9Size : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
       if (sz[0] != (int32_t)want || sz[1] != (int32_t)sizeof(limo_fire_explore::Proprio) || sz[2] != (int32_t)sizeof(Window))
         throw std::runtime_error("구조체 크기가 녹화와 다름 (소스 판이 다름?)");
       version = hd[1];
@@ -249,10 +258,10 @@ class Reader {
     ni1_ = hd[2];
     n11_ = hd[3];
     // 더 옛 판 1: 칸이 더해진 차례대로 (1852 바이트 꼴 안 자리, 바이트). 크기가 "1852 − 뒤에서 j 개 합" 이면 그 j 개 자리에 0 을 끼움 (0 = 그 기능 끔 = 그때 동작)
-    //   1) 2a17a5a 깊이 영상 늦음 범위 DepthModel::lat_lo·lat_hi (8) — 1116 실물 녹화들   2) 구동 달리며 돌 때 ω 몫 DriveModel::n_tg·tg_v·tg_g
-    //   자리는 판 2 꼴 안 (v1_off 가 판 2 꼴 → 판 1 꼴): DepthModel::lat_lo 1320 · DriveModel::n_tg 172 (판 5 꼴에서는 face_tol 8 바이트 뒤라 1328 · 180).
+    //   1) 2a17a5a 깊이 영상 늦음 범위 DepthModel::lat_lo·lat_hi (8) — 1116 실물 녹화들   2) 구동 달리며 돌 때 ω 몫 DriveModel::n_ts·ts_v·ts_g (그때 이름 n_tg·tg_v·tg_g)
+    //   자리는 판 2 꼴 안 (v1_off 가 판 2 꼴 → 판 1 꼴): DepthModel::lat_lo 1320 · DriveModel::n_ts 172 (판 5 꼴에서는 face_tol 8 바이트 뒤라 1328 · 180).
     //   7e550c9(판 5) ~ 2026-11-18 에는 여기에 판 5 꼴 자리(지금 구조체 offsetof)를 넣어 8 바이트 어긋났다 — 1116 녹화의 cam_x 가 0 · lat_hi 가 음수 등으로 읽혔음
-    const std::pair<size_t, size_t> ins[2] = {{v1_off(1320), 8}, {v1_off(172), sizeof(int32_t) + 2 * sizeof(float) * sim::kTurnGainPts}};
+    const std::pair<size_t, size_t> ins[2] = {{v1_off(1320), 8}, {v1_off(172), sizeof(int32_t) + 2 * sizeof(float) * sim::kTurnSlipPts}};
     int miss = -1;
     for (int j = 0, sum = 0; j <= 2; ++j) {
       if (cfg_size + sum == kV1Size) { miss = j; break; }
@@ -286,11 +295,18 @@ class Reader {
   // 판 ver 꼴 EnvHostCfg 바이트 → 지금 구조체: 판 5 아래면 그 뒤 판에서 더한 칸 자리에 0 을 끼워 판 5 꼴로, 판 5 꼴이면 판 6 에서 지운 칸을 뺌
   void from_old(const uint8_t* src, int ver) {
     if (ver == kVersion) { std::memcpy(&hc, src, sizeof(hc)); return; }
-    if (ver == 10) {   // 판 11 칸(con_cam_age) 자리에 0 = 옛 동작
+    if (ver == 11) {   // 판 12 칸(wlim) 자리에 0 = 바퀴 한도 끔
+      uint8_t* d = reinterpret_cast<uint8_t*>(&hc);
+      std::memset(d, 0, sizeof(hc));
+      std::memcpy(d, src, kV12Off);
+      std::memcpy(d + kV12Off + kV12Len, src + kV12Off, kV11Size - kV12Off);
+      return;
+    }
+    if (ver == 10) {   // 판 11 칸(con_cam_age) · 판 12 칸(wlim) 자리에 0 = 옛 동작
       uint8_t* d = reinterpret_cast<uint8_t*>(&hc);
       std::memset(d, 0, sizeof(hc));
       std::memcpy(d, src, kV11Off);
-      std::memcpy(d + kV11Off + kV11Len, src + kV11Off, kV10Size - kV11Off);
+      std::memcpy(d + kV12Off + kV12Len, src + kV11Off, kV10Size - kV11Off);
       return;
     }
     std::vector<uint8_t> v8(kV8Size, 0);
@@ -343,7 +359,7 @@ class Reader {
     L.fwd_off = o.fwd_off; L.w_prog = o.w_prog; L.w_v = o.w_v; L.w_dev = o.w_dev; L.dev_free = o.dev_free; L.w_head = o.w_head; L.w_clr = o.w_clr;
     L.w_hys = o.w_hys; L.w_rot = o.w_rot; L.w_flip = o.w_flip;
     std::memcpy(d + kV8Off + kV10Lp, src + kV9Off, kV9Len);
-    std::memcpy(d + kV11Off + kV11Len, src + kV9Off + kV9Len, kV9Size - kV9Off - kV9Len);   // 판 10 칸 · 판 11 칸은 0
+    std::memcpy(d + kV12Off + kV12Len, src + kV9Off + kV9Len, kV9Size - kV9Off - kV9Len);   // 판 10 · 11 · 12 칸은 0
   }
   // 판 ver(≤ 5) 꼴 → 판 6 꼴 바이트 (d, kV6Size)
   void from_v5(const uint8_t* src, int ver, uint8_t* d) {

@@ -15,9 +15,9 @@
 //   어느 자세든 제자리에서 돌 수 있는 곳에만 서므로, 막다른 곳에서도 돌아서 앞으로 빠져나온다 (제자리 회전 검사 path_imminent 는 패딩 발자국이 이미 걸려 있으면
 //   몸통으로 봄 — 같은 뜻. 계획 반경 0.222 m(칸 가운데끼리 — 표면으로 약 0.197)도 같은 값).
 //   지금 자세가 이미 그 안이면(사람이 다가옴 · 자세 흔들림 · 새로 본 물체) 그 걸음부터 거리가 줄어드는 걸음만 충돌 — 멀어지거나 나란히는 됨.
-// 섀시 모형 굴리기 (걸음 = 행동 주기): 명령은 velocity_smoother 와 같은 식(env.h path_step_b — 가속 a_max · alpha_max), ω 명령 = vκ / turn_gain(v)
-// (w_max 자름 — hier_path.h path_follow 의 돌며 가기와 같은 식), 몸통 = lag_mix · 이번 명령 + (1 − lag_mix) · 지난 명령 (섀시 지연 60–80 ms),
-// 몸통 ω = turn_gain(|몸통 v|) × 명령 ω (drive.h drive_step 과 같은 몫).
+// 섀시 모형 굴리기 (걸음 = 행동 주기): 명령은 velocity_smoother 와 같은 식(env.h path_step_b — 가속 a_max · alpha_max). 궤적의 곡률 κ 를 내려고
+// 목표 속도를 바퀴 한도가 허락하는 속도(drive.h wheel_vmax — 굽을수록 느림)로 줄이고 ω 명령 = v κ / 돌 때 미끄러짐 몫 (lp_wheel_kappa, w_max 자름),
+// 몸통 = lag_mix · 이번 명령 + (1 − lag_mix) · 지난 명령 (섀시 지연 60–80 ms)을 바퀴 한도로 자르고 미끄러짐 몫을 곱함 (lp_body — drive.h drive_step 과 같은 식).
 // 사람 (lp_track): 지금 라이다 장 중 로봇 지도가 빈 칸으로 아는 칸(둘레 8 칸 막힘 없음)의 점을 이웃 거리로 군집 → 군집 중심을 등속 칼만 필터로 추적 (가까운 짝부터 연결 —
 // leg_tracker / Leigh 외 2015 꼴). 처음 잡힌 자리에서 min_travel 넘게 옮긴 믿을 만한 추적만 움직이는 것 — 그 추적의 예측 중심을 궤적과 견줘 hard_time 안이면 충돌, 뒤는 비용. 추적이 있으면 "섬" 궤적도 넣어
 // 사람 길 밖에 비켜 선 뒤 기다리게 한다 (서 있는 자리가 예측 길 위면 그 궤적이 충돌 → 앞으로 · 돌며 비킴).
@@ -352,6 +352,20 @@ DEV void lp_proj(const LpPath& P, float px, float py, float s_lim, float* s, flo
   if (seg) *seg = bi;
 }
 
+// ---------- 섀시 모형 (drive.h "돌 때" — 물리 drive_step 과 같은 두 식) ----------
+// 몸통 곡률 κ (1/m) 를 내는 바퀴 곡률 (= κ / 돌 때 미끄러짐 몫). *v (목표 속도) 는 그 곡률을 바퀴 한도 안에서 낼 수 있는 속도로 줄임
+DEV float lp_wheel_kappa(const EnvCfg& c, float kap, float* v) {
+  const float kw = kap / dm::maxf(turn_slip(c.drive, *v), 0.05f);
+  *v = dm::minf(*v, wheel_vmax(c.wlim, kw));
+  return kw;
+}
+// 바퀴 명령 (v, ω) → 몸통 (v, ω): 바퀴 한도로 자르고 달리며 돌 때 미끄러짐 몫을 곱함
+DEV void lp_body(const EnvCfg& c, float v, float w, float* vb, float* wb) {
+  wheel_limit(c.wlim, &v, &w);
+  *vb = v;
+  *wb = turn_slip(c.drive, v) * w;
+}
+
 // 지역 계획기 한 번: 쓰면 true (vc · wc = velocity_smoother 앞 목표 명령, *block = 진짜 끼임). 도착(경로 끝 허용 안)·목표 없음·경로 없음이면 false —
 // 아무 상태도 안 바꾸고 부르는 쪽(env.h path_step_a)이 RPP 추종기를 그대로 부른다
 // w_want (있으면): 막힘(*block)일 때도 가장 좋은 궤적이 돌려던 쪽 (그 첫 ω, 거의 0 이면 경로 방향 − 지금 방향) — 막히면 회전(EnvCfg::imm_rot)이 쓸 쪽
@@ -495,10 +509,10 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
           const float dg = sqrtf((gex - x) * (gex - x) + (gey - y) * (gey - y));
           if (dg < c.approach_dist) vtk = dm::minf(vtk, dm::maxf(c.approach_min_v, pv * dg / c.approach_dist));
         }
-        const float kap = k < L.k_switch ? k1 : k2;
+        // 섀시 (drive.h "돌 때"): 몸통 곡률 κ 를 내려면 바퀴 곡률 κ / 미끄러짐 몫, 그 곡률은 바깥 바퀴가 한도에 안 잘리는 속도까지만 — 굽은 궤적일수록 느림
+        const float kap = lp_wheel_kappa(c, k < L.k_switch ? k1 : k2, &vtk);
         const float vn = vs + dm::maxf(-sv, dm::minf(sv, dm::maxf(-c.path_v, dm::minf(c.path_v, vtk)) - vs));
-        wtk = (c.drive.n_tg > 0) ? vn * kap / dm::maxf(turn_gain(c.drive, vn), 0.05f) : vn * kap;
-        wtk = dm::maxf(-c.w_max, dm::minf(c.w_max, wtk));
+        wtk = dm::maxf(-c.w_max, dm::minf(c.w_max, vn * kap));
       }
       if (k == 0) { f_vc = vtk; f_wc = wtk; }
       const float vt2 = dm::maxf(0.f, dm::minf(c.path_v, vtk));
@@ -506,8 +520,8 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
       vs = vs + (dv > sv ? sv : (dv < -sv ? -sv : dv));
       ws = ws + (dw > sw ? sw : (dw < -sw ? -sw : dw));
       // 몸통 (한 걸음 늦게 섞임) · 달리며 ω 몫
-      const float vb = L.lag_mix * vs + (1.f - L.lag_mix) * vp;
-      const float wb = turn_gain(c.drive, vb) * (L.lag_mix * ws + (1.f - L.lag_mix) * wp);
+      float vb, wb;
+      lp_body(c, L.lag_mix * vs + (1.f - L.lag_mix) * vp, L.lag_mix * ws + (1.f - L.lag_mix) * wp, &vb, &wb);
       vp = vs;
       wp = ws;
       float s, co;
@@ -606,15 +620,16 @@ DEV bool lp_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float* 
     }
     float x = px, y = py, th = pth, vs = e.vs, ws = e.ws, vp = e.cmd_v, wp = e.cmd_w;
     for (int k = 0; k < N && (b_coll < 0 || k < b_coll); ++k) {
-      const float vtk = (rot || hold) ? 0.f : vt;
-      const float kap = k < L.k_switch ? k1 : k2;
+      float vtk = (rot || hold) ? 0.f : vt;
+      const float kap = lp_wheel_kappa(c, k < L.k_switch ? k1 : k2, &vtk);
       const float vn = vs + dm::maxf(-sv, dm::minf(sv, vtk - vs));
-      float wtk = (rot || hold) ? wr : ((c.drive.n_tg > 0) ? vn * kap / dm::maxf(turn_gain(c.drive, vn), 0.05f) : vn * kap);
+      float wtk = (rot || hold) ? wr : vn * kap;
       wtk = dm::maxf(-c.w_max, dm::minf(c.w_max, wtk));
       const float dv = vtk - vs, dw = wtk - ws;
       vs = vs + (dv > sv ? sv : (dv < -sv ? -sv : dv));
       ws = ws + (dw > sw ? sw : (dw < -sw ? -sw : dw));
-      const float vb = L.lag_mix * vs + (1.f - L.lag_mix) * vp, wb = turn_gain(c.drive, vb) * (L.lag_mix * ws + (1.f - L.lag_mix) * wp);
+      float vb, wb;
+      lp_body(c, L.lag_mix * vs + (1.f - L.lag_mix) * vp, L.lag_mix * ws + (1.f - L.lag_mix) * wp, &vb, &wb);
       vp = vs; wp = ws;
       float s, co;
       dm::sincosf_d(th + 0.5f * wb * dt, &s, &co);

@@ -330,7 +330,10 @@ DEV void path_monitor_poses(const EnvBatch& b, int env, float v, float w, MonPos
   P.n = 0;
   P.n_cam = 0;
   if (!c.mon_on || (v == 0.f && w == 0.f)) return;
-  if (c.lp.on && c.lp.mon_real_w) w *= turn_gain(c.drive, v);   // 지역 계획기: 굴리는 ω 를 섀시가 실제로 내는 ω 로 (명령 ω 는 달리며 1/turn_gain 배)
+  if (c.lp.on && c.lp.mon_real_w) {   // 지역 계획기: 굴리는 (v, ω) 를 섀시가 실제로 내는 값으로 (drive.h "돌 때" — 바퀴 한도 · 미끄러짐 몫)
+    wheel_limit(c.wlim, &v, &w);
+    w *= turn_slip(c.drive, v);
+  }
   const int n = (int)(c.mon_t / c.mon_dt + 1e-3f);   // 굴릴 걸음 수 (≤ 64, env_host 가 확인)
   const float hl = c.half_len + c.path_fp_pad, hw = c.half_wid + c.path_fp_pad;
   // 굴린 자세 (지금 base_link 기준, Euler — nav2 projectState 와 같은 차례: 방향을 먼저 돌리고 그 방향으로 나아감)
@@ -417,7 +420,9 @@ DEV float path_monitor_scale(const EnvBatch& b, const EnvState& e, int env, floa
   path_monitor_count(b, e, env, P, 0, 1, cnt, &cnt0);
   return path_monitor_result(b.cfg, P, cnt, cnt0);
 }
-constexpr int kSegMax = 40;      // 웨이포인트 사이 경로 칸 수 상한 (2 m) — 잠정
+// 웨이포인트 사이 경로 칸 수 상한 (2 m) — 잠정. 2026-11-25 에 120 칸(6 m)으로 늘려 경로를 더 곧게 펴 봄: 탐사 표준 묶음 맞추기 64 판 AUC180 짝 차이 −0.039 ± 0.031 ·
+// 참 속도 −0.028 (직선이 막힘 곁 무게 3 띠를 길게 지나 막힘 곁 감속 · 제자리 회전이 늚). 직선이 무게 2 띠를 늘 지나게 하면 −0.050 ± 0.035 · 닿음 6 → 9 — 둘 다 안 씀
+constexpr int kSegMax = 40;
 
 DEV int path_weight(bool st, bool c_mid, bool c_out) { return !st ? 0 : (c_out ? 1 : (c_mid ? 2 : 3)); }
 // 무게 경계 반경 (설 수 있는 칸 반경 mdp::obsgen::kRobotRadius 0.2 m 바깥 두 구간) → 로봇 반경 꼴
@@ -841,24 +846,16 @@ DEV void path_follow(const EnvBatch& b, EnvState& e, int env, float* vc_o, float
     if (va < vc) why_bind = kLowApproach;
     vc = dm::minf(vc, va);
   }
-  // 섀시 turn_gain (drive.h turn_gain — 실물 1116 A* 녹화에서 잰 값: 달리며 낸 ω 가 명령의 g(|v|) 배, |v| 0.6 m/s 0.73 · 1.0 m/s 0.10):
-  // 경로 곡률 κ 를 따라가려면 명령 ω = v κ / g(v). 그것이 ω 한도(w_max — 섀시 제자리 ω 3.1 rad/s 까지)를 넘으면 v 를 줄임 (v κ / g(v) ≤ w_max — g 는 v 에 줄어
-  // 같은 κ 에서 v 를 줄이면 늘 풀림, 반 나누기 16 번). 돌며 가기(curved_follow — 제자리 회전 문턱이 nav2 0.785 보다 큼)일 때만, 모형이 없으면(n_tg 0)
-  // 옛 RPP 그대로 (ω = v κ 를 자름)
+  // 섀시 (drive.h "돌 때"): 경로 곡률 κ 를 따라가려면 바퀴 곡률 κ / 미끄러짐 몫, 그 곡률을 바퀴 한도 안에서 낼 수 있는 속도(wheel_vmax)까지 v 를 줄임.
+  // 돌며 가기(curved_follow — 제자리 회전 문턱이 nav2 0.785 보다 큼)일 때만, 아니면 옛 RPP 그대로 (ω = v κ 를 자름)
   float wc;
-  if (c.drive.n_tg > 0 && c.rot_min_angle > 0.8f) {
-    const float ak = dm::absf(curv);
-    const auto need = [&](float v) { return v * ak / dm::maxf(turn_gain(c.drive, v), 0.05f); };
-    if (need(vc) > c.w_max) {
-      float lo = 0.f, hi = vc;
-      for (int it = 0; it < 16; ++it) {
-        const float mid = 0.5f * (lo + hi);
-        if (need(mid) <= c.w_max) lo = mid; else hi = mid;
-      }
-      vc = lo;
+  if (c.rot_min_angle > 0.8f) {
+    const float kw = curv / dm::maxf(turn_slip(c.drive, vc), 0.05f), vm = wheel_vmax(c.wlim, kw);
+    if (vm < vc) {
+      vc = vm;
       why_bind = kLowCurv;
     }
-    wc = curv >= 0.f ? need(vc) : -need(vc);
+    wc = vc * kw;
   } else {
     wc = vc * curv;
   }

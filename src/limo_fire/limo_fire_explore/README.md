@@ -151,6 +151,23 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 
 젯슨 Orin Nano (2026-11-17, 한 스레드): 걸음 약 5.9 ms · 위층 결정 약 9.5 ms — 0.1 s 걸음 안에 넉넉히 듦.
 
+### LIMO 가 갈 수 있는 곳 — 데이터시트 기준 (2026-11-25)
+
+회피 · 지나가기의 기준은 차체 사양에서 나온다. 출처: AgileX [LIMO Pro user manual](https://github.com/agilexrobotics/limo_pro_doc/blob/master/Limo%20Pro%20user%20manual(EN).md)
+사양표(62 ~ 104 행) · [공식 제품 페이지](https://global.agilex.ai/products/limo-pro) · [Weston Robot LIMO Pro 사양](https://westonrobot.github.io/docs-legacy/robot_user_guide/agilex/limo_pro.html)(인휠 모터 표),
+바퀴 치수는 공식 URDF `limo_ros2 limo_description/urdf/limo_four_diff.xacro`. 실측으로 정한 값은 `train/explore/sim/analysis/real_limo.md`.
+
+| 데이터시트 | 값 | 탐사가 쓰는 값 (`train/explore/sim/config/env.yaml`) | 그래서 |
+|---|---|---|---|
+| 전체 크기 L × W × H | 322 × 220 × 251 mm | `body.footprint` 0.32 × 0.22 (+ nav2 패딩 0.02) · 깊이 층 위 끝 0.25 m | 폭 0.22 m 보다 좁은 틈은 못 지남. 0.25 m 아래에 매달린 것(상판 · 선반 밑)은 장애물. 발사대 총신 위 끝은 0.294 m — 0.25 ~ 0.29 m 에 매달린 것은 아직 못 봄 |
+| 4 륜 차동 = 제자리 회전 (회전 반경 0 — 아커만은 0.4 m) | 몸통 외접원 반지름 √(0.161² + 0.11²) = 0.195 m | 지역 계획기 단단한 반지름 0.194 + 0.012 m · 경로 계획 반경 0.222 + 0.01 m | 어느 자리에서든 돌아 나올 수 있는 곳만 감: 가운데 ↔ 막힘 표면 ≥ 0.21 m, 통로 폭 약 0.45 ~ 0.5 m 부터 (5 cm 칸). 뒤로는 안 감 (라이다 뒤 140° 사각) |
+| 최소 지상고 | 24 mm | 깊이 층 아래 끝 0.02 m | 20 mm 보다 얇은 전선은 밟고 지남, 굵으면 피함 |
+| 무부하 최고 속도 | 1 m/s | 경로 속도 `action.path.v` 1.0 | 곧게 갈 때만 냄 |
+| 인휠 모터 정격 200 rpm · 무부하 315 rpm, 바퀴 반지름 0.045 m | 정격 0.94 m/s · 무부하 1.48 m/s | `drive.wheel_limit` 돌 때 바퀴 한도 0.92 m/s (실물 1124 녹화) · 바퀴 기하 k 0.2 m | **굽을수록 느림**: 곡률 κ 로 돌 수 있는 속도 ≤ 0.92 / (1 + 0.2 κ / 0.88) — 회전 반지름 1 m 0.75 · 0.5 m 0.63 · 0.25 m 0.48 m/s. 지역 계획기가 이 속도까지만 명령 |
+| 조향 특성: "Slippage during steering, and large tire wear" (미끄럼 조향) | — | `drive.turn_slip` 0.88 (달리며 돌 때 몸통 ω / 바퀴 ω, 실측) | 달리며 돌면 몸통이 바퀴보다 12 % 덜 돎 — 그만큼 명령 ω 를 더 줌. 제자리 회전은 "serious tire wear" — 지역 계획기가 덧비용(`weights.rotate`)을 줘 꼭 필요할 때만 |
+| 최대 등판 | 20° | 없음 (평지 가정) | 턱 · 경사는 판단 안 함 — 깊이 층이 0.02 m 넘는 턱을 장애물로 봄 |
+| 윤거 175 · 축간거리 200 mm, 무게 4.8 kg | — | (참고) | 펌웨어의 왼·오른 바퀴 나눔은 k 0.2 m (`/motor_states` 회귀) |
+
 ### 실행 (로봇)
 
 `WS` = 이 저장소를 받은 워크스페이스 (예: `export WS=$HOME/limo_fire_ws`).

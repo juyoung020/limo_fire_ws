@@ -19,6 +19,8 @@ recorder:
       - /odom
       - /odometry/filtered
       - /rc_state
+      - /limo_status          # 배터리 전압 — 바퀴 속도 한도가 전압을 탐 (train/explore/sim/analysis/real_limo.md "바퀴 한도 · 돌 때 미끄러짐" — 1124 녹화엔 없었음)
+      - /motor_states         # 바퀴마다 속도 (구동 맞춤 — 어느 바퀴가 한도에 걸렸나)
       - /cmd_vel
       - /tf
       - /tf_static

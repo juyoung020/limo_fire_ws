@@ -21,8 +21,14 @@
 
 #include "calibration.h"
 #include "drive.h"
+#include "drive_cfg.h"
 
 namespace {
+
+// 구동 모형 + 바퀴 한도 (drive.h — /cmd_vel 경로만, 리모컨 경로는 한도 끔)
+struct Model : sim::DriveModel {
+  sim::WheelLimit wl{};
+};
 
 struct Row {
   double t;
@@ -128,7 +134,7 @@ struct Sum {
   double r2_a() const { return na ? 1 - ea / na / (sa / na - (ma / na) * (ma / na)) : NAN; }
 };
 
-Sum replay(const Rec& rec, const sim::DriveModel& m, const sim::Floor& fl) {
+Sum replay(const Rec& rec, const Model& m, const sim::Floor& fl) {
   Sum s;
   sim::DriveState st;
   sim::drive_reset(st);
@@ -146,7 +152,7 @@ Sum replay(const Rec& rec, const sim::DriveModel& m, const sim::Floor& fl) {
     const float cw = rec.rc ? sim::rc_target(m.rc_w, r.rc_w) : r.cmd_w;
     float bv, bw;
     const float prev_bv = st.bv;
-    sim::drive_step(m, st, cv, cw, dt, fl, &bv, &bw);
+    sim::drive_step(m, m.wl, st, cv, cw, dt, fl, &bv, &bw);
     if (dump) std::fprintf(dump, "%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", r.t, (int)r.skip, cv, cw, st.wv, st.ww, bw, r.odom_v, r.odom_w, r.gyro);
     if (r.skip) continue;
     if (!std::isnan(r.acc)) {
@@ -291,10 +297,10 @@ sim::Floor path_floor(const sim::Floor& f, bool rc, float rc_slip) {
   return g;
 }
 
-sim::DriveModel load_model(const YAML::Node& top, bool rc) {
+Model load_model(const YAML::Node& top, bool rc) {
   const YAML::Node d = rc ? top["rc"] : top;
   if (!d) throw std::runtime_error("env.yaml drive.rc 없음");
-  sim::DriveModel m{};
+  Model m{};
   m.delay_v = d["delay_steps"][0].as<int>();
   m.delay_w = d["delay_steps"][1].as<int>();
   m.tau_v = d["tau"][0].as<float>();
@@ -317,16 +323,11 @@ sim::DriveModel load_model(const YAML::Node& top, bool rc) {
       m.rc_v[i] = d["rc_v"][i].as<float>();
       m.rc_w[i] = d["rc_w"][i].as<float>();
     }
-  m.n_tg = 0;   // 달리며 돌 때 ω 몫 (env_cfg.cpp 와 같은 뜻 — 리모컨 경로 drive.rc 에는 없음)
-  if (d["turn_gain"]) {
-    m.n_tg = (int32_t)d["turn_gain"]["v"].size();
-    if (m.n_tg < 2 || m.n_tg > sim::kTurnGainPts || d["turn_gain"]["gain"].size() != (size_t)m.n_tg) throw std::runtime_error("drive.turn_gain");
-    for (int i = 0; i < m.n_tg; ++i) { m.tg_v[i] = d["turn_gain"]["v"][i].as<float>(); m.tg_g[i] = d["turn_gain"]["gain"][i].as<float>(); }
-  }
+  sim::read_turn_model(d, "env.yaml drive", &m, &m.wl);   // 돌 때 미끄러짐 · 바퀴 한도 (env_cfg.cpp 와 같은 함수 — 리모컨 경로 drive.rc 에는 없음 = 끔)
   return m;
 }
 
-void print_model(const char* where, const sim::DriveModel& m, bool rc) {
+void print_model(const char* where, const Model& m, bool rc) {
   std::printf("  env.yaml %s:\n    delay_steps: [%d, %d]   # %.0f · %.0f ms\n    tau: [%.2f, %.2f]\n    accel: [%.1f, %.1f]\n"
               "    slow: [%.2f, %.2f]\n    tau_slow: [%.2f, %.2f]\n", where, m.delay_v, m.delay_w, m.delay_v * 20.0, m.delay_w * 20.0,
               m.tau_v, m.tau_w, m.acc_v, m.acc_w, m.slow_v, m.slow_w, m.tau_slow_v, m.tau_slow_w);
@@ -403,7 +404,7 @@ int lidar_lag(const Rec& r, const std::vector<float>& bw) {
 struct BodyOut {
   std::vector<float> wv, ww, bv, bw;   // 시뮬 바퀴·몸통
 };
-BodyOut body_replay(const Rec& rec, const sim::DriveModel& m, const sim::Floor& fl) {
+BodyOut body_replay(const Rec& rec, const Model& m, const sim::Floor& fl) {
   BodyOut o;
   sim::DriveState st;
   sim::drive_reset(st);
@@ -411,7 +412,7 @@ BodyOut body_replay(const Rec& rec, const sim::DriveModel& m, const sim::Floor& 
     const Row& r = rec.rows[i];
     const float dt = i ? (float)(r.t - rec.rows[i - 1].t) : 0.02f;
     float bv, bw;
-    sim::drive_step(m, st, r.cmd_v, r.cmd_w, dt, fl, &bv, &bw);
+    sim::drive_step(m, m.wl, st, r.cmd_v, r.cmd_w, dt, fl, &bv, &bw);
     o.wv.push_back(st.wv); o.ww.push_back(st.ww); o.bv.push_back(bv); o.bw.push_back(bw);
   }
   return o;
@@ -428,7 +429,7 @@ struct R2 {
 };
 
 // 녹화 하나: 표를 찍고 통과 여부
-bool body_check(const Rec& rec, const sim::DriveModel& m, const sim::Floor& fl, const BodyLim& L, bool table) {
+bool body_check(const Rec& rec, const Model& m, const sim::Floor& fl, const BodyLim& L, bool table) {
   const BodyOut o = body_replay(rec, m, fl);
   std::vector<float> lv, lw;
   lidar_vel(rec, lv, lw);
@@ -545,7 +546,7 @@ bool body_check(const Rec& rec, const sim::DriveModel& m, const sim::Floor& fl, 
 }
 
 // 맞추기: 느린 갈래가 줄어들 때 시간상수(모터 — 바퀴 오도메트리) → 바닥(회전: 실물 바퀴 ω → 자이로, 직진 비: 실물 바퀴 v → 라이다 몸 vx)
-void body_fit(std::vector<Rec>& recs, sim::DriveModel& m, sim::Floor& fl, bool motor) {
+void body_fit(std::vector<Rec>& recs, Model& m, sim::Floor& fl, bool motor) {
   const float downs[] = {0.f, 0.02f, 0.04f, 0.06f, 0.08f, 0.1f, 0.12f, 0.15f, 0.2f};
   std::vector<const Rec*> rp;
   for (const auto& r : recs) rp.push_back(&r);
@@ -651,7 +652,7 @@ int main(int argc, char** argv) {
   }
   const YAML::Node env = YAML::LoadFile(env_path);
   const YAML::Node top = env["drive"];
-  sim::DriveModel cmd_m = load_model(top, false), rc_m = load_model(top, true);
+  Model cmd_m = load_model(top, false), rc_m = load_model(top, true);
   float rc_slip = top["rc"]["slip_w"].as<float>();
   sim::Floor fl{};
   bool found = false;
@@ -689,7 +690,7 @@ int main(int argc, char** argv) {
       std::vector<const Rec*> group;
       for (const auto& r : recs) if (r.rc == (path == 1)) group.push_back(&r);
       if (group.empty()) continue;
-      sim::DriveModel& m = path == 1 ? rc_m : cmd_m;
+      Model& m = path == 1 ? rc_m : cmd_m;
       if (path == 1) {   // 최고 속도는 끝까지 밀어 본 리모컨 녹화에서
         std::vector<float> av, aw;
         for (const Rec* r : group) for (const auto& w : r->rows) if (!w.skip) { av.push_back(std::fabs(w.odom_v)); aw.push_back(std::fabs(w.odom_w)); }

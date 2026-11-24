@@ -3,6 +3,8 @@
 
 #include <yaml-cpp/yaml.h>
 
+#include "drive_cfg.h"
+
 #include <algorithm>
 #include <cmath>
 #include <cstdlib>
@@ -106,7 +108,7 @@ EnvHostCfg load_env_cfg(const std::string& path) {
     c.face_tol = ap["face_tol"] ? ap["face_tol"].as<float>() : 0.15f;
     c.face_w_min = ap["face_w_min"] ? ap["face_w_min"].as<float>() : 0.4f;
     // 돌며 가기 (env.yaml action.path.curved_follow): 켜면 제자리 회전 문턱 · 회전 ω · ω 한도를 nav2_params(기준선 Nav2 판 0.785 · 1.0 · 1.0) 대신 아래 값으로.
-    // 끄면 nav2_params 그대로 = 2026-11-17 전 추종기 (turn_gain 맞춤도 꺼짐 — hier_path.h path_follow 가 문턱으로 가름)
+    // 끄면 nav2_params 그대로 = 2026-11-17 전 추종기 (섀시 바퀴 한도 맞춤도 꺼짐 — hier_path.h path_follow 가 문턱으로 가름)
     if (ap["curved_follow"] && ap["curved_follow"].as<bool>()) {
       c.rot_min_angle = need(ap, "rotate_to_heading_min_angle", path).as<float>();
       c.rot_w = need(ap, "rotate_to_heading_angular_vel", path).as<float>();
@@ -325,17 +327,7 @@ EnvHostCfg load_env_cfg(const std::string& path) {
   drv.tau_slow_down_w = dr["tau_slow_down"][1].as<float>();
   drv.v_max = dr["max"][0].as<float>();
   drv.w_max = dr["max"][1].as<float>();
-  drv.n_tg = 0;
-  if (dr["turn_gain"]) {   // 없으면 끔 (옛 동작)
-    const YAML::Node tv = dr["turn_gain"]["v"], tg = dr["turn_gain"]["gain"];
-    if (!tv || !tg || tv.size() != tg.size() || tv.size() < 2 || tv.size() > (size_t)kTurnGainPts) throw std::runtime_error(path + ": drive.turn_gain 은 v · gain 같은 수 2~8 개");
-    drv.n_tg = (int32_t)tv.size();
-    for (int i = 0; i < drv.n_tg; ++i) {
-      drv.tg_v[i] = tv[i].as<float>();
-      drv.tg_g[i] = tg[i].as<float>();
-      if (i && !(drv.tg_v[i] > drv.tg_v[i - 1])) throw std::runtime_error(path + ": drive.turn_gain.v 는 커지는 차례");
-    }
-  }
+  read_turn_model(dr, path, &drv, &c.wlim);
   // rc_v·rc_w 는 리모컨 녹화를 다시 돌릴 때만(motion_check, drive.rc) — 학습 환경은 /cmd_vel 경로
   // 물리 단위 행동(act_raw) 한도 = 섀시 최고 속도. 정규 단위 행동 한도는 mdp/obs_layout.h mdp::act
   c.act_v_max = drv.v_max;
@@ -394,10 +386,10 @@ EnvHostCfg load_env_cfg(const std::string& path) {
     DriveState ds;
     drive_reset(ds);
     float bv = 0, bw = 0;
-    for (int i = 0; i < 500; ++i) drive_step(drv, ds, mdp::act::V_FWD, 0.f, c.dt, f, &bv, &bw);
+    for (int i = 0; i < 500; ++i) drive_step(drv, c.wlim, ds, mdp::act::V_FWD, 0.f, c.dt, f, &bv, &bw);
     float d = 0;
     for (int i = 0; i < 2000 && bv > 1e-3f; ++i) {
-      drive_step(drv, ds, 0.f, 0.f, c.dt, f, &bv, &bw);
+      drive_step(drv, c.wlim, ds, 0.f, 0.f, c.dt, f, &bv, &bw);
       d += bv * c.dt;
     }
     h.brake_dist = d;

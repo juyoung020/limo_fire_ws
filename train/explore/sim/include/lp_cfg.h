@@ -17,7 +17,7 @@ struct LpCfg {
   int32_t block_steps;   // 가장 좋은 궤적도 이 걸음 안에 부딪히면 막힘 (기존 충돌 검사 막힘 가지 — 물러나기·복구)
   int32_t rot_on;        // 1 = 제자리 회전 궤적 둘도 묶음에 넣음
   int32_t bumper_scaled; // 1 = 앞 범퍼 정지 문턱(safety_dist, 1 m/s 정지 거리 기준)을 지금 명령 v / path_v 배로
-  int32_t mon_real_w;    // 1 = collision_monitor 가 굴리는 ω 를 실제 ω (명령 × turn_gain(|v|)) 로
+  int32_t mon_real_w;    // 1 = collision_monitor 가 굴리는 (v, ω) 를 섀시가 실제로 내는 값 (drive.h 바퀴 한도 · 돌 때 미끄러짐) 으로
   int32_t n_v, n_k1, n_k2;
   float v[kLpV], k1[kLpK1], k2[kLpK2];   // 목표 속도 (m/s) · 곡률 (1/m)
   int32_t ring;          // 1 = 직전 라이다 장들(0.1~0.4 s 전)도 거리 장에 (뒤 사각)

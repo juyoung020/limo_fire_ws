@@ -30,12 +30,13 @@ recordings:
     floor: office
     skip: [[42, 43.5], [55, 57.5], [59, 61]]   # 부딪힌 순간 (수평 가속 7 · 92 · 26 m/s²)
 
-# 달리며 돌 때 ω 몫 (env.yaml drive.turn_gain) — motion_check (오토 모드 구간만, MOTION_CHECK_DUMP 로 같은 명령의 시뮬 바퀴 ω 를 실물과 나란히). CSV 는 bag 의
-# /cmd_vel · /odom · /imu · /limo_status 로 motion_export 와 같은 앞 11 열 (real_limo.md "명령 → 섀시 실행")
-turn_gain:
-  - {bag: 1116_decider_rule_2, role: fit}      # A* 아래층, 9.0~9.4 V
-  - {bag: 1116_fuel_rl_1, role: validate}      # 10.4~10.7 V
-  - {bag: 1116_slot0_1, role: validate}
+# 돌 때 — 바퀴 한도 · 미끄러짐 (env.yaml drive.wheel_limit · turn_slip, real_limo.md "바퀴 한도 · 돌 때 미끄러짐"). motion_check <CSV> 로 확인 (오토 모드 구간만).
+# CSV 는 bag 의 /cmd_vel · /odom · /imu 로 motion_export 와 같은 앞 11 열. 옛 turn_gain(명령 ω 몫, 맞춤 1116_decider_rule_2)은 2026-11-25 뺌
+turn:
+  - {bag: 1124_explore_spin3, role: fit, skip: [[0, 45.5]]}   # 지역 계획기 ω ≤ 3.1 rad/s 탐사 65 s (켜기 전 45.5 s 뺌)
+  - {bag: 1116_fuel_rl_1, role: validate}      # 10.4~10.7 V, 명령 ω ≤ 1.0 (거의 안 잘림)
+  - {bag: 1104_M_cmd_mix, role: validate}      # v·ω 조합 계단 — 돌 때 미끄러짐 몫
+  - {bag: 1103_M_cmd2, role: validate}         # 0.8 m/s + 2 rad/s 펄스
 
 # 몸 참값 — motion_check --set analysis/calibration.yaml fit|validate --body [--fit] [--table]. CSV 는 motion_export (라이다 스캔 맞추기 몸 자세 lo_* 열).
 # 명령 → 몸 움직임(라이다 몸 vx · 자이로 ω · 정지→정지 이동)과 멈춤 응답. 옆(vy) 명령 구간은 도구가 스스로 뺀다 (시뮬은 정상 메카넘 가정, real_limo.md 구동 절).

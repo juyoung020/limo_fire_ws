@@ -175,6 +175,9 @@ struct EnvCfg {
   // 깊이 닿음은 최근 표시만 (2026-11-24, contact.h · explorer.yaml con_cam_age_s): 깊이 층 칸이 마지막으로 깊이 점에 찍힌 지 이 걸음 넘게 지났으면 닿음 신호(kConCam)에서 뺌
   // (경로 계획 · 지역 계획기는 그대로 봄). 0 = 끔. 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 11)
   int32_t con_cam_age;
+  // 바퀴 한도 (2026-11-25, drive.h WheelLimit · env.yaml drive.wheel_limit): 물리(drive_step)와 추종기 · 지역 계획기 · collision_monitor 의 섀시 모형이 같이 씀.
+  // k 0 = 끔 (녹화 판 11 이하). 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 12)
+  WheelLimit wlim;
 };
 
 // 칸 격자 비트 (MapDev::grid, World::grid — env_host.cpp build_world)
@@ -800,7 +803,7 @@ DEV void physics_step(const EnvBatch& b, EnvState& e) {
   // 섀시 구동: 명령 → 바퀴 → 몸통 (바닥 미끄러짐)
   const float v_prev = e.v, vy_prev = e.vy, w_prev = e.w;
   e.vy = drive_lat(c.drive, e.drive, e.cmd_vy, c.dt, e.ground);
-  drive_step(c.drive, e.drive, e.cmd_v, e.cmd_w, c.dt, e.ground, &e.v, &e.w);
+  drive_step(c.drive, c.wlim, e.drive, e.cmd_v, e.cmd_w, c.dt, e.ground, &e.v, &e.w);
   const float acc = (e.v - v_prev) / c.dt;   // 몸통 직진 가속 (IMU)
   const float acc_y = (e.vy - vy_prev) / c.dt;   // 몸통 옆 가속 (메카넘, IMU)
   // 적분 (가운데 방향). 옆 속도 vy 는 로봇 기준 왼쪽

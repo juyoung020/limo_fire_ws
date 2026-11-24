@@ -96,6 +96,9 @@ int main(int argc, char** argv) {
   //   그리고 '대충 다 앎' 상태가 새 후보로 깨진 수
   long tl_ng_rough = 0, tl_ng_empty = 0, tl_ng_near = 0, tl_ng_fail = 0, tl_rough_brk = 0;
   long tl_straight = 0, tl_wflip = 0, tl_stopgo = 0;   // --time-log 주행 꼴: 곧게 감 걸음 · 도는 쪽 뒤집힘 · 가다가 섬
+  // --time-log 정답 충돌 (시뮬 몸통이 정답 형상 · 사람과 겹친 걸음 — 닿음 신호가 놓친 것까지): 걸음 수 · 사건 수(이어진 걸음은 하나) · 그중 사람
+  long tl_gt_steps = 0, tl_gt_ev = 0, tl_gt_ppl = 0;
+  int tl_gt_prev = 0;
   int tl_wsign = 0, tl_moving = 0;
   double tl_vsum = 0.0;
   int tl_rough_prev = -1;
@@ -103,7 +106,7 @@ int main(int argc, char** argv) {
   int tl_g1 = -1, tl_g2 = -1;   // 직전 목표 · 그 앞 목표 (칸)
   std::vector<int32_t> tl_last;  // 0.5 m 칸마다 마지막으로 지난 걸음 (−1 안 지남)
   std::string vid_log;    // --vid-log 접두: 그림용 기록 (0.5 s 마다 참 자세 · 지도 자세 · 목표 · 경로 · 명령 · 사람 → 접두.frames.tsv, 로봇 지도 0 모름 · 1 빈 · 2 막힘 → 접두.maps.bin)
-  std::string time_log;   // --time-log: 판 끝마다 아래층 걸음 분류(low_task.h kLow* 17 칸 걸음 수) · 이동 거리 · 도착 전 버린 구간 걸음·거리 · 남았던 거리 · 목적지 수 (실물 쪽 RobotEnv LowEp — 시간 손실 분해)
+  std::string time_log;   // --time-log (끝 세 칸 = 정답 충돌 걸음 · 사건 · 그중 사람 — 2026-11-25): 판 끝마다 아래층 걸음 분류(low_task.h kLow* 17 칸 걸음 수) · 이동 거리 · 도착 전 버린 구간 걸음·거리 · 남았던 거리 · 목적지 수 (실물 쪽 RobotEnv LowEp — 시간 손실 분해)
                           //   … 끝 칸들: 되돌아감 · 다시 지난 거리 · 이동 · 바뀜 까닭 3 · 목표 없음 회전 까닭 4 (대충 다 앎 기다림 · 후보 0 · 그중 곁 · 모두 실패) · 대충 다 앎 깨짐 ·
                           //   먼 되돌아감(A·B 1.5 m 넘게) · 방향 뒤집힘(옛 · 새 목표 방향 90° 넘게) — 아래 fprintf 차례 그대로
   // --lat-log: 판 끝마다 (판 · 끝 코드 · 끝 시각 · 정답 바닥 칸 수 · 덮음 지표 9 개(가는 칸, 굵은 0.5 m × 문턱 0.1/0.2/0.3/0.5, 굵은 1.0 m × 같은 문턱 — scripts/coverage.h)를
@@ -492,6 +495,12 @@ int main(int argc, char** argv) {
       cpu.step(act.data());
       cpu.get_state(st);
       cpu.get_done(dn);
+      if (!time_log.empty() && dn[0] == 0) {   // 정답 충돌 (판이 안 끝난 걸음 — 닿음 신호가 놓친 충돌. 닿음 끝 판의 충돌도 첫 걸음은 여기서 잡힘: 멈춤 신호는 두 걸음 뒤)
+        const int hit = st[0].collided != 0;
+        tl_gt_steps += hit;
+        if (hit && !tl_gt_prev) { ++tl_gt_ev; tl_gt_ppl += st[0].people.hit_person != 0; }
+        tl_gt_prev = hit;
+      }
       if (const char* nn = std::getenv("LOW_CHECK_NNEW")) {   // 걸음마다 새로 안 칸 수(prog 링) · 새 막힘(occ 링) · 몸통 v ω — 진행 없음 문턱 재기
         static FILE* nf = std::fopen(nn, "w");
         const sim::EnvState& e = st[0];
@@ -643,10 +652,12 @@ int main(int argc, char** argv) {
             std::fprintf(tf, "\t%.2f\t%d\t%.2f\t%.2f\t%d\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t", le.dist_all, abn, abd, le.left_sum, le.n_goal, cr.n_dec(), cr.n_reach(), n_sw, tl_n, tl_fast, tl_zero);
             for (int k = 0; k < sim::kLowKinds; ++k) std::fprintf(tf, "%s%ld", k ? "," : "", tl_zero_k[k]);
             if (tl_stuck_run >= 100) tl_stuck_long += tl_stuck_run;
-            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\t%ld\t%.2f\t%.2f\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%.2f\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n,
+            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\t%ld\t%.2f\t%.2f\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%.2f\t%ld\t%ld\t%ld\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n,
                          tl_plan_n ? tl_plan_ms / tl_plan_n : 0.0, tl_plan_max, tl_back, tl_spin, tl_flip, tl_revisit, tl_path, tl_sw_score, tl_sw_gone, tl_sw_renum,
-                         tl_ng_rough, tl_ng_empty, tl_ng_near, tl_ng_fail, tl_rough_brk, tl_flip_far, tl_rev, tl_straight, tl_wflip, tl_vsum, tl_stopgo);
+                         tl_ng_rough, tl_ng_empty, tl_ng_near, tl_ng_fail, tl_rough_brk, tl_flip_far, tl_rev, tl_straight, tl_wflip, tl_vsum, tl_stopgo,
+                         tl_gt_steps, tl_gt_ev, tl_gt_ppl);
             tl_straight = tl_wflip = tl_stopgo = 0; tl_wsign = 0; tl_moving = 0; tl_vsum = 0.0;
+            tl_gt_steps = tl_gt_ev = tl_gt_ppl = 0; tl_gt_prev = 0;
             tl_ng_rough = tl_ng_empty = tl_ng_near = tl_ng_fail = tl_rough_brk = 0; tl_rough_prev = -1; tl_flip_far = tl_rev = 0;
             tl_flip = tl_sw_score = tl_sw_gone = tl_sw_renum = 0; tl_revisit = tl_path = 0.0; tl_g1 = tl_g2 = -1; tl_last.clear();
             tl_n = tl_fast = tl_zero = tl_stuck_run = tl_stuck_max = tl_stuck_long = tl_plan_n = tl_back = tl_spin = 0;

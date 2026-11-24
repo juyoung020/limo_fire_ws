@@ -32,6 +32,7 @@ ros2 launch limo_fire_bringup record.launch.xml name:=MMDD_상황 [depth:=false]
 | `1116_decider_rule_2` | 11-16 | 같은 방, 현장 구성(위층 지운 옛 판 · 아래층 A* 규칙 추종기), 배터리 9.0~9.4 V(낮음). 녹화가 끊겨 메타데이터 없음·sqlite 깨짐 — `sqlite3 .recover` 로 살림. 노드 녹화 `_node.bin` | 91 s (주행 73 s) | 깊이 원본 없음(카메라 정보만) · 컬러 압축 2,747 장 · 라이다 · 오도메트리 · `/cmd_vel` · `/motor_states` — 릴리스 `bags-1116` | 구동 달리며 돌기 맞춤(fit) · 실물 방 장면 깊이 점 · 실물 궤적 따라가기 확인 |
 | `app_1120_1839` | 11-20 | 실험실, 합친 탐사 노드(`app.launch.xml`, 위층 규칙) — 라이다가 오른쪽 앞 회로 전선을 봐 47 s 동안 제자리에 섬, 발사대 단 첫날. 노드 녹화만(bag 없음, 판 9) | 47.6 s | 노드 녹화 (관측 깊이 64 × 40 · 라이다 · 오도메트리 · 명령) | 깊이 카메라 숙임 맞춤(fit, `low_explore_replay --floor-fit`) |
 | `app_1120_1831` · `app_1120_1842` | 11-20 | 같은 날 같은 방, 라이다 자기 거름(전선) 고친 뒤. 1842 는 제자리 회전 → '대충 다 앎' 끝 판 2 개 (README "깊이 카메라 숙임") | 1.1 · 12.6 s | 노드 녹화만 | 숙임 확인(validate) · 제자리 회전 원인 분석 (reports real_spin) |
+| `1124_real/1124_explore_spin3` · `spin3x` | 11-24 | 실험실(바닥 전선), 합친 탐사 노드 빌드 d6e4321f — 지역 계획기가 ω 3.1 rad/s 까지 낸 첫 bag. 주행 45.2 ~ 110.6 s (깊이 닿음 헛멈춤으로 끝), 배터리 전압 안 담김 | 162 s · 134 s | spin3: 라이다 · `/cmd_vel` · `/odom` · IMU · TF · `/map` · 컬러 압축 (깊이 원본 없음). spin3x: `/explore/*` (상태 · 후보 · 경로 · cmd_debug · lp_traj) | 구동 돌 때 맞춤(fit — 바퀴 한도 · 미끄러짐), 헛멈춤 · 주행 꼴 분석 (reports explore_real_1124 · explore_fable_1125) |
 
 지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도).
 
