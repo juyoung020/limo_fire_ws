@@ -438,6 +438,7 @@ class ExplorerNode : public rclcpp::Node {
     else if (dry_run_) why = "dry run (/cmd_vel 안 냄)";
     else if (require_rc_ && !rc_auto_now()) why = "리모컨이 오토(SWB 위)가 아님";
     if (why) {
+      nav_last_why_ = why;   // "○○ 로 가"(rule_goto)가 거절 답에 붙임
       RCLCPP_WARN(get_logger(), "주행 목표 (%.2f, %.2f) 거절: %s", g.pose.pose.position.x, g.pose.pose.position.y, why);
       return rclcpp_action::GoalResponse::REJECT;
     }
@@ -742,6 +743,7 @@ class ExplorerNode : public rclcpp::Node {
   void rule_goto(const std::string& text) {
     if (text.empty()) {
       if (rule_gh_) self_nav_->async_cancel_goal(rule_gh_);
+      ++rule_seq_;   // 취소한 지시의 끝("멈춤: …")은 로그에만 — 마지막 글은 "지시 지움"
       say_goto("지시 지움");
       return;
     }
@@ -771,6 +773,9 @@ class ExplorerNode : public rclcpp::Node {
     const auto spot = limo_fire_explore::stand_spot(map_->data.data(), (int)mi.width, (int)mi.height, mi.resolution, mi.origin.position.x, mi.origin.position.y,
                                                     robot->first, robot->second, o.x, o.y, stand_);
     if (!spot) { say_goto("못 감: " + o.id + " 둘레에 설 자리가 없음 (지도에서 이어진 빈 칸 없음)"); return; }
+    // 주행 목표 서버(on_nav_goal)가 거절할 까닭은 미리 그 까닭 그대로 알림 (거절 답에는 까닭이 없음)
+    if (dry_run_) { say_goto("못 감: dry run (/cmd_vel 안 냄) — " + o.id); return; }
+    if (require_rc_ && !rc_auto_now()) { say_goto("못 감: 리모컨이 오토(SWB 위)가 아님 — " + o.id + " · " + rc_info()); return; }
     Nav::Goal g;
     g.pose.header.frame_id = map_frame_;
     g.pose.header.stamp = now();
@@ -780,13 +785,20 @@ class ExplorerNode : public rclcpp::Node {
     g.pose.pose.orientation.z = std::sin(yaw / 2);
     g.pose.pose.orientation.w = std::cos(yaw / 2);
     const std::string label = o.id;
+    // 지시 번호: 새 지시가 들어와 밀려난 앞 지시의 끝("못 감: … 새 주행 목표가 들어옴")이 새 지시의 "가는 중" 을 덮지 않게
+    const uint64_t seq = ++rule_seq_;
     rclcpp_action::Client<Nav>::SendGoalOptions so;
-    so.goal_response_callback = [this, label](const rclcpp_action::ClientGoalHandle<Nav>::SharedPtr& gh) {
-      if (!gh) say_goto("못 감: 주행 목표를 거절함 (리모컨 오토 · dry run 확인) — " + label);
+    so.goal_response_callback = [this, label, seq](const rclcpp_action::ClientGoalHandle<Nav>::SharedPtr& gh) {
+      if (seq != rule_seq_) return;   // 그 사이 새 지시 — 그쪽 답이 따로 옴
+      if (!gh) say_goto("못 감: 주행 목표를 거절함 — " + label + " (" + nav_last_why_ + ")");
       rule_gh_ = gh;
     };
-    so.result_callback = [this, label](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
+    so.result_callback = [this, label, seq](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
       if (rule_gh_ && rule_gh_->get_goal_id() == r.goal_id) rule_gh_.reset();
+      if (seq != rule_seq_) {   // 새 지시로 바뀐 앞 지시: 로그에만
+        RCLCPP_INFO(get_logger(), "앞 지시 %s 끝 (새 지시로 바뀜)", label.c_str());
+        return;
+      }
       if (r.code == rclcpp_action::ResultCode::SUCCEEDED) say_goto("도착: " + label + " 앞");
       else if (r.code == rclcpp_action::ResultCode::CANCELED) say_goto("멈춤: " + label + " 로 가기 취소");
       else say_goto("못 감: " + label + " — " + nav_last_why_);
@@ -1902,9 +1914,10 @@ class ExplorerNode : public rclcpp::Node {
   std::vector<std::string> goal_classes_;   // "○○ 로 가": 탐지기 클래스 목록 (class_files)
   std::vector<std::pair<std::string, std::string>> goal_words_;   // "○○ 로 가": 클래스 낱말 (goal_class_words)
   limo_fire_explore::StandCfg stand_;
-  std::string nav_last_why_;   // 마지막 주행 목표가 끝난 까닭 (goal_status 글)
+  std::string nav_last_why_;   // 마지막 주행 목표가 끝나거나 거절된 까닭 (goal_status 글)
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr self_nav_;
   rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr rule_gh_;
+  uint64_t rule_seq_ = 0;   // "○○ 로 가" 지시 번호 (가장 최근 지시의 답만 goal_status 에)
   bool debug_ = false;
   fu::Work fwork_;        // Ctl::decide 자리 (후보 모드에선 안 씀)
   double pitch_check_deg_ = 1.0, pitch_check_s_ = 5.0;   // 깊이 카메라 숙임 점검 (check_pitch)

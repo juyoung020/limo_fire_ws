@@ -49,6 +49,9 @@ pub struct App {
     pub(crate) robot_tex: HashMap<(usize, usize), (TextureHandle, u64)>,
     pub(crate) icon_tex: HashMap<String, Option<TextureHandle>>,
     pub(crate) selected_obj: Option<String>,
+    /// 물체 목록에 보인 줄 순서 (물체 id) · 지난 장에 마우스가 목록 위에 있었나 (있으면 순서 고정)
+    obj_order: Vec<String>,
+    obj_hot: bool,
     browser_open: bool,
     left_open: bool,
     toast: Option<(String, Instant)>,
@@ -73,6 +76,8 @@ impl App {
             robot_tex: HashMap::new(),
             icon_tex: HashMap::new(),
             selected_obj: None,
+            obj_order: Vec::new(),
+            obj_hot: false,
             browser_open: false,
             left_open: true,
             toast: None,
@@ -899,74 +904,170 @@ impl App {
     fn objects_panel(&mut self, ui: &mut egui::Ui) {
         Self::title(ui, "찾은 물체");
         let Some(idx) = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Objects) else { return };
-        let (objs, frame, robot, goal_status) = {
+        let (objs, frame, robot, ex) = {
             let sc = self.scene.lock().unwrap();
             let robot = sc.tf.lookup(&self.cfg.fixed_frame, &self.cfg.view.target_frame, 0).map(|f| [f.t[0], f.t[1]]);
             let (o, fr) = match &sc.data[idx] {
                 Data::Objects(d) => (d.objects.clone(), d.frame.clone()),
                 _ => (Vec::new(), String::new()),
             };
-            (o, fr, robot, sc.explore.goal_status.clone())
+            (o, fr, robot, sc.explore.clone())
         };
+        let oc = self.cfg.panels.objects.clone();
+        // 리모컨이 오토가 아니면 탐사 노드가 주행 목표를 거절함 — 누르기 전에 까닭을 보임 (/rc_state 가 한 번도 안 왔으면 = 시뮬, 안 보임)
+        let rc_why = rc_block_reason(ex.rc.map(|(t, a)| (t.elapsed().as_secs_f64(), a)), oc.rc_timeout_s);
+        if let Some(w) = rc_why {
+            ui.label(RichText::new(format!("가기 안 됨: {w}")).font(font(13.0, true)).color(theme::WARN));
+        }
         if objs.is_empty() {
             ui.label(RichText::new("아직 없음 — 탐사하며 불·소화기·사람을 찾으면 여기와 지도에 나옴").color(theme::MUTED));
-            return;
-        }
-        let to_fixed = self.scene.lock().unwrap().tf.lookup(&self.cfg.fixed_frame, if frame.is_empty() { &self.cfg.fixed_frame } else { &frame }, 0);
-        let mut rows: Vec<(f64, ObjectEntry, [f64; 3])> = objs
-            .into_iter()
-            .map(|e| {
-                let p = to_fixed.map(|f| f.apply(e.pos)).unwrap_or(e.pos);
-                let d = robot.map(|r| ((p[0] - r[0]).powi(2) + (p[1] - r[1]).powi(2)).sqrt()).unwrap_or(f64::MAX);
-                (d, e, p)
-            })
-            .collect();
-        rows.sort_by(|a, b| (a.1.class != "fire").cmp(&(b.1.class != "fire")).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
-        egui::ScrollArea::vertical().max_height(260.0).show(ui, |ui| {
-            for (d, e, p) in rows {
-                ui.horizontal(|ui| {
-                    let (icon, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
-                    for s in theme::sign_shapes(&e.class, icon.center(), 20.0) {
-                        ui.painter().add(s);
+        } else {
+            let to_fixed = self.scene.lock().unwrap().tf.lookup(&self.cfg.fixed_frame, if frame.is_empty() { &self.cfg.fixed_frame } else { &frame }, 0);
+            let mut rows: Vec<(f64, ObjectEntry, [f64; 3])> = objs
+                .into_iter()
+                .map(|e| {
+                    let p = to_fixed.map(|f| f.apply(e.pos)).unwrap_or(e.pos);
+                    let d = robot.map(|r| ((p[0] - r[0]).powi(2) + (p[1] - r[1]).powi(2)).sqrt()).unwrap_or(f64::MAX);
+                    (d, e, p)
+                })
+                .collect();
+            rows.sort_by(|a, b| (a.1.class != "fire").cmp(&(b.1.class != "fire")).then(a.0.partial_cmp(&b.0).unwrap_or(std::cmp::Ordering::Equal)));
+            // 마우스가 목록 위에 있는 동안은 줄 순서를 고정 (로봇이 움직여 거리 순서가 바뀌어도 누르려던 줄이 밀려나지 않게)
+            let sorted: Vec<String> = rows.iter().map(|r| r.1.id.clone()).collect();
+            self.obj_order = keep_order(&self.obj_order, &sorted, self.obj_hot);
+            let by_id: HashMap<String, (f64, ObjectEntry, [f64; 3])> = rows.into_iter().map(|r| (r.1.id.clone(), r)).collect();
+            // 높이: 아래 진행 글 자리만 남기고 다 씀 (260 px 로 잘라 아래 줄이 숨던 것) · 끌어 옮기기 끔 (누른 채 조금 움직이면 누름이 사라짐) · 막대 늘 보임
+            let h = (ui.available_height() - 150.0).max(180.0);
+            let bar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin + 4.0;
+            let order = self.obj_order.clone();
+            let out = egui::ScrollArea::vertical()
+                .id_source("objects")
+                .max_height(h)
+                .drag_to_scroll(false)
+                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
+                .show(ui, |ui| {
+                    for id in &order {
+                        let Some((d, e, p)) = by_id.get(id).cloned() else { continue };
+                        // 줄 위젯 id = 물체 id (자리 번호가 아님): 누르는 사이 순서가 바뀌어도 다른 물체로 가지 않음
+                        ui.push_id(&e.id, |ui| self.object_row(ui, d, &e, p, &oc, rc_why, bar));
                     }
-                    let sel = self.selected_obj.as_deref() == Some(e.id.as_str());
-                    let name = theme::object_name(&e.id, &e.class);
-                    let dist = if d < f64::MAX { format!("{d:.1} m") } else { "—".into() };
-                    if ui.selectable_label(sel, RichText::new(format!("{name}   {dist}")).font(font(14.0, true))).on_hover_text(format!("{} · 신뢰도 {:.2} · {:.0} s 전에 봄", e.id, e.score, e.seen_ago_s)).clicked() {
-                        self.selected_obj = Some(e.id.clone());
-                        self.follow = false;
-                        self.center = [p[0], p[1]];
-                        self.offset = [0.0, 0.0];
-                    }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        let text = self.cfg.panels.objects.goal_text.replace("{label}", &e.id).replace("{class}", &e.class);
-                        if small_btn(ui, "가기", true).on_hover_text("그 물체 앞까지 감 (탐사가 꺼져 있어도 바로 출발, 닿으면 멈춤)").clicked() {
-                            self.selected_obj = Some(e.id.clone());
-                            let _ = self.tx.send(Cmd::ExploreGoal(text));
-                            self.say(format!("{name} 로 가라고 보냄"));
-                        }
-                    });
                 });
-            }
-        });
-        // 가기 진행 (/explore/goal_status): 가는 중 · 도착 · 못 감 까닭
-        if !goal_status.is_empty() {
-            let col = if goal_status.starts_with("도착") {
-                theme::OK
-            } else if goal_status.starts_with("못 감") {
-                theme::WARN
-            } else if goal_status.starts_with("가는 중") {
-                theme::INK
-            } else {
-                theme::MUTED
-            };
+            self.obj_hot = ui.rect_contains_pointer(out.inner_rect);
+        }
+        // 가기 진행: 보냄 → 탐사 노드 답(/explore/goal_status: 가는 중 · 도착 · 못 감 까닭) 또는 응답 없음
+        let now = Instant::now();
+        let sent = ex.goal_sent.as_ref().map(|s| (now.duration_since(s.at).as_secs_f64(), s.text.as_str(), s.subscribers, s.status_n));
+        if let Some((text, tone)) = goto_line(sent, ex.goal_status_n, &ex.goal_status, oc.reply_timeout_s) {
             ui.add_space(4.0);
-            ui.label(RichText::new(&goal_status).font(font(13.0, true)).color(col));
-            if goal_status.starts_with("가는 중") && small_btn(ui, "■ 가기 멈춤", true).clicked() {
+            let col = match tone {
+                GotoTone::Ok => theme::OK,
+                GotoTone::Warn => theme::WARN,
+                GotoTone::Ink => theme::INK,
+                GotoTone::Muted => theme::MUTED,
+            };
+            ui.label(RichText::new(text).font(font(13.0, true)).color(col));
+            if sent.is_some_and(|s| s.0 < oc.reply_timeout_s + 0.5) {
+                ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); // "응답 없음" 으로 넘어가는 때를 그림
+            }
+            if tone == GotoTone::Ink && ex.goal_status.starts_with("가는 중") && small_btn(ui, "■ 가기 멈춤", true).clicked() {
                 let _ = self.tx.send(Cmd::ExploreGoal(String::new()));
             }
         }
     }
+
+    /// 물체 목록 한 줄: 모양 · 이름 거리(누르면 지도에서 보기) · 가기 (누르는 순간 보냄)
+    #[allow(clippy::too_many_arguments)]
+    fn object_row(&mut self, ui: &mut egui::Ui, d: f64, e: &ObjectEntry, p: [f64; 3], oc: &crate::config::ObjectsPanelCfg, rc_why: Option<&str>, bar: f32) {
+        ui.horizontal(|ui| {
+            let (icon, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
+            for s in theme::sign_shapes(&e.class, icon.center(), 20.0) {
+                ui.painter().add(s);
+            }
+            let sel = self.selected_obj.as_deref() == Some(e.id.as_str());
+            let name = theme::object_name(&e.id, &e.class);
+            let dist = if d < f64::MAX { format!("{d:.1} m") } else { "—".into() };
+            if ui.selectable_label(sel, RichText::new(format!("{name}   {dist}")).font(font(14.0, true))).on_hover_text(format!("{} · 신뢰도 {:.2} · {:.0} s 전에 봄", e.id, e.score, e.seen_ago_s)).clicked() {
+                self.selected_obj = Some(e.id.clone());
+                self.follow = false;
+                self.center = [p[0], p[1]];
+                self.offset = [0.0, 0.0];
+            }
+            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                ui.add_space(bar); // 떠 있는 스크롤 막대가 단추 오른쪽 끝을 덮어 누름을 가져가지 않게
+                let tip = match rc_why {
+                    Some(w) => format!("그 물체 앞까지 감 — 지금은 {w} 라서 탐사 노드가 거절함"),
+                    None => "그 물체 앞까지 감 (탐사가 꺼져 있어도 바로 출발, 닿으면 멈춤)".into(),
+                };
+                let r = small_btn(ui, "가기", true).on_hover_text(tip);
+                // 떼는 때가 아니라 누르는 순간 보냄: egui 클릭은 0.8 s 넘게 누르거나 6 px 넘게 움직이면 사라짐 (터치·느린 손)
+                if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                    let text = oc.goal_text.replace("{label}", &e.id).replace("{class}", &e.class);
+                    self.selected_obj = Some(e.id.clone());
+                    let _ = self.tx.send(Cmd::ExploreGoal(text));
+                    self.say(format!("{name} 로 가라고 보냄"));
+                }
+            });
+        });
+    }
+}
+
+/// 물체 목록 줄 순서: 고정 중이면 앞 순서를 지키고(없어진 것만 빼고 새 것은 뒤에), 아니면 새로 정렬한 순서
+pub(crate) fn keep_order(prev: &[String], sorted: &[String], frozen: bool) -> Vec<String> {
+    if !frozen {
+        return sorted.to_vec();
+    }
+    let mut out: Vec<String> = prev.iter().filter(|id| sorted.contains(id)).cloned().collect();
+    for id in sorted {
+        if !out.contains(id) {
+            out.push(id.clone());
+        }
+    }
+    out
+}
+
+/// 리모컨 때문에 가기가 안 되는 까닭. rc = (마지막으로 받은 뒤 초, 오토인지), 한 번도 안 왔으면 None (시뮬 — 까닭 없음)
+pub(crate) fn rc_block_reason(rc: Option<(f64, bool)>, timeout_s: f64) -> Option<&'static str> {
+    match rc {
+        Some((age, _)) if age > timeout_s => Some("리모컨 상태(/rc_state)가 안 옴 — 리모컨이 켜져 있나"),
+        Some((_, false)) => Some("리모컨이 오토가 아님 (SWB 를 위로)"),
+        _ => None,
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum GotoTone {
+    Ok,
+    Warn,
+    Ink,
+    Muted,
+}
+
+/// 가기 진행 한 줄. sent = (낸 뒤 초, 지시 글, 받는 노드 수, 낸 때 답 횟수), n = 지금까지 답 횟수, status = 마지막 답
+pub(crate) fn goto_line(sent: Option<(f64, &str, Option<usize>, u64)>, n: u64, status: &str, timeout_s: f64) -> Option<(String, GotoTone)> {
+    if let Some((age, text, subs, n0)) = sent {
+        if n <= n0 {
+            if subs == Some(0) {
+                return Some((format!("보냄 '{text}' — 받는 탐사 노드가 없음 (/explore/goal 구독 0)"), GotoTone::Warn));
+            }
+            if age < timeout_s {
+                return Some((format!("보냄 '{text}' → 탐사 노드 답 기다리는 중…"), GotoTone::Muted));
+            }
+            return Some((format!("탐사 노드 응답 없음 ({timeout_s:.0} s 넘게) — '{text}'"), GotoTone::Warn));
+        }
+    }
+    if n == 0 || status.is_empty() {
+        return None;
+    }
+    let tone = if status.starts_with("도착") {
+        GotoTone::Ok
+    } else if status.starts_with("못 감") {
+        GotoTone::Warn
+    } else if status.starts_with("가는 중") {
+        GotoTone::Ink
+    } else {
+        GotoTone::Muted
+    };
+    Some((status.to_string(), tone))
 }
 
 // ---------------------------------------------------------------- 가운데 지도
@@ -1414,5 +1515,46 @@ fn json_tree(ui: &mut egui::Ui, key: &str, v: &serde_json::Value, depth: usize) 
         other => {
             ui.label(format!("{key}: {other}"));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn ids(v: &[&str]) -> Vec<String> {
+        v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn order_frozen_keeps_rows_and_appends_new() {
+        let prev = ids(&["fire-1", "fire_extinguisher-3", "door-6"]);
+        // 로봇이 움직여 거리 순서가 바뀌고 door-6 이 빠지고 person-2 가 새로 생김
+        let sorted = ids(&["fire-1", "person-2", "fire_extinguisher-3"]);
+        assert_eq!(keep_order(&prev, &sorted, true), ids(&["fire-1", "fire_extinguisher-3", "person-2"]));
+        assert_eq!(keep_order(&prev, &sorted, false), sorted);
+    }
+
+    #[test]
+    fn rc_reason_only_when_rc_seen() {
+        assert_eq!(rc_block_reason(None, 0.5), None); // 시뮬: /rc_state 없음
+        assert_eq!(rc_block_reason(Some((0.1, true)), 0.5), None);
+        assert!(rc_block_reason(Some((0.1, false)), 0.5).unwrap().contains("오토가 아님"));
+        assert!(rc_block_reason(Some((2.0, true)), 0.5).unwrap().contains("안 옴"));
+    }
+
+    #[test]
+    fn goto_line_waits_then_reports_no_reply() {
+        let t = "fire-1 로 가";
+        let (s, tone) = goto_line(Some((0.5, t, Some(1), 3)), 3, "가는 중: person-13 (이름) 앞", 3.0).unwrap();
+        assert!(s.contains("기다리는 중") && tone == GotoTone::Muted, "{s}");
+        let (s, tone) = goto_line(Some((3.5, t, Some(1), 3)), 3, "가는 중: person-13 (이름) 앞", 3.0).unwrap();
+        assert!(s.contains("응답 없음") && tone == GotoTone::Warn, "{s}");
+        let (s, _) = goto_line(Some((0.1, t, Some(0), 3)), 3, "", 3.0).unwrap();
+        assert!(s.contains("구독 0"), "{s}");
+        // 답이 오면 (같은 글이 다시 와도 횟수로 앎) 탐사 노드 답을 그대로
+        let (s, tone) = goto_line(Some((0.5, t, Some(1), 3)), 4, "못 감: fire-1 — 리모컨이 오토가 아님", 3.0).unwrap();
+        assert!(s.starts_with("못 감") && tone == GotoTone::Warn);
+        assert_eq!(goto_line(None, 0, "", 3.0), None);
     }
 }

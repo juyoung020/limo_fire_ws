@@ -113,6 +113,14 @@ pub struct ObjectsPanelCfg {
     pub goal_status_topic: String,
     /// 지시 글 틀: {label} = 물체 이름(예: fire-1), {class} = 클래스
     pub goal_text: String,
+    /// 이 시간(초) 안에 goal_status 가 안 오면 "탐사 노드 응답 없음"
+    pub reply_timeout_s: f64,
+    /// 리모컨 상태 (sensor_msgs/Joy) — 탐사 노드(explorer.yaml rc_*)와 같은 값. 오토가 아니면 "가기" 옆에 까닭을 미리 보임
+    pub rc_topic: String,
+    pub rc_button: usize,
+    pub rc_auto_value: i32,
+    /// 이만큼 안 오면 오토 아님으로 봄 (초)
+    pub rc_timeout_s: f64,
 }
 
 #[derive(Debug, Clone, Deserialize)]

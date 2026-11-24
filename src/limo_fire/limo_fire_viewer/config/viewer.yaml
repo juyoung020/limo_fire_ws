@@ -60,6 +60,13 @@ panels:
     goal_topic: /explore/goal              # std_msgs/String 지시 글 — 탐사 노드가 그 물체 앞까지 감 (limo_fire_explore README)
     goal_status_topic: /explore/goal_status
     goal_text: "{label} 로 가"            # {label} = 물체 이름(fire-1), {class} = 클래스
+    reply_timeout_s: 3.0                  # "가기" 뒤 이 안에 goal_status 가 안 오면 "탐사 노드 응답 없음" (탐사 노드는 받자마자 답함)
+    # 리모컨 SWB — limo_fire_explore config/explorer.yaml 의 rc_topic · rc_button · rc_auto_value · rc_timeout 과 같게.
+    # 오토가 아니면 탐사 노드가 주행 목표를 거절하므로 "가기" 위에 미리 까닭을 보임 (한 번도 안 오면 = 시뮬, 안 보임)
+    rc_topic: /rc_state
+    rc_button: 1
+    rc_auto_value: 2
+    rc_timeout_s: 0.5
   map_reset:                # 지도 초기화 (limo_fire_navigation map_reset — 지도 만들기 slam:=true 일 때만 단추가 보임)
     reset: /map_reset/reset
     epoch: /map_reset/epoch   # 값이 바뀌면 이 화면의 지도·경로·물체·순찰점 그림을 비움

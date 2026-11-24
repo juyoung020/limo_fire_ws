@@ -536,7 +536,17 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
     sub!(RString, format!("{ns}/state"), latched(), |sc, m| { sc.explore.state = m.data; });
     sub!(RBool, format!("{ns}/done"), latched(), |sc, m| { sc.explore.done = m.data; });
     sub!(RString, format!("{ns}/status"), QosProfile::default().keep_last(10), |sc, m| { sc.explore.status = m.data; });
-    sub!(RString, pc.objects.goal_status_topic, latched(), |sc, m| { sc.explore.goal_status = m.data; });
+    sub!(RString, pc.objects.goal_status_topic, latched(), |sc, m| {
+        sc.explore.goal_status = m.data;
+        sc.explore.goal_status_n += 1;
+    });
+    {
+        // 리모컨 SWB (탐사 노드 rc_qos 와 같이 best effort) — "가기" 전에 오토가 아니면 까닭을 미리 보임
+        let (b, auto) = (pc.objects.rc_button, pc.objects.rc_auto_value);
+        sub!(r2r::sensor_msgs::msg::Joy, pc.objects.rc_topic, QosProfile::default().keep_last(5).best_effort().volatile(), |sc, m| {
+            sc.explore.rc = Some((Instant::now(), m.buttons.get(b).copied() == Some(auto)));
+        });
+    }
     sub!(r2r::limo_fire_msgs::msg::SmokeStatus, pc.smoke.status, latched(), |sc, m| {
         if sc.smoke.known && sc.smoke.active != m.active {
             sc.smoke.sigma_xy = -1.0;
@@ -703,8 +713,21 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                     if !text.is_empty() {
                         quiet(Driver::Goto, &scene, &cl, &sp, &node, nav_cancel_ok, cp_stop_ok, &pub_instr);
                     }
-                    if let Ok(pb) = &pub_instr {
-                        let _ = pb.publish(&r2r::std_msgs::msg::String { data: text });
+                    // 낸 때·받는 노드 수·그때의 답 횟수를 남김 → 물체 목록 칸이 "보냄 → 탐사 노드 답 / 응답 없음" 을 보임
+                    let mut sc = scene.lock().unwrap();
+                    match &pub_instr {
+                        Ok(pb) => {
+                            let subscribers = pb.get_inter_process_subscription_count().ok();
+                            match pb.publish(&r2r::std_msgs::msg::String { data: text.clone() }) {
+                                Ok(()) if !text.is_empty() => {
+                                    let status_n = sc.explore.goal_status_n;
+                                    sc.explore.goal_sent = Some(GoalSent { at: Instant::now(), text, subscribers, status_n });
+                                }
+                                Ok(()) => sc.explore.goal_sent = None,
+                                Err(e) => sc.push_log(format!("{} 발행 실패: {e}", pc.objects.goal_topic)),
+                            }
+                        }
+                        Err(e) => sc.push_log(format!("{} 발행자 없음: {e}", pc.objects.goal_topic)),
                     }
                 }
                 Cmd::ExploreToggle => {

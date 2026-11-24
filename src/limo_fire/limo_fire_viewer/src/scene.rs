@@ -236,6 +236,23 @@ pub struct ExploreState {
     pub error: String,
     /// /explore/goal_status — 지시("그리로 가") 진행 한 줄
     pub goal_status: String,
+    /// goal_status 를 받은 횟수 (같은 글이 다시 와도 답이 온 것을 알게)
+    pub goal_status_n: u64,
+    /// 마지막으로 /explore/goal 에 실제로 낸 지시 (물체 목록 "가기")
+    pub goal_sent: Option<GoalSent>,
+    /// /rc_state (리모컨 SWB): 마지막으로 받은 때 · 오토인지. 한 번도 안 왔으면 None (시뮬)
+    pub rc: Option<(Instant, bool)>,
+}
+
+/// 물체 목록 "가기" 한 번: 뷰어가 /explore/goal 에 낸 때와 그때의 답 횟수 — 탐사 노드가 답했는지 가린다
+#[derive(Clone, Debug)]
+pub struct GoalSent {
+    pub at: Instant,
+    pub text: String,
+    /// 낸 순간 /explore/goal 을 받는 다른 프로세스 수 (0 이면 탐사 노드가 없음)
+    pub subscribers: Option<usize>,
+    /// 낸 순간의 goal_status_n — 이보다 커지면 탐사 노드가 답함
+    pub status_n: u64,
 }
 
 impl ExploreState {
