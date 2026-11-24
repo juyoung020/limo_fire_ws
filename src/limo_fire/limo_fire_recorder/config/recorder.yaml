@@ -1,0 +1,59 @@
+# 녹화 노드 (limo_fire_recorder /recorder) — 뷰어 위 띠 "⏺ 녹화" 단추로 시작·멈춤. 토픽은 이름 그대로 (정규식 안 씀: Humble 에서 -e 정규식 + 토픽 목록이 빈 녹화가 됐음)
+# 묶음을 바꾸려면 topics 에 줄만 더하거나 지운다. 없는 토픽(안 띄운 노드)은 빠진 채 녹화되고 상태의 missing_topics 에 나온다.
+recorder:
+  ros__parameters:
+    dir: ~/limo_bags            # 이름은 <dir>/MMDD_HHMM_<모드> (같은 이름이 있으면 _2, _3 …)
+    storage: sqlite3            # sqlite3(.db3 — 분석 도구가 읽음) · mcap (녹화 CPU 적음, 로봇에 ros-humble-rosbag2-storage-mcap 필요 — record.launch.xml 주석)
+    min_free_gb: 3.0            # 남은 디스크가 이보다 적으면 시작 안 함·녹화 중이면 자동 멈춤
+    max_size_gb: 10.0           # 한 녹화가 이만큼 크면 자동 멈춤 (0 = 한도 없음). 깊이 원본 켜면 초당 약 15 MB (record.launch.xml 주석)
+    max_cache_mb: 0.0           # 녹화기 메모리 캐시. 0 = 받는 대로 바로 씀 → 파일 크기가 바로 늘어 "메시지가 오나" 를 크기로 봄 (캐시가 있으면 찰 때까지 크기가 안 늚. ros2 bag 기본 100 MiB)
+    grace_s: 3.0                # 시작 뒤 이 초까지는 구독 0·크기 안 늘어남을 경고하지 않음 (토픽 찾기 0.1 s 마다)
+    stall_s: 10.0               # 녹화 크기가 이 초 넘게 안 늘면 경고 (/tf·/scan 만 와도 1 s 안에 늚)
+    status_period_s: 1.0        # ~/status 내는 간격
+    depth: false                # 깊이 원본도 담기 (초당 약 15 MB — 오래 달릴 때는 끔)
+    depth_topics: [/camera/depth/camera_info, /camera/depth/image_raw]
+    topics:
+      # 센서·주행
+      - /scan
+      - /imu
+      - /odom
+      - /odometry/filtered
+      - /rc_state
+      - /cmd_vel
+      - /tf
+      - /tf_static
+      - /map
+      - /camera/color/camera_info
+      - /camera/color/image_raw/compressed
+      - /ultrasonic/front_left
+      - /ultrasonic/front_right
+      - /local_costmap/costmap
+      # 탐사 (limo_fire_explore)
+      - /explore/candidates
+      - /explore/candidates_text
+      - /explore/cmd_debug
+      - /explore/done
+      - /explore/footprint
+      - /explore/goal
+      - /explore/goal_marker
+      - /explore/goal_status
+      - /explore/lp_traj
+      - /explore/people
+      - /explore/plan_map
+      - /explore/plan_path
+      - /explore/state
+      - /explore/status
+      # 지도 초기화 · 물체 지도
+      - /map_reset/epoch
+      - /map_reset/status
+      - /perception/objects
+      # 연기 모드
+      - /smoke_mode/status
+      # 발사대 (ESP32 다리 레버 상태 · 조준 노드 상태·점검·후보 · 불 관측)
+      - /launcher/state
+      - /launcher/status
+      - /launcher/approach_aim/state
+      - /launcher/approach_aim/status
+      - /launcher/approach_aim/metrics
+      - /launcher/approach_aim/candidates
+      - /fire/observations

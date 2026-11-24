@@ -32,6 +32,8 @@ pub enum Cmd {
     ExploreGoal(String),
     /// 지도 초기화 — 바퀴를 모는 것을 다 멈춘 뒤 /map_reset/reset
     MapReset,
+    /// 녹화 시작(true, 이름 끝 말)·멈춤(false) — /recorder/record
+    Record(bool, String),
 
     /// 토픽 보기 칸 열기·닫기 (열려 있을 때만 목록을 읽음)
     BrowserOpen(bool),
@@ -445,6 +447,7 @@ struct Clients {
     cp_stop: r2r::Client<Trigger>,
     cp_start: r2r::Client<Trigger>,
     map_reset: r2r::Client<Trigger>,
+    recorder: r2r::Client<r2r::limo_fire_msgs::srv::Record::Service>,
     nav_cancel: r2r::Client<r2r::action_msgs::srv::CancelGoal::Service>,
     /// 연기 모드 노드가 저장 때 부르는 Nav2 map_saver — 떠 있는지만 봄
     map_saver: r2r::Client<r2r::nav2_msgs::srv::SaveMap::Service>,
@@ -607,6 +610,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         });
     }
     sub!(RString, pc.map_reset.status, latched(), |sc, m| { sc.map_reset.status = m.data; });
+    sub!(r2r::limo_fire_msgs::msg::RecorderStatus, pc.recorder.status, latched(), |sc, m| { sc.recorder.status = Some((Instant::now(), m)); });
     sub!(RString, pc.launcher.state, latched(), |sc, m| { sc.launcher.lever_state = m.data; });
     sub!(RString, pc.launcher.status, latched(), |sc, m| { sc.launcher.lever_status = m.data; });
     sub!(RString, format!("{aim}/state"), latched(), |sc, m| {
@@ -635,6 +639,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             cp_stop: node.create_client::<Trigger>(&pc.patrol.stop, svc.clone())?,
             cp_start: node.create_client::<Trigger>(&pc.patrol.start, svc.clone())?,
             map_reset: node.create_client::<Trigger>(&pc.map_reset.reset, svc.clone())?,
+            recorder: node.create_client::<r2r::limo_fire_msgs::srv::Record::Service>(&pc.recorder.record, svc.clone())?,
             nav_cancel: node.create_client::<r2r::action_msgs::srv::CancelGoal::Service>(&cfg.tools.nav_cancel_service, svc.clone())?,
             map_saver: node.create_client::<r2r::nav2_msgs::srv::SaveMap::Service>(&pc.smoke.map_saver, svc.clone())?,
         })
@@ -646,7 +651,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             return;
         }
     };
-    let mut av: Vec<Avail> = (0..12).map(|_| Avail::new()).collect();
+    let mut av: Vec<Avail> = (0..13).map(|_| Avail::new()).collect();
 
     // ---- 도구 (RViz Publish Point · 2D Pose Estimate · 2D Goal Pose 와 같은 토픽) ----
     let tq = QosProfile::default().keep_last(5).reliable().volatile();
@@ -859,6 +864,25 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                         }
                     });
                 }
+                Cmd::Record(start, label) => {
+                    {
+                        let mut sc = scene.lock().unwrap();
+                        if !sc.recorder.ready {
+                            sc.recorder.error = format!("{} 서비스 없음 — 녹화 노드(limo_fire_recorder)가 안 떠 있음", pc.recorder.record);
+                            continue;
+                        }
+                        sc.recorder.pending = Some(Instant::now());
+                        sc.recorder.error.clear();
+                    }
+                    request(&sp, &cl.recorder, &r2r::limo_fire_msgs::srv::Record::Request { start, label }, &scene, |sc, r| {
+                        sc.recorder.pending = None;
+                        match r {
+                            Ok(r) if r.success => {}
+                            Ok(r) => sc.recorder.error = format!("녹화 거절: {}", r.message),
+                            Err(e) => sc.recorder.error = format!("녹화 요청 실패: {e}"),
+                        }
+                    });
+                }
                 Cmd::PatrolUndo | Cmd::PatrolClear => {
                     let (c, name) = if matches!(cmd, Cmd::PatrolUndo) { (&cl.undo, &pc.patrol.undo) } else { (&cl.clear, &pc.patrol.clear) };
                     {
@@ -969,6 +993,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                 av[9].poll(&cl.cp_stop, &sp),
                 av[10].poll(&cl.cp_start, &sp),
                 av[11].poll(&cl.map_reset, &sp),
+                av[12].poll(&cl.recorder, &sp),
             ];
             let now_ns = node.get_ros_clock().lock().unwrap().get_now().unwrap_or_default().as_nanos() as i64;
             let mut sc = scene.lock().unwrap();
@@ -984,6 +1009,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             cp_stop_ok = r[9];
             sc.patrol.cp_start_ready = r[10];
             sc.map_reset.ready = r[11];
+            sc.recorder.ready = r[12];
             sc.ros_now_ns = now_ns;
             repaint(); // 서비스가 뜨고 짐·답 없음 같은 패널 글 (0.5 s 마다)
             // 답이 안 오는 요청은 버튼을 다시 살리고 알린다 (RViz 패널은 영영 기다림)
@@ -1004,6 +1030,10 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             if st.map_reset.pending.map(|t| t.elapsed().as_secs_f64() > pc.map_reset.timeout_s).unwrap_or(false) {
                 st.map_reset.pending = None;
                 st.map_reset.error = format!("답 없음 ({:.0} s) — map_reset 로그 확인", pc.map_reset.timeout_s);
+            }
+            if st.recorder.pending.map(|t| t.elapsed() > reply_timeout).unwrap_or(false) {
+                st.recorder.pending = None;
+                st.recorder.error = msg.clone();
             }
             if st.smoke.saving.map(|t| t.elapsed() > reply_timeout).unwrap_or(false) {
                 st.smoke.saving = None;

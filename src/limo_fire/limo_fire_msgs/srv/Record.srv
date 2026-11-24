@@ -1,0 +1,7 @@
+# 녹화 시작·멈춤 (limo_fire_recorder /recorder/record)
+bool start      # true = 시작, false = 멈춤
+string label    # 시작 때 이름 끝에 붙일 말 (영문·숫자·_- 만 남김, 예: explore) → <dir>/MMDD_HHMM_<label>
+---
+bool success
+string message  # 거절·실패 까닭 또는 한 일
+string path     # 녹화 폴더

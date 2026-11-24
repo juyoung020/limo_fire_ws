@@ -1,7 +1,7 @@
 <!-- 실물 LIMO 를 한 번에 (sim.launch.xml 의 실물판 — 인자 이름이 같다). 인자 없이 한 줄이면 운용에 쓰는 것이 다 대기 상태로 뜬다:
        ros2 launch limo_fire_bringup real.launch.xml
      = 로봇(센서·섀시·EKF·ESP32 다리: 열화상·초음파·레이더·발사대 레버) + Cartographer 지도 만들기(+ 지도 초기화) + Nav2 + 연기 모드(지도 만들기 중 넘겨받기 포함)
-       + YOLO·물체 지도 + 프론티어 탐사 + 찍어서 순찰 + 발사대 조준 + 통합 뷰어(limo_fire_viewer, 이 컴퓨터 화면).
+       + YOLO·물체 지도 + 프론티어 탐사 + 찍어서 순찰 + 발사대 조준 + 녹화 노드(뷰어 ⏺ 녹화 단추) + 통합 뷰어(limo_fire_viewer, 이 컴퓨터 화면).
      바퀴는 뷰어에서 모드(순찰·프론티어 탐사·조준·연기·여기로 가기)를 켜기 전에는 움직이지 않는다 — 다 멈춘 채 뜬다. 움직임은 리모컨 오토(SWB 위)일 때만 섀시가 받는다.
      하드웨어가 없어도 launch 는 안 죽는다: ESP32 가 안 꽂혔으면 다리가 1 초마다 다시 열며 뷰어의 그 칸만 "안 옴"(까닭 한 줄)으로 남는다.
      저장 지도로 순찰만:  ros2 launch limo_fire_bringup real.launch.xml slam:=false [map:=<지도 yaml>]
@@ -25,6 +25,7 @@
   <arg name="perception_override" default="$(find-pkg-share limo_fire_perception)/config/yolo_fire.yaml"
        description="인식 설정 덮어쓰기 (예: 이 기기에 있는 엔진 경로만 바꾼 yaml)"/>
   <arg name="viewer" default="true" description="통합 뷰어 limo_fire_viewer 를 이 컴퓨터 화면(DISPLAY)에. 화면이 없거나 PC 에서 원격으로 볼 때 false"/>
+  <arg name="recorder" default="true" description="녹화 노드 limo_fire_recorder — 띄워 두기만, 녹화는 뷰어 ⏺ 녹화 단추를 누를 때만 (~/limo_bags/MMDD_HHMM_모드)"/>
   <arg name="esp32" default="true" description="ESP32 다리 (열화상·초음파·레이더·발사대 레버). 안 꽂혀 있어도 다리는 떠서 다시 열기를 되풀이 — 아예 안 띄우려면 false"/>
   <arg name="esp32_port" default="/dev/esp32" description="ESP32 시리얼 (udev 이름 또는 /dev/serial/by-id/…)"/>
   <arg name="aim" default="true" description="발사대 조준 노드(/launcher/approach_aim) + 불 관측 전달(/fire_observation_bridge) — 뷰어 발사 칸"/>
@@ -112,6 +113,14 @@
     <include file="$(find-pkg-share limo_fire_viewer)/launch/viewer.launch.xml">
       <!-- 이 launch 의 robot(true/false) 가 viewer 의 robot(원격 주소)로 새면 LIMO_VIEWER_PEER=true 로 DDS 설정이 깨짐 — 로봇 화면은 같은 컴퓨터라 비움 -->
       <arg name="robot" value=""/>
+    </include>
+  </group>
+
+  <!-- 녹화 노드: 늘 띄워 두고 녹화는 뷰어 ⏺ 녹화 단추로만 (토픽 묶음 limo_fire_recorder config/recorder.yaml, 남은 디스크 3 GB 아래면 자동 멈춤) -->
+  <group if="$(var recorder)">
+    <include file="$(find-pkg-share limo_fire_recorder)/launch/recorder.launch.xml">
+      <arg name="use_sim_time" value="false"/>
+      <arg name="config" value="$(find-pkg-share limo_fire_recorder)/config/recorder.yaml"/>
     </include>
   </group>
 

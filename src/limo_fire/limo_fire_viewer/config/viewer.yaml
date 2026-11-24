@@ -75,6 +75,10 @@ panels:
     rc_button: 1
     rc_auto_value: 2
     rc_timeout_s: 0.5
+  recorder:                 # 녹화 (limo_fire_recorder — real·sim launch 가 띄움). 위 띠 ⏺ 녹화 단추 하나로 시작·멈춤, 이름은 MMDD_HHMM_<모드>
+    record: /recorder/record
+    status: /recorder/status
+    stale_s: 3.0            # 상태(1 s 마다)가 이만큼 안 오면 "녹화 노드 소식 없음"
   map_reset:                # 지도 초기화 (limo_fire_navigation map_reset — 지도 만들기 slam:=true 일 때만 단추가 보임)
     reset: /map_reset/reset
     epoch: /map_reset/epoch   # 값이 바뀌면 이 화면의 지도·경로·물체·순찰점 그림을 비움

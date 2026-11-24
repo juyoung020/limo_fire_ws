@@ -62,6 +62,7 @@ PC 빌드(한 번): `sudo apt install cargo libclang1 ros-humble-rviz-2d-overlay
 | 위치 다시 잡기 (AMCL) | **📌 2D Pose Estimate** → 로봇 자리를 누른 채 앞쪽으로 끌기 (`/initialpose`, 공분산 0.25·0.25·0.0685) |
 | 물체로 가기 | 찾은 물체 행 누르면 지도가 그리로, **가기** = 탐사 지시 글 "fire-1 로 가" (`/explore/goal`) — 탐사가 꺼져 있어도 그 물체 앞까지 가서 멈춤. 닿는 순간 보냄(아래 "터치"), 줄 순서는 손가락·마우스가 목록 위에 있는 동안 고정, 목록은 칸 높이를 다 씀. 목록 아래 한 줄: "보냄 → 답 기다리는 중" → 탐사 노드 답(`/explore/goal_status`: 가는 중·도착·못 감 까닭), `reply_timeout_s` 안에 답이 없으면 "탐사 노드 응답 없음", 받는 노드가 없으면 "구독 0". `/rc_state` 가 오는데 오토(SWB 위)가 아니면 목록 위에 "가기 안 됨: 리모컨이 오토가 아님" |
 | 지도 옮기기·확대 | 한 손가락(마우스) 끌기·두 손가락 벌리기/모으기·바퀴, 또는 **+ / −**, **⌖ 로봇으로** |
+| 녹화 | 위 띠 모드 단추 옆 **⏺ 녹화** 하나로 시작·멈춤(확인 창 없음) — 녹화 노드 `/recorder/record`([limo_fire_recorder](../limo_fire_recorder/README.md)), 이름 `~/limo_bags/MMDD_HHMM_<지금 모드>`. 녹화 중이면 단추가 빨간 **■ 녹화 멈춤**, 옆에 빨간 점·경과·크기 MB·남은 디스크·구독 수, 구독 0·크기 안 늘어남·디스크 부족 자동 멈춤은 주황 한 줄. 녹화 노드가 없으면 단추가 꺼지고 까닭 |
 | 토픽 보기 | **🔎 토픽 보기** → 토픽 목록(형·Hz·끊긴 것 빨강) → 누르면 그 토픽만 받아 내용(필드 펼침)·받은 간격 그래프·값 그래프(Range·Temperature·숫자 data)·영상. 닫으면 구독도 끊음 |
 
 ESP32 센서(열화상·초음파·레이더)가 안 오면 칸 아래 까닭 한 줄: 다리가 내는 발사대 상태(`/launcher/state`, latched)로 가린다 —
@@ -171,3 +172,4 @@ colcon build --packages-select limo_fire_msgs limo_fire_viewer   # cargo 를 ame
 - 2026-11-24 (Webots `limo_fire_world` `slam:=true`, Xvfb, xdotool 로 단추 누름): 🗑 지도 초기화 두 번 누름 → 탐사 멈춤·지도·계획 지도·경로 비고 새 지도, 다시 켠 탐사 새 판으로 정상,
   잇달아 3 번·진행 중 서비스 한 번 더(거절), 찍어서 순찰(`click_patrol`)로 점 2 개 순찰 시작 → "순찰 중" → 초기화로 멈춤·핀 사라짐.
   `real.launch.xml robot:=false` 에 ESP32 다리만 따로(포트 없음): 열화상·초음파·레이더 칸에 "ESP32 와 연결 안 됨" 까닭.
+- 2026-11-24 Webots `slam:=true` + 실제 X11 터치: ▶ 프론티어 탐사 시작 → running, ⏺ 녹화 → 녹화 중 줄·■ 녹화 멈춤 → 메시지 1493 개 녹화, 🗑 지도 초기화 두 번 누름(3 s 안) → 새 지도 6.3 s.

@@ -24,6 +24,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_bt/            BT 플러그인 + 트리 XML
 │       ├── limo_fire_explore/       탐사 노드: 합친 탐사(규칙 위층 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
 │       ├── limo_fire_viewer/        운용 화면 하나(Rust: r2r + egui) — 지도·센서·영상과 순찰·탐사·발사·연기 단추를 창 하나로, PC 에서 원격으로도 (2026-11-24 RViz 화면을 대신함)
+│       ├── limo_fire_recorder/      녹화 노드(C++) — 운용 화면 단추로 정해 둔 토픽 묶음을 ~/limo_bags 에 녹화 시작·멈춤, 상태(구독 수·크기·남은 디스크)
 │       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]
@@ -68,7 +69,8 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 | ESP32 (`limo_fire_esp32_bridge`) | `/esp32_bridge` | `/ultrasonic/*` `/thermal/image` `/thermal/max` `/radar/*` `/diagnostics`, 발사대: 액션 `/launcher/launch`, 서비스 `/launcher/enable`, `/launcher/state` `/launcher/status` `/launcher/joint_states` | `robot.launch.xml`(`esp32` 기본 true) · `real.launch.xml` |
 | 발사대 조준 (`limo_fire_hardware`) | `/launcher/approach_aim` · `/fire_observation_bridge` | `/launcher/approach_aim/{state,status}`, 서비스 `…/start` `…/cancel`, `/fire/observations` | `approach_aim.launch.xml` · `real_camera_aim.launch.xml` · `real.launch.xml`(`aim` 기본 true) |
 | 인식 (`limo_fire_perception`) | `/perception/object_map` | `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects`, 토픽 `/perception/save_objects_to` | `app.launch.xml perception:=true` · `perception.launch.xml`(시뮬) |
-| 운용 화면 (`limo_fire_viewer`) | `/limo_fire_viewer` | 표시 토픽은 받기만(config/viewer.yaml). 냄: `/clicked_point` `/initialpose` `/goal_pose`. 부름: `/explore/enable` `/smoke_mode/set` `/smoke_mode/save_map` `/mission/set_patrol` `/click_patrol/{start,stop,undo,clear}` `/map_reset/reset` `/launcher/approach_aim/{start,cancel,get_parameters}` `/launcher/enable`(false 만) | `viewer.launch.xml` (`real.launch.xml` 기본 · `sim.launch.xml viewer:=true`) |
+| 운용 화면 (`limo_fire_viewer`) | `/limo_fire_viewer` | 표시 토픽은 받기만(config/viewer.yaml). 냄: `/clicked_point` `/initialpose` `/goal_pose`. 부름: `/explore/enable` `/smoke_mode/set` `/smoke_mode/save_map` `/mission/set_patrol` `/click_patrol/{start,stop,undo,clear}` `/map_reset/reset` `/launcher/approach_aim/{start,cancel,get_parameters}` `/launcher/enable`(false 만) `/recorder/record` | `viewer.launch.xml` (`real.launch.xml` 기본 · `sim.launch.xml viewer:=true`) |
+| 녹화 (`limo_fire_recorder`) | `/recorder` | 서비스 `/recorder/record` (limo_fire_msgs/Record: 시작·멈춤, 이름 끝 말), `/recorder/status` (RecorderStatus, latched) — 녹화는 안쪽 노드 `/recorder_bag` 가 구독 | `recorder.launch.xml` (`real.launch.xml`·`sim.launch.xml` 기본, `recorder:=false` 로 끔) |
 
 옛 이름 → 새 이름 표 (2026-11-18 바꿈):
 

@@ -1,0 +1,11 @@
+<!-- 녹화 노드 하나 (limo_fire_recorder /recorder). 띄워 두기만 하고 녹화는 뷰어 "⏺ 녹화" 단추(/recorder/record)를 누를 때만.
+     real.launch.xml·sim.launch.xml 이 기본으로 띄움(recorder:=false 로 끔).
+     ros2 launch limo_fire_recorder recorder.launch.xml [use_sim_time:=true] [config:=<다른 yaml>] -->
+<launch>
+  <arg name="use_sim_time" default="false"/>
+  <arg name="config" default="$(find-pkg-share limo_fire_recorder)/config/recorder.yaml"/>
+  <node pkg="limo_fire_recorder" exec="recorder" name="recorder" output="screen">
+    <param from="$(var config)"/>
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+</launch>

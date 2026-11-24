@@ -90,6 +90,18 @@ pub struct PanelsCfg {
     pub sensors: SensorsCfg,
     pub objects: ObjectsPanelCfg,
     pub map_reset: MapResetCfg,
+    pub recorder: RecorderCfg,
+}
+
+/// 녹화 (limo_fire_recorder): 위 띠 단추 하나로 시작·멈춤 — 이름은 녹화 노드가 MMDD_HHMM_<모드>
+#[derive(Debug, Clone, Deserialize)]
+pub struct RecorderCfg {
+    /// limo_fire_msgs/srv/Record
+    pub record: String,
+    /// limo_fire_msgs/msg/RecorderStatus (transient_local)
+    pub status: String,
+    /// 상태가 이만큼(초) 안 오면 "녹화 노드 소식 없음"
+    pub stale_s: f64,
 }
 
 /// 지도 초기화 (limo_fire_navigation map_reset): SLAM 지도를 비우고 로봇 자리에서 새로. 단추는 두 번 눌러야 보냄

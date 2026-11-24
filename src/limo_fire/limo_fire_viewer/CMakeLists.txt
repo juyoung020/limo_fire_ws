@@ -11,7 +11,11 @@ execute_process(COMMAND gcc -print-file-name=include OUTPUT_VARIABLE GCC_INC OUT
 
 set(CARGO_TARGET_DIR ${CMAKE_CURRENT_BINARY_DIR}/cargo)
 set(VIEWER_BIN ${CARGO_TARGET_DIR}/colcon/limo_fire_viewer)
+# r2r 0.9.7 build.rs 는 메시지 바인딩을 환경 해시(AMENT_PREFIX_PATH 등) 폴더에 캐시하는데, 캐시를 다시 쓸 때는 메시지별 cfg
+# (r2r__rosgraph_msgs__msg__Clock 등)를 내지 않아 get_time_source 가 사라진 채 컴파일이 깨진다 — 환경이 전에 본 판으로 돌아갈 때
+# (패키지를 더 빌드·source 했다 뺐다). 캐시 표시(done)를 지워 build.rs 가 다시 돌 때는 늘 새로 만들게 한다 (안 돌면 cargo 캐시라 비용 없음)
 add_custom_target(cargo_build ALL
+  COMMAND find ${CARGO_TARGET_DIR} -path "*/build/r2r-*/out/*/done" -delete || true
   COMMAND ${CMAKE_COMMAND} -E env
     "CARGO_TARGET_DIR=${CARGO_TARGET_DIR}"
     "BINDGEN_EXTRA_CLANG_ARGS=-I${GCC_INC}"

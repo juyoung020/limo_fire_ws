@@ -395,6 +395,17 @@ impl PatrolState {
     }
 }
 
+/// 녹화 (limo_fire_recorder /recorder) — 위 띠 녹화 단추
+#[derive(Default, Clone)]
+pub struct RecorderState {
+    /// ~/record 서비스가 떠 있음
+    pub ready: bool,
+    pub pending: Option<Instant>,
+    /// 마지막으로 받은 ~/status 와 받은 때
+    pub status: Option<(Instant, r2r::limo_fire_msgs::msg::RecorderStatus)>,
+    pub error: String,
+}
+
 /// 지도 초기화 (limo_fire_navigation map_reset)
 #[derive(Default, Clone)]
 pub struct MapResetState {
@@ -420,6 +431,7 @@ pub struct Scene {
     pub mission_stage: String,
     pub launcher: LauncherState,
     pub map_reset: MapResetState,
+    pub recorder: RecorderState,
     /// 영상 표시별 대신 볼 카메라 + 겹침 (표시 번호)
     pub cam: HashMap<usize, CamOverlay>,
     pub browser: TopicBrowser,
@@ -440,6 +452,7 @@ impl Scene {
             mission_stage: String::new(),
             launcher: LauncherState::default(),
             map_reset: MapResetState::default(),
+            recorder: RecorderState::default(),
             cam: HashMap::new(),
             browser: TopicBrowser::default(),
             ros_now_ns: 0,

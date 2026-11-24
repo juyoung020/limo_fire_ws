@@ -263,6 +263,11 @@ impl App {
                             self.action = MapAction::None;
                         }
                     }
+                    ui.add_space(12.0);
+                    self.record_button(ui);
+                    if !narrow {
+                        self.record_status(ui);
+                    }
                     // 좁은 화면(1024 등)에서는 상태 글이 모드 단추를 덮지 않게 둘째 줄로
                     if !narrow {
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.top_right(ui, narrow, cpu, ages));
@@ -280,6 +285,10 @@ impl App {
                         Self::flow_row(ui, &flow);
                     }
                 });
+                // 좁은 화면: 녹화 상태 줄은 셋째 줄 (모드 단추 줄이 넘치지 않게)
+                if narrow && self.record_has_status() {
+                    ui.horizontal(|ui| self.record_status(ui));
+                }
             });
     }
 
@@ -304,27 +313,103 @@ impl App {
         }
     }
 
+    /// 녹화 단추 하나 (확인 창 없음): 누르면 시작/멈춤. 녹화 중이면 옆에 빨간 점 · 경과 · 크기 · 남은 디스크, 경고는 주황 한 줄
+    fn record_button(&mut self, ui: &mut egui::Ui) {
+        let rc = self.cfg.panels.recorder.clone();
+        let (st, fresh) = self.record_state();
+        let on = fresh.as_ref().map(|s| s.recording).unwrap_or(false);
+        let can = st.ready && st.pending.is_none();
+        let (txt, fill) = if st.pending.is_some() {
+            ("녹화 …", theme::CARD)
+        } else if on {
+            ("■ 녹화 멈춤", theme::FIRE)
+        } else {
+            ("⏺ 녹화", theme::CARD)
+        };
+        let fg = if on && st.pending.is_none() { Color32::WHITE } else { theme::INK };
+        let b = egui::Button::new(RichText::new(txt).font(font(16.0, true)).color(fg)).fill(fill).min_size(egui::vec2(120.0, touch::cfg().button_h));
+        let r = ui.add_enabled(can, b);
+        let r = if st.ready {
+            r.on_hover_text(if on { "녹화를 멈추고 파일을 닫음" } else { "지금 모드 이름으로 ~/limo_bags/MMDD_HHMM_<모드> 에 녹화 시작" })
+        } else {
+            r.on_disabled_hover_text(format!("녹화 노드가 안 떠 있음 ({}) — real·sim launch 가 띄움 (recorder:=false 였나?)", rc.record))
+        };
+        if r.tap(ui) {
+            let label = match self.mode {
+                Mode::Patrol => "patrol",
+                Mode::Explore => "explore",
+                Mode::Launcher => "aim",
+                Mode::Smoke => "smoke",
+            };
+            let _ = self.tx.send(Cmd::Record(!on, label.to_string()));
+            self.say(if on { "녹화 멈춤 보냄" } else { "녹화 시작 보냄" });
+        }
+    }
+
+    /// 녹화 상태 (상태, 오래되지 않은 마지막 ~/status)
+    fn record_state(&self) -> (RecorderState, Option<r2r::limo_fire_msgs::msg::RecorderStatus>) {
+        let st = self.scene.lock().unwrap().recorder.clone();
+        let stale = self.cfg.panels.recorder.stale_s;
+        let fresh = st.status.as_ref().filter(|(t, _)| t.elapsed().as_secs_f64() < stale).map(|(_, s)| s.clone());
+        (st, fresh)
+    }
+
+    fn record_has_status(&self) -> bool {
+        let (st, fresh) = self.record_state();
+        record_line(fresh.as_ref(), st.status.as_ref().map(|(t, _)| t.elapsed().as_secs_f64()), &st.error).is_some()
+    }
+
+    /// 녹화 상태 한 줄: 녹화 중이면 빨간 점 · 경과 · 크기 · 남은 디스크 · 구독 수, 경고는 주황
+    fn record_status(&mut self, ui: &mut egui::Ui) {
+        let (st, fresh) = self.record_state();
+        let on = fresh.as_ref().map(|s| s.recording).unwrap_or(false);
+        let age = st.status.as_ref().map(|(t, _)| t.elapsed().as_secs_f64());
+        if let Some((line, tone)) = record_line(fresh.as_ref(), age, &st.error) {
+            let col = match tone {
+                GotoTone::Ok => theme::OK,
+                GotoTone::Warn => theme::WARN,
+                GotoTone::Ink => theme::INK,
+                GotoTone::Muted => theme::MUTED,
+            };
+            if on {
+                ui.label(RichText::new("●").font(font(18.0, true)).color(theme::FIRE));
+            }
+            let mut l = ui.label(RichText::new(line).font(font(13.0, on)).color(col));
+            if let Some(s) = fresh.as_ref() {
+                let mut tip = format!("{}\n구독 {}/{} 토픽", if s.path.is_empty() { "-" } else { s.path.as_str() }, s.topics_subscribed, s.topics_requested);
+                if !s.missing_topics.is_empty() && s.recording {
+                    tip.push_str(&format!("\n빠짐: {}", s.missing_topics.join(" ")));
+                }
+                if !s.message.is_empty() {
+                    tip.push_str(&format!("\n{}", s.message));
+                }
+                l = l.on_hover_text(tip);
+            }
+            let _ = l;
+        }
+    }
+
     /// 위 띠 오른쪽: 토픽 보기·영상 접기 단추, 화면 CPU, 입력 상태 점 (오른쪽부터)
     fn top_right(&mut self, ui: &mut egui::Ui, narrow: bool, cpu: f32, ages: [Option<f32>; 3]) {
-            if ui.add(egui::Button::new(RichText::new("🔎 토픽 보기").font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
-                self.browser_open = !self.browser_open;
-                let _ = self.tx.send(Cmd::BrowserOpen(self.browser_open));
-            }
-            if narrow && ui.add(egui::Button::new(RichText::new(if self.left_open { "◀ 영상 접기" } else { "▶ 영상 펴기" }).font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
-                self.left_open = !self.left_open;
-            }
-            ui.add_space(8.0);
-            ui.label(RichText::new(format!("화면 CPU {cpu:.0}%")).font(font(12.0, false)).color(theme::MUTED))
-                .on_hover_text("이 뷰어 프로세스가 쓰는 CPU (코어 하나 = 100 %)");
-            for (name, age, tip) in [
-                ("바퀴", ages[2], "odom → base_link (EKF) 를 마지막으로 받은 뒤"),
-                ("위치", ages[1], "map → odom (SLAM·AMCL) 을 마지막으로 받은 뒤"),
-                ("라이다", ages[0], "/scan 을 마지막으로 받은 뒤"),
-            ] {
-                let (c, t) = lateness(age, self.cfg.input_late_s);
-                ui.label(RichText::new(format!("{name} {t}")).font(font(14.0, false))).on_hover_text(tip);
-                ui.label(RichText::new("●").color(c).font(font(14.0, false)));
-            }
+        if ui.add(egui::Button::new(RichText::new("🔎 토픽 보기").font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
+            self.browser_open = !self.browser_open;
+            let _ = self.tx.send(Cmd::BrowserOpen(self.browser_open));
+        }
+        if narrow && ui.add(egui::Button::new(RichText::new(if self.left_open { "◀ 영상 접기" } else { "▶ 영상 펴기" }).font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
+            self.left_open = !self.left_open;
+        }
+        ui.add_space(8.0);
+        ui.label(RichText::new(format!("화면 CPU {cpu:.0}%")).font(font(12.0, false)).color(theme::MUTED))
+            .on_hover_text("이 뷰어 프로세스가 쓰는 CPU (코어 하나 = 100 %)");
+        for (name, age, tip) in [
+            ("바퀴", ages[2], "odom → base_link (EKF) 를 마지막으로 받은 뒤"),
+            ("위치", ages[1], "map → odom (SLAM·AMCL) 을 마지막으로 받은 뒤"),
+            ("라이다", ages[0], "/scan 을 마지막으로 받은 뒤"),
+        ] {
+            let (c, t) = lateness(age, self.cfg.input_late_s);
+            ui.label(RichText::new(format!("{name} {t}")).font(font(14.0, false))).on_hover_text(tip);
+            ui.label(RichText::new("●").color(c).font(font(14.0, false)));
+        }
     }
 
     /// 위 흐름 띠: 임무 BT 현황판이 오면 그 단계, 아니면 모드 상태·물체 지도·조준 상태로 단계를 이어 보임
@@ -1048,6 +1133,40 @@ impl App {
     }
 }
 
+/// 녹화 상태 한 줄. s = 새로 받은 상태(오래됐으면 None), age = 마지막 상태 뒤 초, err = 요청 실패
+pub(crate) fn record_line(s: Option<&r2r::limo_fire_msgs::msg::RecorderStatus>, age: Option<f64>, err: &str) -> Option<(String, GotoTone)> {
+    if !err.is_empty() {
+        return Some((err.to_string(), GotoTone::Warn));
+    }
+    let Some(s) = s else {
+        // 받다가 끊김 = 녹화 노드가 죽음. 한 번도 안 옴 = 안 띄움 (단추가 꺼지고 누르면 까닭)
+        return age.map(|_| ("녹화 노드 소식 없음".to_string(), GotoTone::Warn));
+    };
+    let gb = |b: u64| b as f64 / 1e9;
+    if s.recording {
+        let t = s.elapsed_s.max(0.0) as u64;
+        let el = if t >= 3600 { format!("{}:{:02}:{:02}", t / 3600, t / 60 % 60, t % 60) } else { format!("{:02}:{:02}", t / 60, t % 60) };
+        let mut line = format!("{el} · {:.0} MB · 남은 {:.1} GB · 구독 {}/{}", s.size_bytes as f64 / 1e6, gb(s.free_bytes), s.topics_subscribed, s.topics_requested);
+        if !s.warning.is_empty() {
+            line = format!("{line} — ⚠ {}", s.warning);
+            return Some((line, GotoTone::Warn));
+        }
+        return Some((line, GotoTone::Ink));
+    }
+    if !s.warning.is_empty() {
+        return Some((format!("⚠ {}", s.warning), GotoTone::Warn));
+    }
+    if s.min_free_bytes > 0 && s.free_bytes < s.min_free_bytes {
+        return Some((format!("디스크 남은 {:.1} GB — 녹화 못 함", gb(s.free_bytes)), GotoTone::Warn));
+    }
+    // 마지막 녹화를 멈춘 뒤: 그 결과(길이·크기·metadata 확인) 한 줄
+    if !s.path.is_empty() && !s.message.is_empty() {
+        let name = s.path.rsplit('/').next().unwrap_or(&s.path);
+        return Some((format!("{name} {} · 남은 {:.0} GB", s.message, gb(s.free_bytes)), GotoTone::Muted));
+    }
+    Some((format!("남은 {:.0} GB", gb(s.free_bytes)), GotoTone::Muted))
+}
+
 /// 지도 누름·뗌 짝 맞추기. press = 지금 잡고 있는 누른 자리, events = 이 장의 (자리, 누름?) 차례대로,
 /// accept = 지도 누름으로 칠 자리인가. 반환 = (새 누른 자리, 끝난 (누른 자리, 뗀 자리) 들)
 pub(crate) fn map_gestures(mut press: Option<Pos2>, events: &[(Pos2, bool)], accept: impl Fn(Pos2) -> bool) -> (Option<Pos2>, Vec<(Pos2, Pos2)>) {
@@ -1615,6 +1734,28 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn record_line_shows_elapsed_size_free_and_warnings() {
+        let mut s = r2r::limo_fire_msgs::msg::RecorderStatus { recording: true, elapsed_s: 192.4, size_bytes: 152_300_000, free_bytes: 230_400_000_000, min_free_bytes: 3_000_000_000, topics_requested: 39, topics_subscribed: 21, ..Default::default() };
+        let (l, t) = record_line(Some(&s), Some(0.2), "").unwrap();
+        assert_eq!(l, "03:12 · 152 MB · 남은 230.4 GB · 구독 21/39");
+        assert_eq!(t, GotoTone::Ink);
+        s.warning = "구독 0 — x".into();
+        assert_eq!(record_line(Some(&s), Some(0.2), "").unwrap().1, GotoTone::Warn);
+        s.recording = false;
+        s.warning.clear();
+        s.free_bytes = 2_000_000_000;
+        assert!(record_line(Some(&s), Some(0.2), "").unwrap().0.contains("녹화 못 함"));
+        s.free_bytes = 200_000_000_000;
+        s.path = "/home/u/limo_bags/1124_2231_explore".into();
+        s.message = "멈춤: 52 s · 8.3 MB · metadata.yaml 있음".into();
+        assert_eq!(record_line(Some(&s), Some(0.2), "").unwrap().0, "1124_2231_explore 멈춤: 52 s · 8.3 MB · metadata.yaml 있음 · 남은 200 GB");
+        // 상태가 끊김 · 노드 없음 · 요청 실패
+        assert_eq!(record_line(None, Some(9.0), "").unwrap().0, "녹화 노드 소식 없음");
+        assert!(record_line(None, None, "").is_none());
+        assert_eq!(record_line(None, None, "녹화 거절: x").unwrap().1, GotoTone::Warn);
     }
 
     #[test]
