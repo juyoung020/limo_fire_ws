@@ -156,7 +156,7 @@ smoke_mode ── map→odom (늘 하나) ──→      + 파일 slam_<시각>.
 
 ### 확인한 것 (지도 만들기 중 연기 모드)
 
-2026-11-23 데스크톱 Webots(Humble, `sim.launch.xml slam:=true`, 판단 모델 끔). 녹화(/tf · `/sim/ground_truth`)로 쟀다. 자세한 표는 limo_upper_keep/reports/smoke_handover.md.
+2026-11-23 데스크톱 Webots(Humble, `sim.launch.xml slam:=true`). 녹화(/tf · `/sim/ground_truth`)로 쟀다. 자세한 표는 limo_upper_keep/reports/smoke_handover.md.
 
 | 시험 | 결과 |
 |---|---|

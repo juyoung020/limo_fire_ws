@@ -17,12 +17,7 @@ LIMO Webots 시뮬(`webots_ros2_limo`)은 쓰는 코드라 `src/external/` 에 �
 
 ## papers/ — 논문 (PDF 는 git 에 넣지 않는다, 아래 명령으로 받는다)
 
-| 파일 | 논문 | 받기 |
-|---|---|---|
-| `HEADER_2510.15679.pdf` | HEADER (Cao et al., 2025): ARiADNE 를 계층형으로 넓힌 탐사 RL | `curl -L -o refs/papers/HEADER_2510.15679.pdf https://arxiv.org/pdf/2510.15679` |
-| `FARE_2601.14681.pdf` | FARE (Liao et al., 2026): HEADER 위에 LLM 상위 판단 | `curl -L -o refs/papers/FARE_2601.14681.pdf https://arxiv.org/pdf/2601.14681` |
-
-두 논문과 우리 탐사 RL(2026-11-16 그만둠)의 차이는 [archive/refs/papers/header_fare_diff.md](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/refs/papers/header_fare_diff.md) 에 정리했다.
+탐사 RL 때 본 HEADER(arXiv 2510.15679)·FARE(arXiv 2601.14681) 두 편과 우리 탐사 RL(2026-11-16 그만둠)의 차이는 [archive/refs/papers/header_fare_diff.md](https://github.com/juyoung020/limo_fire_ws/tree/bd741233/archive/refs/papers/header_fare_diff.md) 에 남겼다.
 
 ### 주제별 선행 연구 (2026-11-04 받음)
 

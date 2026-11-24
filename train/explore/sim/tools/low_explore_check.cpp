@@ -103,8 +103,8 @@ int main(int argc, char** argv) {
   std::string time_log;   // --time-log: 판 끝마다 아래층 걸음 분류(low_task.h kLow* 17 칸 걸음 수) · 이동 거리 · 도착 전 버린 구간 걸음·거리 · 남았던 거리 · 목적지 수 (실물 쪽 RobotEnv LowEp — 시간 손실 분해)
                           //   … 끝 칸들: 되돌아감 · 다시 지난 거리 · 이동 · 바뀜 까닭 3 · 목표 없음 회전 까닭 4 (대충 다 앎 기다림 · 후보 0 · 그중 곁 · 모두 실패) · 대충 다 앎 깨짐 ·
                           //   먼 되돌아감(A·B 1.5 m 넘게) · 방향 뒤집힘(옛 · 새 목표 방향 90° 넘게) — 아래 fprintf 차례 그대로
-  // --lat-log: 판 끝마다 (판 · 끝 코드 · 끝 시각 · 0 여섯 칸 · 정답 바닥 칸 수 · 덮음 지표 9 개(가는 칸, 굵은 0.5 m × 문턱 0.1/0.2/0.3/0.5, 굵은 1.0 m × 같은 문턱 — scripts/coverage.h)를
-  //   1 s 마다: 지표 사이 ; 값 사이 ,). 0 여섯 칸은 예전 판단 모델 칸 — 늘 0, 꼴 유지 (이 꼴을 읽는 분석이 칸 차례로 읽음)
+  // --lat-log: 판 끝마다 (판 · 끝 코드 · 끝 시각 · 정답 바닥 칸 수 · 덮음 지표 9 개(가는 칸, 굵은 0.5 m × 문턱 0.1/0.2/0.3/0.5, 굵은 1.0 m × 같은 문턱 — scripts/coverage.h)를
+  //   1 s 마다: 지표 사이 ; 값 사이 ,)
   // --ep-log: 판 끝마다 한 줄 (판 · 끝 코드 · 시각 s · 위층 결정 · 목표 바뀜 · 대충 앎 넓이 · 지나온 길 · 경로 목표 바뀜) — --max-ep N 판에서 멈춤
   std::string ep_log, lat_log, contact_log;
   int max_ep = 0;
@@ -616,8 +616,7 @@ int main(int argc, char** argv) {
         }
         if (!lat_log.empty()) {
           if (FILE* lf2 = std::fopen(lat_log.c_str(), "a")) {
-            // 0 여섯 칸: 예전 판단 모델 칸 (규칙 대신 · 답 기다리는 중 닿음 · 보냄 · 답 적용 · 실패 기록 후보 고름 · 1 순위 고름) — 늘 0, 꼴 유지
-            std::fprintf(lf2, "%ld\t%d\t%.1f\t0\t0\t0\t0\t0\t0", n_ep, end_code, robot.state().step * dt);
+            std::fprintf(lf2, "%ld\t%d\t%.1f", n_ep, end_code, robot.state().step * dt);
             std::fprintf(lf2, "\t%d\t", worlds[(size_t)st[0].map].n_floor);
             for (int m = 0; m < cov.n_values(); ++m) {   // 지표마다 1 s 값들을 쉼표로, 지표 사이는 ;
               if (m) std::fprintf(lf2, ";");

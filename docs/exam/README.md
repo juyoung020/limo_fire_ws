@@ -12,7 +12,7 @@ LIMO Pro 화재 대응 로봇이 **실제로 돌 때** 어떤 launch 가 어떤 
 
 | 표시 | 뜻 | 어디 |
 |---|---|---|
-| 🧪 시뮬 실측 | 이 PC 에서 Webots 시뮬을 실제로 띄우고 `ros2 node/topic/service/action/param/lifecycle/component` 와 `ps -T` 로 뽑은 값 | [`raw/sim_A_slam_explore/`](raw/sim_A_slam_explore) · [`raw/sim_B_lowrl_explore/`](raw/sim_B_lowrl_explore) · [`raw/sim_C_patrol/`](raw/sim_C_patrol) |
+| 🧪 시뮬 실측 | 이 PC 에서 Webots 시뮬을 실제로 띄우고 `ros2 node/topic/service/action/param/lifecycle/component` 와 `ps -T` 로 뽑은 값 | [`raw/sim_A_slam_explore/`](raw/sim_A_slam_explore) · [`raw/sim_C_patrol/`](raw/sim_C_patrol) |
 | 🤖 실물 녹화 | 실물 로봇 녹화(`ros2 bag info`)·기동 로그에서 센 값 | [`raw/real_bags/`](raw/real_bags) |
 | 📄 코드 기준 | 이 PC 에서 못 띄워 launch·config·소스로만 정한 값 | 각 줄에 파일 |
 
@@ -20,9 +20,9 @@ LIMO Pro 화재 대응 로봇이 **실제로 돌 때** 어떤 launch 가 어떤 
 - 실물 드라이버 `limo_fire_base`(섀시 UART)·`ydlidar_ros2_driver`·Orbbec 카메라·EKF(`robot_localization` 은 `geographic_msgs` 가 없어 빌드 안 됨) — 시뮬에서는 Webots 플러그인이 같은 이름·토픽으로 대신 낸다.
 - 인식(`object_detector`·`object_map`) — TensorRT 와 Jetson CUDA 12 기준 코드라 이 PC(CUDA 13)에서 빌드 안 됨.
 - 임무 BT(`mission`) — BehaviorTree.CPP 4.x 가 이 Humble PC 에 없음(팀원이 Jazzy PC 에서 확인).
-- 탐사 위층은 시뮬 실측 때 규칙 `upper:=slot0` 로 띄웠다(노드 구조·토픽은 같음). 지금 위층은 규칙(점수 1 등 후보)뿐이다 — 2026-11-23 LLM 판단 모델을 지움(Q13).
+- 탐사 위층은 규칙(점수 1 등 후보) 하나다(Q13).
 
-**시뮬 실측의 한계**: 화면 없는 Xvfb + 소프트웨어 렌더에, 다른 작업이 CPU 를 많이 쓰는 중(load 15)이라 시뮬이 실시간보다 느렸다(sim A 약 0.8 배, sim B 약 0.3 배 — `rtf.txt`). 그래서 **벽시계 Hz 는 실물보다 낮다.** 주기는 🤖 실물 녹화 값을 먼저 보고, 🧪 값은 "구조가 이렇게 이어져 있다" 의 증거로 본다.
+**시뮬 실측의 한계**: 화면 없는 Xvfb + 소프트웨어 렌더에, 다른 작업이 CPU 를 많이 쓰는 중(load 15)이라 시뮬이 실시간보다 느렸다(sim A 약 0.8 배 — `rtf.txt`). 그래서 **벽시계 Hz 는 실물보다 낮다.** 주기는 🤖 실물 녹화 값을 먼저 보고, 🧪 값은 "구조가 이렇게 이어져 있다" 의 증거로 본다.
 
 ### 우리 모듈 이름 (2026-11-18 바꿈)
 
@@ -154,15 +154,7 @@ sim.launch.xml world:=limo_fire_maze [slam:=true] [nav:=true] [explore:=$(slam)]
 
 노드 38 개, 토픽 99, 서비스 248(그중 파라미터 서비스 6 × 28 노드 = 168, 수명 주기 서비스 45), 액션 11 — `nodes.txt`·`topics.txt`·`services.txt`·`actions.txt`.
 
-#### 🧪 sim B — 모드 ① 그대로: Cartographer + `explorer` (Nav2 없음) + `object_goto` explore
-
-[`raw/sim_B_lowrl_explore/`](raw/sim_B_lowrl_explore). `sim.launch.xml slam:=true nav:=false explore:=false rviz:=false` + `explorer.launch.xml use_sim_time:=true require_rc:=false upper:=slot0 dry_run:=false` + `object_goto mode:=explore`.
-
-| 프로세스 | 스레드 | RSS | 비고 |
-|---|---|---|---|
-| `explorer` | 12 | 50 MB | 실행기 1 + DDS. `~/enable` 로 켬 → `/cmd_vel` 직접 |
-| `object_goto` | 12 | 29 MB | explore 모드: `/map`·TF·Nav2 클라이언트를 안 만듦 → sim A(nav2 모드) 14 스레드보다 2 개 적음 |
-| `cartographer_node` | 18 | 48 MB | |
+sim B(11-18 한 프로세스 전 옛 탐사 구조 실측)는 지금 구조와 달라 지웠다 — [커밋 6d6b9b87 의 기록](https://github.com/juyoung020/limo_fire_ws/tree/6d6b9b87/docs/exam/raw/sim_B_lowrl_explore).
 
 #### 🧪 sim C — 모드 ② 그대로: 저장 지도 + AMCL + Nav2 + 연기 모드 + object_goto nav2
 
@@ -240,7 +232,7 @@ QoS 는 `신뢰/지속` 으로: R = RELIABLE, BE = BEST_EFFORT, V = VOLATILE, TL
 | `/limo_fire_rviz` (RViz2) | 지도·스캔·경로·물체·상태 글 | `/goal_pose`(2D Goal Pose), `/initialpose`(2D Pose Estimate), `/clicked_point`(Publish Point) | 클라이언트 `/explore/enable` (탐사 패널) | `limo_fire_description/rviz/limo_fire.rviz` (운용 화면 하나) | Qt + ROS 스레드 |
 | `/mission` 📄 (팀원) | `IsTopicAlive` 로 `/scan /odom /imu /odometry/filtered /camera/* /perception/detections`(generic 구독, SensorData), `/rc_state`, `/perception/objects`(R/TL), `/map`, `/amcl_pose`, TF | `/mission/events`(JSON 한 줄, R 깊이 50), `/mission/overlay`, `/cmd_vel`(StopRobot 0), `/nozzle/command`, `/mission/call119`(꺼짐) | 서버 `/mission/request_survivor_search` SetBool; 클라이언트 액션 `/navigate_to_pose`, 서비스 `/lifecycle_manager_*/is_active`(Trigger)·`/smoke_mode/set`·`/explore/enable`·`/pump/set`·`/speaker/evacuation` | `limo_fire_bt/config/limo_fire_bt.yaml` (+ `_sim.yaml`), 트리 `behavior_trees/limo_fire_bt.xml` | 한 스레드, 10 Hz 틱 |
 
-🧪 (11-18 한 프로세스 전 옛 구조) sim B `explorer` 실측([`raw/sim_B_lowrl_explore/node_info.txt`](raw/sim_B_lowrl_explore/node_info.txt)), 지시 흐름([`instruction_flow.txt`](raw/sim_B_lowrl_explore/instruction_flow.txt)): `/explore/object_goto/goal "의자로 가"` → `/explore/object_goto/status "'의자로 가' → 클래스 chair · 지도에 0 개 — 판단 모델이 후보(그 물체 옆 · 프론티어)에서 고름"` → `/explore/goto_status "지시: 의자로 가 — …"` (당시 판단 모델 길의 출력 — 지금은 `object_pick.h` 규칙).
+지시 흐름(지금): `/explore/goal "소화기로 가"` → 규칙(`object_pick.h`, 물체 이름·클래스 낱말 → 가장 가까운 그 물체 앞 설 자리) → `/explore/goal_status` 한 줄.
 
 ### b-5. ROS 밖 프로세스
 
@@ -306,13 +298,13 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
                                                      ──▶ (시뮬만) camera_ir_frame → camera_ir_optical_frame
 ```
 
-| 변환 | 발행자 | 설정 주기 | 🧪 sim A 실측 (stamp 기준 = 시뮬 시각 Hz / 벽시계 Hz) | 🧪 sim B |
-|---|---|---|---|---|
-| `map → odom` | Cartographer (`pose_publish_period_sec 0.02`) · 모드 ② 는 `smoke_mode` | 50 Hz | 24.9 / 19.7 | 38.6 / 11.3 |
-| `odom → base_link` | 실물 EKF 30 Hz · 시뮬 Webots `/limo/limo_base` | 30 (실물) · 50 (시뮬) | **50.0** / 39.5, 같은 stamp 중복 0 | 50.0 / 14.6 |
-| `base_link → *_wheel_link` | robot_state_publisher | `/joint_states` 따라 | 12.9 / 10.2 | 12.4 / 3.6 |
-| `camera_link → camera_*_frame`, `→ _optical_frame` | 카메라 드라이버 | 실물 `publish_tf` | 10.0 / 7.9 | 10.0 / 2.9 |
-| `base_link → laser_link · imu_link · camera_link · inertial_link · ultrasonic_*` | robot_state_publisher `/tf_static` (R/TL, 한 번) | — | 6 개 확인 | 같음 |
+| 변환 | 발행자 | 설정 주기 | 🧪 sim A 실측 (stamp 기준 = 시뮬 시각 Hz / 벽시계 Hz) |
+|---|---|---|---|
+| `map → odom` | Cartographer (`pose_publish_period_sec 0.02`) · 모드 ② 는 `smoke_mode` | 50 Hz | 24.9 / 19.7 |
+| `odom → base_link` | 실물 EKF 30 Hz · 시뮬 Webots `/limo/limo_base` | 30 (실물) · 50 (시뮬) | **50.0** / 39.5, 같은 stamp 중복 0 |
+| `base_link → *_wheel_link` | robot_state_publisher | `/joint_states` 따라 | 12.9 / 10.2 |
+| `camera_link → camera_*_frame`, `→ _optical_frame` | 카메라 드라이버 | 실물 `publish_tf` | 10.0 / 7.9 |
+| `base_link → laser_link · imu_link · camera_link · inertial_link · ultrasonic_*` | robot_state_publisher `/tf_static` (R/TL, 한 번) | — | 6 개 확인 |
 
 - 근거: [`raw/sim_A_slam_explore/tf_frames.txt`](raw/sim_A_slam_explore/tf_frames.txt) (`/tf` 를 12 s 받아 부모→자식별로 셈). `odom → base_link` 같은 stamp 중복 0 = **발행자가 하나**뿐이다(🧪 `/tf` 발행자 목록엔 `diffdrive_controller` 도 있지만 이 변환은 안 낸다).
 - `tf2_monitor` 는 ROS 2 에서 발행자 이름(authority)을 "no authority available" 로만 보여 준다([`tf2_monitor.txt`](raw/sim_A_slam_explore/tf2_monitor.txt)) — 그래서 위처럼 따로 셌다.
@@ -390,7 +382,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 | `/cmd_vel` = `/explore/cmd_debug` | 391 | 4.2 (켠 동안만 10 Hz) | `/limo_status` | 179 | 1.9 |
 | `/map` | 101 | 1.09 | `/explore/status` | 39 | 0.42 (켠 동안 1 Hz) |
 
-🧪 sim 벽시계 Hz(부하·소프트웨어 렌더로 실시간보다 느림): [`raw/sim_A_slam_explore/hz.txt`](raw/sim_A_slam_explore/hz.txt), [`raw/sim_B_lowrl_explore/hz.txt`](raw/sim_B_lowrl_explore/hz.txt), [`raw/sim_C_patrol/hz.txt`](raw/sim_C_patrol/hz.txt).
+🧪 sim 벽시계 Hz(부하·소프트웨어 렌더로 실시간보다 느림): [`raw/sim_A_slam_explore/hz.txt`](raw/sim_A_slam_explore/hz.txt), [`raw/sim_C_patrol/hz.txt`](raw/sim_C_patrol/hz.txt).
 
 ---
 
@@ -459,7 +451,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 **Q9. TF 가 "extrapolation into the future/past" 를 낸다.**
 - 원인 후보: ① 요청 시각의 TF 가 아직 안 옴(발행 주기보다 최신을 물음) ② 두 컴퓨터 시계가 다름(PC 에서 RViz) ③ `use_sim_time` 이 노드마다 다름(벽시계 vs `/clock`) ④ TF 버퍼보다 오래된 시각.
 - 이 프로젝트의 선택: 섀시 메시지 stamp 는 **시리얼을 받은 순간 `now()`**, 라이다는 드라이버 시각. `explorer` 은 **스캔 stamp 의 TF** 를 기다렸다 쓴다(최신 TF 를 쓰면 회전 중 스캔이 휘어 지도에 번짐). Cartographer `pose_publish_period_sec` 5 ms → 20 ms(50 Hz)로 TF 트래픽을 줄임(02ec95e).
-- 🧪 sim B 에서 실제로 났다: `explorer` 이 `TF map → base_link (장 시각) 없음: Lookup would require extrapolation into the future. Requested time 25.1 but the latest data is at time 24.9 — 이 장 건너뜀` 을 9 번 냄(시뮬이 실시간의 0.3 배로 느려 Cartographer `map→odom` 이 스캔보다 늦게 옴). 설계대로 그 장만 건너뛰고 다음 장으로 감 — 막고 기다리지 않음 📁 `raw/sim_B_lowrl_explore/launch_log_summary.txt`.
+- 🧪 옛 시뮬 실측(sim B, 지움 — [커밋 6d6b9b87](https://github.com/juyoung020/limo_fire_ws/tree/6d6b9b87/docs/exam/raw/sim_B_lowrl_explore/launch_log_summary.txt))에서 실제로 났다: `explorer` 이 `TF map → base_link (장 시각) 없음: Lookup would require extrapolation into the future. Requested time 25.1 but the latest data is at time 24.9 — 이 장 건너뜀` 을 9 번 냄(시뮬이 실시간의 0.3 배로 느려 Cartographer `map→odom` 이 스캔보다 늦게 옴). 설계대로 그 장만 건너뛰고 다음 장으로 감 — 막고 기다리지 않음.
 - 반대 방향의 해법도 있다: `smoke_mode` 는 `map → odom` 을 **stamp = now() + 1.0 s 로 앞날짜**를 찍어 20 Hz 로 냄(`transform_tolerance` 1.0, AMCL 과 같은 방식) — 늦게 묻는 노드도 extrapolation 없이 받게. 🧪 sim C 에서 이 변환은 같은 stamp 가 반복(dup 150/235)되는데, 벽시계 20 Hz 타이머가 느린 시뮬 시계보다 자주 돌아서다 📁 `raw/sim_C_patrol/tf_frames.txt`, `smoke_mode_node.cpp` 407 줄.
 - PC·로봇이면 `timedatectl` 로 NTP(시간 동기) 확인 — 로봇 NTP 설정은 ⚠ "확인 필요" 로 남아 있음. 📁 `limo_fire_bringup/README.md` (가) 절.
 
@@ -488,26 +480,26 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - 다른 선택지의 문제: 알고리즘 최적화는 48 µs 를 줄여도 전체가 안 바뀜. 영상 640×480 깊이 614 KB × 30 장/초 × 구독 프로세스 수 만큼 복사된다(`docs/runtime_io.md` 복사 표).
 - 📁 `limo_upper_keep/wt_rust/docs/onboard_rust.md`, 커밋 a3d4ea8. ⚠ 1 675 ms 원 측정 커밋은 못 찾음.
 
-**Q13. 탐사 위층(어디로 갈까)은 왜 LLM 판단 모델이 아니라 규칙인가?**
-- 시험: 위층으로 LLM 판단 모델(d1-3B, 로봇 안 llama-server, LoRA 미세조정)을 붙여 봤다. 시뮬 8 장면 × 4 판, 180 초까지 덮음 AUC 에서 판단 모델(후보 최대 6) 0.626·90 % 덮는 데 184 s, 규칙(점수 1 등 후보) 0.677·134 s — 규칙이 더 빨랐다.
-- 부담: 로봇 안에 LLM 서버·모델 파일(2.9 GB)을 두고, 판단마다 Orin 에서 약 1.7~1.9 초 기다려야 했다.
-- 결정(2026-11-23): 판단 모델 코드·모델을 지우고 위층은 규칙만. "○○ 로 가" 도 규칙(`object_pick.h` — 물체 이름·클래스 낱말 → 가장 가까운 그 물체 앞 설 자리). 시뮬(`low_explore_check --upper cand`)과 실물 노드가 같은 규칙 코드를 쓴다.
-- 되살리려면 지우기 직전 커밋 `27d79f3a` 에서 꺼냄 📁 `README.md` "프론티어 탐사".
+**Q13. 탐사 위층(어디로 갈까)은 왜 규칙인가?**
+- 규칙: 후보마다 "새로 알게 될 넓이 ÷ 가는 시간" 점수를 매겨 1 등으로 간다. 1 초마다 다시 보되 지금 목표가 1 등에 넉넉히 가까우면 이어 가고, 실패하면 바로 바꾼다.
+- 까닭: 시뮬 8 장면 × 4 판, 180 초까지 덮음 AUC 에서 규칙 0.677·90 % 덮는 데 134 s 로, 시험한 다른 위층(FUEL 0.559·228 s 등)보다 빨랐다. 계산은 한 걸음 안에 끝나 기다림이 없다.
+- "○○ 로 가" 도 규칙(`object_pick.h` — 물체 이름·클래스 낱말 → 가장 가까운 그 물체 앞 설 자리). 시뮬(`low_explore_check --upper cand`)과 실물 노드가 같은 규칙 코드를 쓴다.
+- 다른 위층 판들은 2026-11-23 코드에서 지웠다 📁 `README.md` "프론티어 탐사", 커밋 `bd741233`.
 
 ### 탐사·주행 설계
 
 **Q14. 탐사는 왜 강화학습(RL)을 버리고 A* 로 갔나? (sim2real gap, 시뮬-실물 격차)**
 - 문제: 아래층 RL 정책(low_w3 36000)이 실물에서 자주 서거나 제자리에서 돎 — `1116_fuel_rl_1` 걸음의 **77 % 가 v ≈ 0**. 시뮬에서도 기준 미달(사람 충돌 0.337 /100 m, 한도 0.10).
-- 같은 날(2026-11-16) 실물 네 조합(fuel+RL · 가까운 후보+RL · 판단 모델+RL · 판단 모델+A*) 중 **A* 아래층** 조합이 가장 잘 됨(당시 위층은 판단 모델). 위층 RL 도 단순 규칙을 못 이김(157.4 s/0.740 대 150.2 s/0.771).
-- 결정: 아래층 = 로봇 지도 위 A* 경로 추종. 위층은 그때 판단 모델(LLM)로 했다가 2026-11-23 규칙으로 바꿈(Q13). RL 코드는 `archive/rl/`.
-- ⚠ 실물 RL 대 A* 를 같은 표로 잰 수치는 기록에 없음. A* 실물 값은 `1116_decider_rule_2`: v≈0 몫 0.35, |v| 0.42 m/s, 아는 넓이 65/93/102/111 m² (10/20/40/70 s) — `train/explore/sim/analysis/real_limo.md`.
+- 같은 날(2026-11-16) 실물 네 조합(아래층 RL 셋 · A* 하나) 중 **A* 아래층** 조합이 가장 잘 됨. 위층 RL 도 단순 규칙을 못 이김(157.4 s/0.740 대 150.2 s/0.771).
+- 결정: 아래층 = 로봇 지도 위 A* 경로 추종. 위층은 규칙(Q13). RL 코드는 `archive/rl/`.
+- ⚠ 실물 RL 대 A* 를 같은 표로 잰 수치는 기록에 없음. A* 실물 값은 녹화 `1116_decider_rule_2`(릴리스 파일 이름): v≈0 몫 0.35, |v| 0.42 m/s, 아는 넓이 65/93/102/111 m² (10/20/40/70 s) — `train/explore/sim/analysis/real_limo.md`.
 - 다른 선택지의 문제: 시뮬을 더 맞추는(domain randomization) 길은 시연까지 시간이 없음, A* 는 실물에서 바로 검증 가능.
 
 **Q15. 뒤로 물러나는 회복 동작이 많다. (물러나기 몫)**
 - 기록: `real_obj_1` 64 s 중 **20 %** 가 −0.05 m/s 물러나기(복구 BackUp 6 s 한 번 + RPP 충돌 검사에 걸릴 때마다 물러남), 그때 라이다 최소 거리 0.53~0.90 m. ⚠ "24 %" 라는 수치는 기록에서 못 찾음(가까운 것: 시뮬에서 RL 이 닫힘 시간 23~24 % 짧았음 — `archive/rl/train/explore/mdp/README.md`).
 - 🧪 이번 Webots 실행에서도 Nav2 회복이 그대로 보였다: `RegulatedPurePursuitController detected collision ahead!` 38 번, `Starting point in lethal space` 10 번, `spin failed`·`backup failed`(앞이 막혀 Collision Ahead 로 끝) 각 2 번 — `raw/sim_A_slam_explore/launch_log_summary.txt`.
 - 🧪 (옛 구성) 그 결과 Nav2 판 프론티어 탐사(`frontier_explorer`, 2026-11-20 지움)는 이번 실행에서 `탐사 끝 (all_blacklisted) — 214.9 s, 목표 29 · 도착 0 · 포기 5`, 지도 29.6 m² 로 끝났다 — 목표마다 Nav2 가 포기해 블랙리스트에 쌓임 📁 `raw/sim_A_slam_explore/explore/frontier_explorer_log.txt`. 같은 미로에서 저장 지도 순찰 목표(sim C)는 회복 0 번으로 15.9 s(시뮬 시각)에 SUCCEEDED 📁 `raw/sim_C_patrol/nav_goal.txt` — SLAM 중(지도가 계속 바뀌고 미지 칸이 많음)이 더 어렵다.
-- 우리 노드도 같은 미로에서 막혔다: 🧪 sim B `explorer` 이 켠 지 30 s 만에 `paused — 닿음 (신호 4: 멈춤)` — 명령을 내는데 바퀴·자이로가 안 움직이면 "닿음" 으로 보고 멈춘 뒤 사람이 다시 켜야 함(`contact_resume_s` 0). 시뮬이 느린 탓도 있어 실물 판단은 아님 📁 `raw/sim_B_lowrl_explore/launch_log_summary.txt`.
+- 우리 노드도 같은 미로에서 막혔다: 🧪 옛 시뮬 실측(sim B, 지움)에서 `explorer` 이 켠 지 30 s 만에 `paused — 닿음 (신호 4: 멈춤)` — 명령을 내는데 바퀴·자이로가 안 움직이면 "닿음" 으로 보고 멈춘 뒤 사람이 다시 켜야 함(`contact_resume_s` 0). 시뮬이 느린 탓도 있어 실물 판단은 아님 📁 [커밋 6d6b9b87](https://github.com/juyoung020/limo_fire_ws/tree/6d6b9b87/docs/exam/raw/sim_B_lowrl_explore/launch_log_summary.txt).
 - 원인: 좁은 덕트 미로 + 팽창 반경 0.45 m(`inflation_radius`)·`cost_scaling` 때문에 로봇 중심이 치명 칸(lethal) 에 들어가 계획이 실패 → 회복 트리(clear costmap → spin → wait → backup).
 - 해결 방향: 우리 A* 추종기는 "막히면 뒤로 물러나지 않고 그 목표를 빼고 다시 묻기"(`task_sup.h` Goto: stall 이면 못 감). Nav2 쪽은 팽창·footprint 값을 미로 폭에 맞춰야 함.
 - 다른 선택지의 문제: 팽창을 너무 줄이면 벽을 긁고, 회복을 끄면 막힌 채 영원히 섬.
