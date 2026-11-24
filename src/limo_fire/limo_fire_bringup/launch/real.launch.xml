@@ -95,7 +95,10 @@
   <!-- 새 통합 뷰어 (limo_fire_viewer): 로봇 화면에서 보려면 rviz:=false viewer:=true.
        PC 에서 원격으로 볼 때는 로봇은 rviz:=false 로만 띄우고 PC 에서 ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 IP> -->
   <group if="$(var viewer)">
-    <include file="$(find-pkg-share limo_fire_viewer)/launch/viewer.launch.xml"/>
+    <include file="$(find-pkg-share limo_fire_viewer)/launch/viewer.launch.xml">
+      <!-- 이 launch 의 robot(true/false) 가 viewer 의 robot(원격 주소)로 새면 LIMO_VIEWER_PEER=true 로 DDS 설정이 깨짐 — 로봇 화면은 같은 컴퓨터라 비움 -->
+      <arg name="robot" value=""/>
+    </include>
   </group>
 
   <group if="$(var bt)">
