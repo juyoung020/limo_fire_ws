@@ -24,6 +24,7 @@ namespace lxc {
 
 struct Params {
   int decide_steps = 10;    // EnvCfg::decide_steps (1 s)
+  int idle_steps = 2;       // 목표가 없을 때의 결정 주기 (걸음, 0.2 s — 후보 모드만. 0 = decide_steps 그대로)
   float bl_r = 0.5f;        // 피하는 칸 반경 (m) — EnvCfg::rec_bl_r (0 이면 0.5)
   int bl_steps = 100;       // 피하는 시간 (걸음) — EnvCfg::rec_bl_steps (0 이면 10 s)
   bool avoid = true, redecide = true, stick = true;   // combine_run 기본 (--no-avoid · --no-redecide · --no-stick 로 끔)
@@ -35,9 +36,20 @@ struct Params {
   // 복도를 오가던 것 (hssd_103997718 씨앗 4 — sim/analysis/real_limo.md "층 전용 격자"). Nav2 progress_checker(움직임만 봄)에 목표 쪽 진척을 더한 것. 0 = 끔.
   int approach_steps = 200;   // 20 s (잠정)
   float approach_m = 0.5f;    // m (Nav2 progress_checker required_movement_radius 와 같은 값)
-  int cand_commit = 1;      // 후보 0 번 규칙의 붙들기: 0 = 고른 차례 점수(겹침 뺀 값)로 keep 배 · 1 = 겹침 안 뺀 점수(넓이/시간)로 keep 배 (FUEL 처럼 새 것이 margin 넘게 좋을 때만 바꿈)
+  int cand_commit = 2;      // 후보 0 번 규칙의 붙들기: 0 = 고른 차례 점수(겹침 뺀 값)로 keep 배 · 1 = 겹침 안 뺀 점수(넓이/시간)로 keep 배 (FUEL 처럼 새 것이 margin 넘게 좋을 때만 바꿈)
+                            //   · 2 = 자리 붙들기 (아래 hold_* — 2026-11-25 기본, 사용자: "목표가 시도 때도 없이 바뀌는 게 문제"). 놓았을 때 다시 고르는 법은 1 과 같음
                             // 2026-11-24 기본 1 (사용자 결정): 확인 묶음 64 판 되돌아감(A→B→A) 4.25 → 2.82 /분 (−34 %), AUC180 짝 차이 −0.008 ± 0.018 (차이 없음),
                             //   성공 63 → 62 · 진척 없음 0 → 2 (미리 정한 기준은 못 넘음 — 왕복이 눈에 덜 띄게 하려고 켬). reports/explore_speed2.md, lp_runs/speed2
+  // 자리 붙들기 (cand_commit 2 — 2026-11-25, reports explore_fast_1125.md): 한 번 정한 목표 칸을 덩어리 번호 · 다른 후보 점수와 무관하게 붙듦. 놓는 때는
+  //   도착(통과 반경) · 실패(막힘 · 경로 없음 · 못 다가감) · 쓸모없어짐(그 자리에서 볼 새 넓이가 hold_min_m2 아래이거나 고를 때의 hold_frac 배 아래) ·
+  //   그 자리 곁에 새 막힘이 보임(막힘까지 간격이 고를 때보다 hold_clear_drop 넘게 줄어듦 — 새 시점을 다시 뽑게: 붙든 채 가면 경로 없음 · 경로 끝 밖 실패가 됨)
+  // 근거 (실물 1124 녹화 65 s · 결정 66 개 — lp_runs/fast1125 goal_causes.py): 목표 바뀜 24 번 = 번호 끊김(1 m 안에 새 번호) 9 · 덩어리 사라짐 8 · 점수에 밀림 4 ·
+  //   같은 번호 자리 옮김 3. 시뮬 맞추기 64 판: 목표 칸 바뀜 18.5 → 10.8 /분 · 되돌아감(A→B→A) 3.19 → 0.61 /분 (붙들기만), AUC180 −0.013 ± 0.038.
+  //   hold_frac 0.5 는 일찍 놓아 판이 일찍 끝남(AUC180 −0.084 ± 0.052), 0.1 · 0 은 차이 없음 — 0.25 (잠정). 다른 후보의 넓이/시간이 붙든 자리의 2 배를 넘으면
+  //   바꾸는 길도 재 봤으나 차이 없어 뺌
+  float hold_min_m2 = 1.0f;
+  float hold_frac = 0.25f;
+  float hold_clear_drop = 0.1f;   // m (칸 둘)
   int blk_abort_steps = 0;  // 지금 목표로 가며 충돌 검사 막힘(kLowImm) 걸음이 이만큼이면 그 목표 실패 · 피함 · 다시 결정 (EnvCfg::rec_abort — env.yaml recovery.goal_abort, 0 = 끔)
   bool use_cand = false;    // 위층 후보 = scripts/cand_view.h (서는 자리 ≤ 8 개, 안정 번호). decide 는 후보 만들기(build_cands) → 고르기(cand_pick) → go_cand
   cand::Opt cand;
@@ -73,7 +85,10 @@ class Ctl {
     for (int k = 0; k < kBl; ++k) { av_cell_[k] = -1; av_until_[k] = 0; }
   }
   // 이번 걸음에 결정하나
-  bool due(const sim::EnvState& s) const { return s.step % p_.decide_steps == 0 || redo_; }
+  // (목표가 없는 동안은 idle_steps 걸음마다 — 후보가 생기는 대로 바로 출발. 결정 주기 1 s 를 기다리면 판 시작 · 후보가 잠깐 비었을 때마다 최대 1 s 를 서서 돌았다)
+  bool due(const sim::EnvState& s) const {
+    return s.step % p_.decide_steps == 0 || redo_ || (p_.use_cand && p_.idle_steps > 0 && cmd_.follow == 0 && s.step % p_.idle_steps == 0);
+  }
   // 결정 → 아래층 명령. why: 0 fuel · 1 slot0 (fuel 대신 또는 use_fuel 끔) · 2 목표 없음
   sim::LowCmd decide(const View& v, fu::Work& work, int* why = nullptr) {
     const sim::EnvState& s = *v.s;
@@ -115,6 +130,7 @@ class Ctl {
     cand_step_ = s.step;
     cand::In in{v.c, v.W, v.lmap, v.trail, v.cam, v.s, [this, &s](int cell) { return avoided(cell, s.step); }};
     in.reach = v.reach;
+    in.hold = p_.cand_commit == 2 && cmd_.follow != 0 ? cmd_.target : -1;
     in.avoid_s = (float)(p_.bl_steps * (double)v.c->substeps * v.c->dt);   // 실패 뒤 피하는 시간과 같게
     cout_ = cand::build(in, p_.cand, cmem_, cwork_);
     // 대충 다 앎 판정: 후보 0 · 남은 덩어리 모두 구멍(대충 아는 굵은 칸 안)이거나 버림(같은 자리 실패 give_up 번) — 덩어리 0 개도
@@ -129,6 +145,12 @@ class Ctl {
     last_dec_ = s.step;
     ++n_dec_;
     const int idx = cand_pick();
+    if (idx == kKeep) {   // 자리 붙들기: 지금 목표 칸 그대로 (번호 · 막힘 셈도 그대로)
+      ++n_hold_;
+      slot_ = 0;
+      if (why) *why = 0;
+      return cmd_;
+    }
     if (idx < 0) {
       cmd_ = sim::LowCmd{-1, 0};
       slot_ = -1;
@@ -140,19 +162,27 @@ class Ctl {
     cmem_.note_target(c.id, s.step, v.W->ox + (c.vp % v.W->gw + 0.5f) * v.c->res, v.W->oy + (c.vp / v.W->gw + 0.5f) * v.c->res);
     if (c.id != cur_id_ || cmd_.follow == 0) blk_n_ = 0;   // 목표가 바뀌면 막힘 셈을 새로
     cur_id_ = c.id;
+    hold_gain0_ = c.gain_m2;
+    hold_clear0_ = std::min(c.clear_m, v.c->close_radius + p_.cand.margin);   // 시점 자격 간격(몸통 + margin)보다 넓었으면 그 간격까지만 지키면 됨
+    held_ = true;
     cmd_ = sim::LowCmd{c.vp, 1};   // 규칙 추종기: 목표 칸 그대로 (fuel 과 같은 길)
     slot_ = 0;
     if (why) *why = 0;
     return cmd_;
   }
+  static constexpr int kKeep = -2;   // cand_pick: 지금 목표 칸 그대로 (자리 붙들기)
   int cand_pick() const {
+    const auto full = [&](const cand::Cand& c) { return c.gain_m2 / (c.t_s + p_.cand.t0); };
+    if (p_.cand_commit == 2 && held_ && cmd_.follow != 0 && cmd_.target >= 0 && cout_.hold_ok &&
+        cout_.hold_gain_m2 >= std::max(p_.hold_min_m2, p_.hold_frac * hold_gain0_) &&
+        cout_.hold_clear_m >= hold_clear0_ - p_.hold_clear_drop)   // 붙든 자리가 아직 쓸모 있고 곁에 새 막힘이 없음
+      return kKeep;
     if (cout_.c.empty()) return -1;
     if (cur_id_ >= 0 && cmd_.follow != 0)
       for (int i = 0; i < (int)cout_.c.size(); ++i)
         if (cout_.c[i].id == cur_id_ && !cout_.c[i].in_avoid && !cout_.c[i].recent_fail) {
           if (p_.cand_commit == 0) { if (cout_.c[i].score >= p_.cand.keep * cout_.c[0].score) return i; break; }
           // 1: 겹침을 안 뺀 넓이/시간 — 지금 목표가 차례에서 밀려 겹침 몫이 빠져도 바꾸지 않게. 가장 좋은 것보다 1/keep 배 넘게 나쁠 때만 바꿈
-          const auto full = [&](const cand::Cand& c) { return c.gain_m2 / (c.t_s + p_.cand.t0); };
           float best = 0.f;
           for (const cand::Cand& c : cout_.c) best = std::max(best, full(c));
           if (full(cout_.c[i]) >= p_.cand.keep * best) return i;
@@ -160,7 +190,7 @@ class Ctl {
         }
     // 규칙(대신 고르기)은 최근 실패·피하는 칸 후보를 안 고름 — 목록에서 그런 것은 맨 뒤라 앞에서 처음 나오는 성한 것. 모두 실패면 목표 없음 (제자리 회전)
     const auto ok = [&](const cand::Cand& c) { return !c.recent_fail && !c.in_avoid; };
-    if (p_.cand_commit == 1) {   // 바꿀 때도 겹침 안 뺀 넓이/시간이 가장 큰 것
+    if (p_.cand_commit >= 1) {   // 바꿀 때도 겹침 안 뺀 넓이/시간이 가장 큰 것
       int bi = -1;
       for (int i = 0; i < (int)cout_.c.size(); ++i)
         if (ok(cout_.c[i]) && (bi < 0 || cout_.c[i].gain_m2 / (cout_.c[i].t_s + p_.cand.t0) > cout_.c[bi].gain_m2 / (cout_.c[bi].t_s + p_.cand.t0))) bi = i;
@@ -173,6 +203,7 @@ class Ctl {
   const cand::Out& cands() const { return cout_; }
   const cand::Mem& cand_mem() const { return cmem_; }
   int cur_id() const { return cur_id_; }
+  long n_hold() const { return n_hold_; }       // 자리 붙들기로 목표를 그대로 둔 결정 수 (재기)
   long n_refail() const { return n_refail_; }   // 최근 실패 후보로 간 수 (재기 — low_explore_check)
   // 대충 다 앎 (사용자 목표 — 공간을 대충 빨리 앎): 후보 0 개이고 남은 덩어리가 모두 구멍인 상태가 rough_steps 이어짐. 노드·확인 도구가 판 끝으로 씀 (시뮬 == 실물 같은 판정)
   bool rough_done(int step) const { return p_.use_cand && rough_since_ >= 0 && step - rough_since_ >= p_.rough_steps; }
@@ -186,6 +217,7 @@ class Ctl {
       ++n_stall_;
       avoid_add(rl.stall_tgt, s.step);
       fmem_ = fu::Mem();
+      held_ = false;
       if (p_.avoid) redo_ = true;
     }
     sig_prev_ = rl.stall;
@@ -196,6 +228,7 @@ class Ctl {
         ++n_blk_;
         avoid_add(cmd_.target, s.step);
         fmem_ = fu::Mem();
+        held_ = false;
         redo_ = true;
         blk_n_ = 0;
       }
@@ -206,6 +239,7 @@ class Ctl {
       ++n_far_;
       avoid_add(cmd_.target, s.step);
       fmem_ = fu::Mem();
+      held_ = false;
       redo_ = true;
     }
     if (cmd_.follow != 0 && !far_) {   // fuel follow 1
@@ -218,7 +252,7 @@ class Ctl {
         else if (off) cmem_.note_end(cur_id_, s.step, cand::kOffPath);
         else if (nopath) cmem_.note_end(cur_id_, s.step, cand::kNoPath);
       }
-      if (reached || off || nopath) fmem_ = fu::Mem();
+      if (reached || off || nopath) { fmem_ = fu::Mem(); held_ = false; }   // 도착 · 못 감: 붙든 자리를 놓음
       if (p_.redecide && (reached || off || nopath)) {
         if (off) avoid_add(cmd_.target, s.step);
         if (nopath) avoid_add(cmd_.target, s.step);
@@ -247,6 +281,7 @@ class Ctl {
     ++n_stall_;
     if (cmd_.follow != 0) avoid_add(cmd_.target, s.step);
     fmem_ = fu::Mem();
+    held_ = false;
     redo_ = true;
   }
   const sim::LowCmd& cmd() const { return cmd_; }
@@ -288,6 +323,10 @@ class Ctl {
   cand::Out cout_;
   int cur_id_ = -1;
   long n_refail_ = 0;
+  float hold_gain0_ = 0.f;   // 지금 목표를 고를 때의 예상 새 넓이 (자리 붙들기의 '쓸모없어짐' 기준)
+  float hold_clear0_ = 0.f;  // 그때 막힘까지 간격 (시점 자격 간격으로 자름)
+  bool held_ = false;        // 지금 목표 칸을 붙들고 있음 (도착 · 실패 때 놓음)
+  long n_hold_ = 0;
   int cand_step_ = -1;   // build_cands 를 마지막으로 부른 걸음
   int rough_since_ = -1;   // 후보 0 · 모두 구멍인 결정이 이어진 첫 걸음 (아니면 −1)
   int ap_tgt_ = -1, ap_step_ = 0;   // 다가감 재기: 기준 목표 칸 · 남은 길이가 마지막으로 줄어든 걸음

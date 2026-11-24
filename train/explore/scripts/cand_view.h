@@ -84,6 +84,7 @@ struct Cand {
   int vp = -1, anc = -1;  // 목표 칸(시점) · 덩어리 대표 칸 (로봇에서 BFS 가장 가까운 프론티어 칸)
   float t_s = 0;          // 가는 시간 = 길 / v_eff + 첫 회전 / ω_eff
   float gain_m2 = 0;      // 예상 새로 보이는 모름 넓이 (m², 광선 gain_m 안)
+  float clear_m = 0;      // 시점 칸에서 막힘(지도 막힘 + 깊이 층)까지 (m)
   float score = 0;        // 앞 후보들이 안 덮은 몫 / (t + t0) — 고른 차례
   int kept = 0;           // 지난 결정의 시점 칸을 그대로 씀
   // 기억 (Mem 이 결정 사이에 들고 감 — 부르는 쪽이 note_* 로 알림)
@@ -108,6 +109,10 @@ struct Out {
   int n_gaveup = 0;       // 그중 버림: 시점 곁 실패가 Opt::give_up 번 이상 (구멍과 따로 셈)
   int rotate = 0;         // 후보 0 개인데 쉬는 덩어리가 모두 로봇 곁 → 제자리 회전으로 봄
   int reused = 0;         // 프론티어 찾기를 같은 걸음 관측 것으로 (In::reach)
+  // 붙든 자리 (In::hold — 지금 가고 있는 목표 칸) 를 지금 지도로 다시 잰 값: 덩어리 번호와 무관하게 "그 자리에 가면 아직 새로 보이는 넓이가 있나"
+  int hold_ok = 0;        // 갈 수 있고(번진 칸) · 피하는 칸 아님 · 막힘에서 몸통 + margin_min 밖 · 같은 자리 실패로 버린 곳 아님
+  float hold_gain_m2 = 0; // 그 자리에서 예상 새 넓이 (겹침 안 뺌 — Cand::gain_m2 와 같은 셈)
+  float hold_clear_m = 0; // 막힘까지 (Cand::clear_m 과 같은 셈)
   double ms = 0;          // 이 결정에 걸린 시간 (ms)
   double ms_part[6] = {0, 0, 0, 0, 0, 0};   // 찾기 · 거리 지도·방 · 덩어리 · 로봇 거리 · 시점 · 고르기
 };
@@ -181,6 +186,7 @@ struct In {
   float fail_m = 1.0f;                // m — 실패 자리 이어 받기 반경
   float avoid_s = 10.f;               // s — 실패 뒤 이 시간 동안 recent_fail (Ctl 피하기 시간과 같게 — 부르는 쪽이 줌)
   const sim::ReachKeep* reach = nullptr;   // 같은 걸음 관측의 프론티어 찾기 (RobotEnv::reach_keep — 입력이 같을 때만 씀, 없으면 직접 찾음)
+  int hold = -1;                      // 붙든 자리 (지금 목표 칸, −1 없음) — Out::hold_* 로 다시 잼 (low_explore_ctl.h Ctl 의 자리 붙들기)
 };
 
 namespace detail {
@@ -664,6 +670,7 @@ struct Run {
     cd.id = L.id; cd.age = L.age; cd.vp = L.vp; cd.anc = nd.anc; cd.kept = L.kept;
     cd.t_s = (float)L.t;
     cd.gain_m2 = (float)(L.g * area_k);
+    cd.clear_m = (float)dto_m(L.vp);
     cd.score = (float)p.sc;
     const double wx = W.ox + (L.vp % gw + 0.5) * res, wy = W.oy + (L.vp / gw + 0.5) * res, dt = (double)c.substeps * c.dt;
     int fs = -1;
@@ -709,6 +716,12 @@ inline Out build(const In& in, const Opt& o, Mem& mem, Work& w) {
   R.robot_dist();
   R.lap(3);
   R.coarse_stats();
+  if (in.hold >= 0 && in.hold < R.n && R.pass(in.hold) && !in.avoided(in.hold) && R.dto_m(in.hold) >= R.c.close_radius + o.margin_min && !R.gave_up(in.hold)) {   // 붙든 자리
+    const long g = R.gain(in.hold, false);
+    out.hold_ok = 1;
+    out.hold_gain_m2 = (float)(g * R.area_k);
+    out.hold_clear_m = (float)R.dto_m(in.hold);
+  }
   // 3 · 4 · 5. 덩어리마다 시점 뽑기 → 거르기 → 점수 (없으면 쉼)   6. 번호 잇기
   std::vector<detail::Run::Live> live;
   std::vector<uint8_t> used_prev(mem.prev.size(), 0);

@@ -9,6 +9,7 @@ constexpr int kLpV = 8;     // 목표 속도 마디 상한
 constexpr int kLpK1 = 16;   // 앞 곡률 마디 상한
 constexpr int kLpK2 = 8;    // 뒤 곡률 마디 상한
 constexpr int kLpN = 40;    // 지평 걸음 상한
+constexpr int kLpOff = 7;   // 경로 따라가기 궤적의 앞 점 옆 틈새 상한 (EnvCfg::lp_trk_off)
 
 struct LpCfg {
   int32_t on;            // 1 = path_step_a 가 RPP 추종기 대신 지역 계획기 (도착·목표 없음·경로 없음은 추종기 그대로)

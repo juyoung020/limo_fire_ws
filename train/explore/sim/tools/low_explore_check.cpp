@@ -106,6 +106,8 @@ int main(int argc, char** argv) {
   int tl_g1 = -1, tl_g2 = -1;   // 직전 목표 · 그 앞 목표 (칸)
   std::vector<int32_t> tl_last;  // 0.5 m 칸마다 마지막으로 지난 걸음 (−1 안 지남)
   std::string vid_log;    // --vid-log 접두: 그림용 기록 (0.5 s 마다 참 자세 · 지도 자세 · 목표 · 경로 · 명령 · 사람 → 접두.frames.tsv, 로봇 지도 0 모름 · 1 빈 · 2 막힘 → 접두.maps.bin)
+  std::string trace_log;  // --trace-log 파일: 걸음(0.1 s)마다 한 줄 — 걸음 · 참 자세 x y th · 참 몸통 v ω · 명령 v ω · 걸음 분류(low_task.h kLow*) · 목표 x y · 경로 점 수 · 지금 구간 ·
+                          //   다음 경로 점 x y · 위층 목표 번호 (주행 꼴을 걸음 단위로 볼 때 — 왜 느렸나 · 어디서 섰나)
   std::string time_log;   // --time-log (끝 세 칸 = 정답 충돌 걸음 · 사건 · 그중 사람 — 2026-11-25): 판 끝마다 아래층 걸음 분류(low_task.h kLow* 17 칸 걸음 수) · 이동 거리 · 도착 전 버린 구간 걸음·거리 · 남았던 거리 · 목적지 수 (실물 쪽 RobotEnv LowEp — 시간 손실 분해)
                           //   … 끝 칸들: 되돌아감 · 다시 지난 거리 · 이동 · 바뀜 까닭 3 · 목표 없음 회전 까닭 4 (대충 다 앎 기다림 · 후보 0 · 그중 곁 · 모두 실패) · 대충 다 앎 깨짐 ·
                           //   먼 되돌아감(A·B 1.5 m 넘게) · 방향 뒤집힘(옛 · 새 목표 방향 90° 넘게) — 아래 fprintf 차례 그대로
@@ -123,6 +125,8 @@ int main(int argc, char** argv) {
   int cand_every = 20;
   cand::Opt co;
   int cand_commit = -1;   // --cand-commit (음수 = lxc::Params 기본 — 실물 노드와 같음)
+  float hold_min = -1.f, hold_frac = -1.f;   // --hold-* (음수 = lxc::Params 기본)
+  int idle_steps = -1;    // --idle-steps (음수 = lxc::Params 기본)
   std::string logp;   // --log: 시뮬 쪽 결정마다 한 줄 (판 · 시각 · 목표 · 바뀜 · 뜀 · 목표 없음 까닭 · 닫힘) — 실물 녹화 low_explore_replay --log 와 견줌
   fu::Opt fo;
   fo.time = fo.global = fo.vp = true;   // 고른 조합 (scripts/README "combine_run — 위층 fuel": 시간 + 전역 + 시점)
@@ -158,6 +162,10 @@ int main(int argc, char** argv) {
     else if (a == "--cand-coarse") co.coarse_m = std::stof(nx());
     else if (a == "--cand-commit") cand_commit = std::stoi(nx());
     else if (a == "--cand-keep") co.keep = std::stof(nx());
+    else if (a == "--cand-w-eff") co.w_eff = std::stof(nx());
+    else if (a == "--idle-steps") idle_steps = std::stoi(nx());    // 목표가 없을 때 결정 주기 (걸음)
+    else if (a == "--hold-min") hold_min = std::stof(nx());        // 자리 붙들기 (--cand-commit 2): 쓸모없어짐 넓이 (m²)
+    else if (a == "--hold-frac") hold_frac = std::stof(nx());      //   고를 때 넓이의 몫
     else if (a == "--cand-known") co.known_frac = std::stof(nx());
     // 위층 결정 때마다 후보 생성(scripts/cand_view.h)을 두 쪽에서 — 비트 비교 · 시간 · 안정성 (주행은 그대로)
     else if (a == "--close-lidar") close_lidar = true;   // 닫힘을 라이다 지도만으로 (EnvCfg::low_explore 2 — 실물 노드 close_lidar)
@@ -170,6 +178,7 @@ int main(int argc, char** argv) {
     else if (a == "--lat-log") lat_log = nx();
     else if (a == "--time-log") time_log = nx();
     else if (a == "--vid-log") vid_log = nx();
+    else if (a == "--trace-log") trace_log = nx();
     else if (a == "--max-ep") max_ep = std::stoi(nx());
     else if (a == "--rerun") { rerun_s = std::stof(nx()); rerun_keep = std::stoi(nx()); }
     else if (a == "--fuel-v") fo.v_eff = std::stof(nx());
@@ -232,6 +241,9 @@ int main(int argc, char** argv) {
     robot.set_frontier_cache(fc_on, fc_check);   // 실물 노드(explorer_node.cpp)와 같은 규칙 (obs_all false)
     lp.cand = co;
     if (cand_commit >= 0) lp.cand_commit = cand_commit;
+    if (idle_steps >= 0) lp.idle_steps = idle_steps;
+    if (hold_min >= 0.f) lp.hold_min_m2 = hold_min;
+    if (hold_frac >= 0.f) lp.hold_frac = hold_frac;
     lxc::Ctl cs(lp), cr(lp);
     const double dt = (double)hc.cfg.substeps * hc.cfg.dt;
     std::vector<std::vector<float>> l_cov;   // 덮음 값들, 1 s 마다 (판 끝까지)
@@ -459,6 +471,21 @@ int main(int argc, char** argv) {
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
         t_act += ms;
         t_act_max = std::max(t_act_max, ms);
+      }
+      if (!trace_log.empty()) {   // --trace-log: 걸음마다 (실물 쪽 RobotEnv 의 목표 · 경로 · 분류, 참 자세 · 몸통 속도는 시뮬)
+        static FILE* tf = std::fopen(trace_log.c_str(), "w");
+        const sim::EnvState& re = robot.state();
+        const sim::EnvState& e = st[0];
+        const float res = hc.cfg.res;
+        const auto px = [&](int i) { return rw.ox + ((float)re.wp[2 * i] + 0.5f) * res; };
+        const auto py = [&](int i) { return rw.oy + ((float)re.wp[2 * i + 1] + 0.5f) * res; };
+        const int nx_i = re.p_n > 0 ? std::min(re.p_n - 1, std::max(0, re.p_i) + 1) : -1;
+        if (tf) {
+          std::fprintf(tf, "%d\t%.3f\t%.3f\t%.4f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%.2f\t%.2f\t%d\t%d\t%.2f\t%.2f\t%d\n", t, e.x, e.y, e.th, e.v, e.w, v, w, robot.low_ep().kind,
+                       re.goal_cell >= 0 ? rw.ox + ((float)(re.goal_cell % rw.gw) + 0.5f) * res : -99.f, re.goal_cell >= 0 ? rw.oy + ((float)(re.goal_cell / rw.gw) + 0.5f) * res : -99.f,
+                       re.p_n, re.p_i, nx_i >= 0 ? px(nx_i) : -99.f, nx_i >= 0 ? py(nx_i) : -99.f, cr.cur_id());
+          std::fflush(tf);
+        }
       }
       if (!vid_log.empty() && t % 5 == 0) {   // --vid-log: 그림용 (결정·명령과 무관 — 실물 쪽 RobotEnv 값 · 사람·참 자세는 시뮬)
         static FILE* vf = std::fopen((vid_log + ".frames.tsv").c_str(), "w");

@@ -187,7 +187,7 @@ DEV void cam_pixel(const EnvBatch& b, const EnvState& e, int env, int i, int pha
   int hcx, hcy;
   const int hit = cell_of(c, m, wx, wy, &hcx, &hcy);
   if (phase == 1) {
-    if (hit >= 0 && lh <= c.cam_obs_range && (bz >= c.cam_low_h || lh <= c.cam_low_range)) op(hit, (uint8_t)(1u << kv));
+    if (hit >= 0 && lh <= c.cam_obs_range && (bz >= c.cam_low_h || lh <= c.cam_low_range) && bz >= c.cam_min_h + c.cam_slope * lh) op(hit, (uint8_t)(1u << kv));
     return;
   }
   // 지우기: 수평 반 칸 간격 표본 (Nav2 clearVoxelLineInMap 의 3 차원 Bresenham 자리 — 표본이 건너뛴 칸은 안 지움 = 덜 지움 쪽)
@@ -241,6 +241,7 @@ DEV void cam_column(const EnvBatch& b, const EnvState& e, int env, int col) {
       const float hx = bx - c.cam_x, hy = by - c.cam_y, l2 = hx * hx + hy * hy;
       if (l2 > c.cam_obs_range * c.cam_obs_range || !(l2 < best)) continue;
       if (bz < c.cam_low_h && l2 > c.cam_low_range * c.cam_low_range) continue;   // 낮은 띠는 가까이만 (cam_pixel 표시와 같은 규칙)
+      if (c.cam_slope > 0.f && bz < c.cam_min_h + c.cam_slope * sqrtf(l2)) continue;   // 멀수록 높은 것만 (같은 규칙)
       best = l2;
       bx0 = bx;
       by0 = by;
@@ -422,6 +423,8 @@ DEV float path_monitor_scale(const EnvBatch& b, const EnvState& e, int env, floa
 }
 // 웨이포인트 사이 경로 칸 수 상한 (2 m) — 잠정. 2026-11-25 에 120 칸(6 m)으로 늘려 경로를 더 곧게 펴 봄: 탐사 표준 묶음 맞추기 64 판 AUC180 짝 차이 −0.039 ± 0.031 ·
 // 참 속도 −0.028 (직선이 막힘 곁 무게 3 띠를 길게 지나 막힘 곁 감속 · 제자리 회전이 늚). 직선이 무게 2 띠를 늘 지나게 하면 −0.050 ± 0.035 · 닿음 6 → 9 — 둘 다 안 씀
+// 2026-11-25 (reports explore_fast_1125.md): 끈 당기기(직선의 무게 합 ≤ 건너뛴 경로 무게 합일 때만 가장 먼 칸으로 — 8 m 까지)도 해 봄: 구간이 안 길어짐
+// (가구 둘레 무게 띠가 직선을 막음 — 구간 평균 0.75 → 0.71 m), 맞추기 64 판 속도 · 곧게 감 차이 없음. 무게 합이 6 까지 커도 펴면 AUC180 −0.038 ± 0.025 · 닿음 6 → 9 — 안 넣음
 constexpr int kSegMax = 40;
 
 DEV int path_weight(bool st, bool c_mid, bool c_out) { return !st ? 0 : (c_out ? 1 : (c_mid ? 2 : 3)); }

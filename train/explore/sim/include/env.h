@@ -178,6 +178,17 @@ struct EnvCfg {
   // 바퀴 한도 (2026-11-25, drive.h WheelLimit · env.yaml drive.wheel_limit): 물리(drive_step)와 추종기 · 지역 계획기 · collision_monitor 의 섀시 모형이 같이 씀.
   // k 0 = 끔 (녹화 판 11 이하). 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 12)
   WheelLimit wlim;
+  // 탐사 빠르게 (2026-11-25, reports explore_fast_1125.md) — 모두 0 = 옛 동작 (녹화 판 12 이하). 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 13)
+  int32_t lp_trk;           // 1 = 지역 계획기에 경로 따라가기 궤적 (local_planner.track — local_planner.h traj_cmd kind 3) · 제자리 회전 궤적은 경로 앞 점 방향까지만
+  float lp_trk_rot, lp_trk_go;       // 그 궤적: 당근 방향 차가 lp_trk_rot (rad) 를 넘으면 제자리 회전, 돌다가 lp_trk_go 아래면 출발
+  float lp_trk_look, lp_trk_look_t;  // 당근 거리 = max(lp_trk_look m, 속도 × lp_trk_look_t s)
+  float lp_trk_clear;                // 그 궤적이 제자리에서 도는 자리: 가운데 ↔ 막힘 표면 ≥ 단단한 반지름 + 이 값 (m)
+  float lp_trk_tol;                  // 제자리 회전 궤적이 앞 점 방향에 맞았다고 보는 남은 각 (rad)
+  float lp_trk_tight, lp_trk_gap;    // 좁은 틈 가운데 줄: 경로 점의 틈이 단단한 반지름 + lp_trk_tight 보다 좁으면 경로 옆 ± lp_trk_gap (m) 안 가장 넓은 자리로
+  int32_t lp_trk_noff;               // 그 궤적의 앞 점 옆 틈새 수 (≤ kLpOff) · 값 (m, 왼쪽 +)
+  float lp_trk_off[kLpOff];
+  float cam_slope;                   // 깊이 층: 센서에서 수평 거리 d 의 점은 높이 ≥ cam_min_h + cam_slope · d 일 때만 표시 (env.yaml camera_obstacles.min_height_slope —
+                                     //   숙임 · 깊이 오차로 먼 바닥이 떠 보여 장애물로 찍히던 것. 0 = 옛 동작)
 };
 
 // 칸 격자 비트 (MapDev::grid, World::grid — env_host.cpp build_world)
@@ -706,8 +717,10 @@ DEV void path_step_b(const EnvBatch& b, EnvState& e, int env, bool imm, const Pa
     wc = 0.f;
     if (c.rec_nobk && c.imm_rot && !c.spin_free) {   // 서는 대신 당근 쪽으로 제자리 회전 (EnvCfg::imm_rot) — 막히면 반대쪽, 둘 다 막히면 섬
       // 지역 계획기 끼임(lp_block)은 wc 가 0 이라 그 계획기가 돌려던 쪽(lp_w)으로
+      // (지역 계획기가 경로 앞 점 방향에 맞춰 선 채 막힘 — lp_w 0 — 이면 돌지 않고 섬)
       const float w1 = ((s.lp_block ? s.lp_w : s.wc) >= 0.f ? 1.f : -1.f) * c.rot_w;
-      if (!path_imminent(b, e, env, 0.f, w1, 1e9f)) wc = w1;
+      if (s.lp_block && s.lp_w == 0.f && c.lp_trk) wc = 0.f;
+      else if (!path_imminent(b, e, env, 0.f, w1, 1e9f)) wc = w1;
       else if (!path_imminent(b, e, env, 0.f, -w1, 1e9f)) wc = -w1;
     }
     e.p_stops += 1;

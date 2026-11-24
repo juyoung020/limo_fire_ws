@@ -178,6 +178,8 @@ EnvHostCfg load_env_cfg(const std::string& path) {
       // 절이 없으면 띠 아래 끝 전체를 같은 거리로 (옛 동작)
       c.cam_low_h = c.cam_min_h;
       c.cam_low_range = c.cam_obs_range;
+      c.cam_slope = co["min_height_slope"] ? co["min_height_slope"].as<float>() : 0.f;   // 없으면 0 (옛 동작)
+      if (c.cam_slope < 0.f) throw std::runtime_error(path + ": camera_obstacles.min_height_slope 는 0 이상");
       if (const YAML::Node lb = co["low_band"]) {
         c.cam_low_h = lb["below"].as<float>();
         c.cam_low_range = lb["max_range"].as<float>();
@@ -287,6 +289,30 @@ EnvHostCfg load_env_cfg(const std::string& path) {
       L.body_tol = lp["inside_body_clear"].as<float>();
       L.inside_dip = lp["inside_dip"].as<float>();
       L.turn_first = lp["turn_first"] && lp["turn_first"].as<bool>() ? 1 : 0;
+      c.lp_trk = 0;
+      c.lp_trk_noff = 0;
+      for (float& q : c.lp_trk_off) q = 0.f;
+      c.lp_trk_rot = c.lp_trk_go = c.lp_trk_look = c.lp_trk_look_t = c.lp_trk_clear = c.lp_trk_tol = c.lp_trk_tight = c.lp_trk_gap = 0.f;
+      if (const YAML::Node tk = lp["track"]) {
+        if (tk["enabled"].as<bool>()) {
+          c.lp_trk = 1;
+          c.lp_trk_rot = tk["rotate_angle"].as<float>();
+          c.lp_trk_go = tk["go_angle"].as<float>();
+          c.lp_trk_look = tk["lookahead_min"].as<float>();
+          c.lp_trk_look_t = tk["lookahead_time"].as<float>();
+          c.lp_trk_clear = tk["rotate_clear"].as<float>();
+          c.lp_trk_tol = tk["aligned_angle"].as<float>();
+          c.lp_trk_tight = tk["gap_tight"].as<float>();
+          c.lp_trk_gap = tk["gap_search"].as<float>();
+          const YAML::Node of = tk["offsets"];
+          if (!of || !of.IsSequence() || of.size() < 1 || (int)of.size() > kLpOff) throw std::runtime_error(path + ": local_planner.track.offsets 는 1 ~ " + std::to_string(kLpOff) + " 개");
+          c.lp_trk_noff = (int)of.size();
+          for (int i = 0; i < c.lp_trk_noff; ++i) c.lp_trk_off[i] = of[i].as<float>();
+          if (!(c.lp_trk_go > 0.f && c.lp_trk_rot >= c.lp_trk_go && c.lp_trk_look > 0.f && c.lp_trk_look_t >= 0.f))
+            throw std::runtime_error(path + ": local_planner.track (0 < go_angle ≤ rotate_angle, lookahead_min > 0)");
+        }
+      }
+
       L.r_soft = lp["soft_dist"].as<float>();
       L.fwd_off = lp["window_forward"].as<float>();
       const YAML::Node wt = lp["weights"];

@@ -139,6 +139,7 @@ int main(int argc, char** argv) {
   std::string cam_cfg;
   bool layer_stat = false;
   float floor_track = 0.f;
+  float cam_slope = -1.f;   // --cam-slope: 깊이 층 '멀수록 높은 것만' 기울기를 바꿔 다시 돌림 (env.yaml camera_obstacles.min_height_slope — 음수 = 녹화 값 그대로)
   std::vector<float> ft_pitch;
   long ls_con_cam = 0, ls_con_any = 0, ls_con_ev = 0, ls_run = 0, ls_near5 = 0, ls_cells = 0, ls_lidar_free = 0, ls_low = 0, ls_far_low = 0, ls_frames = 0;
   fu::Opt fo;   // 실물 노드 기본 (config/explorer.yaml)
@@ -163,6 +164,7 @@ int main(int argc, char** argv) {
       else if (a == "--cam-z") cam_z = std::stof(nx());
       else if (a == "--cam-cfg") cam_cfg = nx();
       else if (a == "--layer-stat") layer_stat = true;
+      else if (a == "--cam-slope") cam_slope = std::stof(nx());
       else if (a == "--floor-track") floor_track = std::stof(nx());   // 장마다 바닥 맞춤으로 숙임 · 높이 (RobotEnv::set_floor_track — 설정에서 이 rad 안, 0 = 끔)   // 걸음마다 깊이 층 표시 몫 · 깊이 닿음 신호 (헛표시 · 헛닿음 견줌)   // 깊이 층 높이 띠(min · max · z_voxels · low_band)를 이 env.yaml 값으로 (녹화 머리의 옛 띠 대신 — 바닥이 찍히는지 지금 설정으로)
       else if (a == "--fuel-v") fo.v_eff = std::stof(nx());
       else if (a == "--fuel-w") fo.w_eff = std::stof(nx());
@@ -190,6 +192,7 @@ int main(int argc, char** argv) {
     lowrec::Reader rd(argv[1]);
     if (std::isfinite(cam_pitch)) { rd.hc.cfg.cam_cp = std::cos(cam_pitch); rd.hc.cfg.cam_sp = std::sin(cam_pitch); }
     if (std::isfinite(cam_z)) rd.hc.cfg.cam_z = cam_z;
+    if (cam_slope >= 0.f) rd.hc.cfg.cam_slope = cam_slope;
     if (!cam_cfg.empty()) {
       const sim::EnvHostCfg nc = sim::load_env_cfg(cam_cfg);
       sim::EnvCfg& k = rd.hc.cfg;
