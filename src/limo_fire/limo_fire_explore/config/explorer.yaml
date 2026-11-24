@@ -72,12 +72,16 @@
     scan_self_cal_s: 1.0      # s — 켠 뒤 외우는 최대 시간 (그 전에 자이로 scan_self_still_deg · 바퀴 scan_self_still_m 넘게 움직이면 거기서 끝) — 잠정
     scan_self_still_deg: 2.0
     scan_self_still_m: 0.02
-    contact_resume_s: 0.0     # > 0 이면 닿음으로 멈춘 뒤 이 시간 뒤 저절로 다시 켬 (0 = /explore/enable true 를 따로)
+    contact_resume_s: 0.0     # (con_mask 를 켰을 때만) > 0 이면 닿음으로 멈춘 뒤 이 시간 뒤 저절로 다시 켬 (0 = /explore/enable true 를 따로)
     max_speed: -1.0           # m/s, 음수 = 시뮬 한도 그대로 (자르지 않음)
-    # 닿음 정의 (SIM_CON_MASK 71 = 라이다 1 · 깊이 2 · 멈춤 4 · 가속 64, SIM_CON_STALL 2, SIM_CON_ACC 15 m/s²) — 그만둔 아래층 RL 학습(low_w3)에서 정한 값 그대로
-    con_mask: 71
-    con_stall: 2
-    con_acc: 15.0
+    # 닿음으로 멈추지 않음 (2026-11-25 사용자 결정): con_mask 0 = 어느 닿음 신호에도 안 섬 — 가까이만 가도 '닿음' 으로 서서 다시 눌러야 했음 (실물 1124: 4 번).
+    # 미리 피하기(경로 계획 · 지역 계획기 · 충돌 감시 · 깊이 층)는 그대로. 진짜로 박아 바퀴가 서면(stuck_drop_s) 그 목표를 버리고 다른 데로 감.
+    # 다시 켜려면 신호 비트 합: 라이다 1 · 깊이 2 · 멈춤 4 · 지도 8 · 사람 16 · 바퀴·자이로 32 · 가속 64 (옛 값 71 = 라이다 · 깊이 · 멈춤 · 가속). 시뮬 평가의 '닿음' 집계는
+    # 그대로 (env_cfg.cpp SIM_CON_MASK 71 — 판정이 아니라 측정). 신호는 /explore/status 에 계속 나옴
+    con_mask: 0
+    con_stall: 2              # 멈춤 신호: 명령은 가라는데 바퀴 · 자이로가 이 걸음(0.1 s) 이어 안 움직임
+    con_acc: 15.0             # 가속 신호 문턱 (m/s²)
+    stuck_drop_s: 1.0         # 멈춤 신호가 이만큼(s) 이어지면 그 목표를 버리고 그 자리를 피해 다시 고름 (주행 목표는 다시 계획). 0 = 끔 — 잠정
     con_cam_age_s: 3.0        # 깊이 닿음(신호 2)은 마지막 깊이 점이 이 안(s)에 찍힌 칸만 — 오래된 헛표시로 서지 않게 (계획은 그대로 피함, env_cfg.cpp SIM_CON_CAM_AGE 와 같은 값)
     record: ""                # 비우지 않으면 입력·명령 녹화 (꼴은 train/explore/sim/tools/low_node_rec.h — low_explore_replay · node_stats 로 다시 돌림)
     # 주행 목표 서버 (/explore/navigate_to_pose, 7 차 — 뒤로 안 감, reports/obstacle_nav.md 15 절). 나머지 nav_* 기본은 explorer_node.cpp 주석

@@ -6,8 +6,11 @@
 // 걸음 차례 (장 k): step(감각, 장 k) → 판 끝·닿음 → 위층 걸음 뒤 → 깊이 → [결정 차례면 위층 결정 → set_cmd] → set_slot · low_prepare → low_act → 명령
 // 명령을 0 으로 만드는 멈춤 조건:
 //   꺼짐(enable false · 처음) · 리모컨이 오토가 아님(/rc_state buttons[rc_button] ≠ rc_auto_value, 또는 rc_timeout 넘게 안 옴 — 꺼짐으로 바뀜, 다시 오토가 돼도
-//   enable true 를 따로 불러야 감) · 입력 끊김(라이다·TF·오도메트리 input_timeout 넘게 — 0, 돌아오면 이어 감) · 닿음(시뮬 contact.h sense_step 정의 —
-//   멈추고 꺼짐, contact_resume_s > 0 이면 그만큼 뒤 저절로 켬) · 끝(지도 닫힘 + 진척 없음 10 s · 진척 없음 · 시간 — 시뮬 판 끝 규칙).
+//   enable true 를 따로 불러야 감) · 입력 끊김(라이다·TF·오도메트리 input_timeout 넘게 — 0, 돌아오면 이어 감) · 끝(지도 닫힘 + 진척 없음 10 s · 진척 없음 ·
+//   시간 — 시뮬 판 끝 규칙).
+// 닿음 신호(시뮬 contact.h sense_step — 라이다 · 깊이 · 멈춤 · 가속 …)로는 멈추지 않는다 (2026-11-25 사용자 결정, 기본 con_mask 0): 가까이만 가도 '닿음' 으로 서서
+//   사람이 다시 눌러야 했음. 미리 피하기(경로 계획 · 지역 계획기 · 충돌 감시)는 그대로. 진짜로 박아 바퀴가 선 것(멈춤 신호가 stuck_drop_s 이어짐)은 그 목표를 버리고
+//   다른 데로 감. con_mask 를 0 아닌 값으로 주면 옛 동작(그 신호에 멈추고 꺼짐, contact_resume_s > 0 이면 그만큼 뒤 저절로 켬).
 // 위층 목표가 없는 걸음(판 시작·프론티어 없음)은 시뮬과 같게 규칙 추종기의 제자리 회전.
 // dry_run:=true (기본): /cmd_vel 발행자를 아예 안 만들고 같은 명령을 cmd_debug 에만.
 // 컴포넌트: app.launch.xml 이 인식(object_detector · object_map)과 한 프로세스 · 한 스레드 실행기에 올린다 (docs/runtime_io.md).
@@ -98,6 +101,7 @@ class ExplorerNode : public rclcpp::Node {
     require_rc_ = declare_parameter<bool>("require_rc", true);
     rc_resub_s_ = declare_parameter<double>("rc_resubscribe_s", 2.0);   // 발행자가 있는데 이만큼 못 받으면 /rc_state 구독을 새로 만듦 (rc_watch.h)
     contact_resume_s_ = declare_parameter<double>("contact_resume_s", 0.0);
+    stuck_drop_s_ = declare_parameter<double>("stuck_drop_s", 1.0);   // 명령은 가라는데 바퀴 · 자이로가 이만큼(s) 안 움직이면 그 목표를 버리고 다시 고름 (0 = 끔)
     max_speed_ = declare_parameter<double>("max_speed", -1.0);
     record_ = declare_parameter<std::string>("record", "");
     debug_ = declare_parameter<bool>("debug", false);   // RViz 표시 토픽 (끄면 안 만듦 — 판단·명령은 같음)
@@ -1483,7 +1487,20 @@ class ExplorerNode : public rclcpp::Node {
     env_->step(p, s);
     const sim::EnvState& e = env_->state();
     const bool nav_on = nav_gh_ != nullptr;   // 주행 목표 중: 탐사 판 끝(닫힘 · 진척 없음 · 대충 다 앎)은 안 봄
-    // 닿음 (시뮬 contact.h sense_step — e.contact = 닿음 신호 & con_mask): 멈추고 끔
+    if (running()) sig_seen_ |= dry_run_ ? (e.s_kind & ~sim::kConStall) : e.s_kind;   // /explore/status 에 알림 (dry run 의 멈춤 신호는 늘 참이라 뺌)
+    // 바퀴가 실제로 막힘 (멈춤 신호 — 명령은 가라는데 바퀴 오도메트리 · 자이로가 안 움직임, contact.h): 센서가 못 본 것에 박고 미는 중.
+    // stuck_drop_s 이어지면 멈추지 않고 그 목표를 버림 — 탐사는 그 자리를 피해 다른 후보로, 주행 목표는 다시 계획 (그래도 못 가면 진척 없음으로 끝)
+    if ((e.s_kind & sim::kConStall) && running() && !dry_run_ && stuck_drop_s_ > 0.0) {
+      if (++stuck_n_ >= std::max(1, (int)std::lround(stuck_drop_s_ / dt()))) {
+        stuck_n_ = 0;
+        RCLCPP_WARN(get_logger(), "바퀴가 막힘 (명령 %.2f m/s · %.2f rad/s 에 바퀴 · 자이로 정지 %.1f s) — 이 목표를 버리고 다시 고름", e.cmd_v, e.cmd_w, stuck_drop_s_);
+        if (nav_gh_) env_->force_replan();
+        else ctl_->drop_goal(e);
+      }
+    } else {
+      stuck_n_ = 0;
+    }
+    // 닿음으로 멈춤 (e.contact = 닿음 신호 & con_mask — 기본 con_mask 0 이라 안 옴. 0 아닌 값으로 켠 옛 동작): 멈추고 끔
     if (e.contact && running() && nav_gh_ && nav_contacts_ < nav_contact_max_) {   // 목표를 받은 첫 걸음(아직 nav_begin 전)도
       // 주행 목표: 닿으면 목표를 버리지 않고 멈춤 → 닿음 신호가 nav_contact_clear_s 동안 없으면(사람이 비킴 등) 다시 계획 — 뒤로 물러나지 않음
       // (Nav2 기본 BT 복구 차례 ClearCostmap → Spin → Wait 5 s → BackUp 중 기다림 · 다시 계획. 지역 계획기가 제자리 회전 · 앞으로 빠져나옴). 목표 하나에 nav_contacts 번까지
@@ -1721,6 +1738,10 @@ class ExplorerNode : public rclcpp::Node {
       st.data += lb;
     }
     if (nav_vacated_ > 0) st.data += " · 비워진 칸 " + std::to_string(nav_vacated_);
+    if (sig_seen_) {   // 지난 1 s 의 닿음 신호 (contact.h — 비트 합: 라이다 1 · 깊이 2 · 멈춤 4 · 지도 8 · 바퀴·자이로 32 · 가속 64). con_mask 에 안 든 신호는 알리기만
+      st.data += " · 닿음 신호 " + std::to_string(sig_seen_) + ((sig_seen_ & env_->cfg().con_mask) ? "" : " (안 멈춤)");
+      sig_seen_ = 0;
+    }
     pub_status_->publish(st);
     RCLCPP_INFO_THROTTLE(get_logger(), *get_clock(), 10000, "%s", st.data.c_str());
   }
@@ -1892,6 +1913,9 @@ class ExplorerNode : public rclcpp::Node {
   double rerun_keep_margin_ = 2.0;
   bool dry_run_ = true, enabled_ = false, started_ = false, finished_ = false, stale_ = false, require_rc_ = true, rc_auto_ok_ = false;
   double tf_timeout_ = 0.2, depth_timeout_ = 0.5, input_timeout_ = 0.3, rc_timeout_ = 0.5, contact_resume_s_ = 0.0, max_speed_ = -1.0, contact_t_ = -1.0;
+  double stuck_drop_s_ = 1.0;   // 바퀴 막힘이 이만큼 이어지면 목표 버림
+  int stuck_n_ = 0;             // 멈춤 신호가 이어진 걸음
+  int sig_seen_ = 0;            // 지난 상태 줄 뒤 본 닿음 신호 (비트 합)
   double sum_step_ = 0, sum_obs_ = 0, sum_dec_ = 0, max_dec_ = 0;
   long n_ = 0, n_dec_ = 0;
   int rc_button_ = 1, rc_auto_ = 2, why_dec_ = 0;

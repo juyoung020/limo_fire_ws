@@ -95,7 +95,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 | `/scan` | 약 10 Hz (`ros2 topic hz /scan`) |
 | `/map` | 1 초마다 (Cartographer, `ros2 topic hz /map`) |
 | TF `map → odom → base_link` | `ros2 run tf2_ros tf2_echo map base_link` 가 값을 냄 |
-| `/explore/state` | `idle` → 버튼 → `running` → 끝나면 `done` (리모컨·닿음으로 멈추면 `paused`) |
+| `/explore/state` | `idle` → 버튼 → `running` → 끝나면 `done` (리모컨이 오토가 아니면 `paused` — 닿음 감지로는 2026-11-25 부터 안 멈춤) |
 | `/explore/status` | 목표·후보·지도 넓이 한 줄 |
 | `/cmd_vel` | 탐사 중 `/explore/explorer` 가 냄, 끄면 0 |
 

@@ -48,7 +48,7 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
   바닥이 보인 칸(`nav_floor_tol` 0.02 m · `nav_floor_range` 2.5 m — 깊이 층은 띠 안 점으로만 지워서 지나간 사람 자취가 열린 바닥에 남아 길을 막았음).
   라이다 지도 막힘 칸 둘레 0.15 m 안(`nav_occ_ring_m`, 4 차 — 라이다가 아는 물체 둘레 깊이 번짐이 문과 문 앞 상자 사이 0.60 m 틈을 지도에서 닫았음).
   못 간 자리 둘레 지도 그림: `nav_dump_dir`. 계획 반경은 env.yaml `plan_margin` 0 (0.293 → 0.222 m, 탐사와 같은 값).
-- 닿음 뒤 재출발 (3 차, 2026-11-21): 주행 목표 중 닿음 감지면 목표를 버리지 않고 멈춤 → 닿음 신호가 1 s 없으면(사람이 비킴 등, 5 s 지나면 그냥) 물러나기 → 다시 계획
+- 닿음 뒤 재출발 (3 차, 2026-11-21 — `con_mask` 를 켰을 때만. 기본은 2026-11-25 부터 닿음으로 안 멈춤): 주행 목표 중 닿음 감지면 목표를 버리지 않고 멈춤 → 닿음 신호가 1 s 없으면(사람이 비킴 등, 5 s 지나면 그냥) 물러나기 → 다시 계획
   (Nav2 기본 BT 복구 차례 Clear → Spin → Wait 5 s → BackUp 0.30 m 의 기다림·물러나기와 같은 뜻). 목표 하나에 3 번(`nav_contacts` · `nav_contact_clear_s` · `nav_contact_wait_s`),
   넘으면 예전처럼 닿음으로 멈추고 못 감. 진단 걸음 기록: `nav_log` (파일 경로).
 - 좁은 틈 (3 차): 주행 목표 동안만 경로 무게 경계 0.3 → 0.25 m (`nav_weight_mid_dist`) — 0.60 m 틈의 가운데 띠가 무게 2 가 되어 틈 앞에서 경로가 지그재그로
@@ -126,10 +126,15 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 | 처음 · `/explore/enable false` | 명령 0 (`idle`). `/explore/enable true` 로 켬 — **리모컨이 오토일 때만 켜진다** |
 | 리모컨이 오토가 아님 (`/rc_state` `buttons[1]` ≠ 2 — SWB 위가 2) 또는 `/rc_state` 0.5 s 넘게 안 옴 | 명령 0 · 꺼짐 (`paused`). **다시 오토로 바꿔도 저절로 안 감 — `/explore/enable true` 를 다시** |
 | 라이다·TF·오도메트리 0.3 s 넘게 안 옴 | 명령 0, 돌아오면 이어 감 |
-| 닿음 (`train/explore/sim/include/contact.h` `sense_step` — 라이다·깊이·멈춤·IMU 수평 가속 > 15 m/s², 마스크 71 · 멈춤 2 걸음 — 그만둔 RL 학습 low_w3 의 값. 깊이는 `con_cam_age_s` 3 s 안에 찍힌 표시만 — 2026-11-24) | 명령 0 · 꺼짐. `contact_resume_s: 1.0` 이면 1 s 뒤 저절로 켬 (기본 0 = `/explore/enable` 따로) |
+| ~~닿음~~ — **안 멈춤 (2026-11-25, 기본 `con_mask: 0`)** | 닿음 신호(`train/explore/sim/include/contact.h` `sense_step` — 라이다 1 · 깊이 2 · 멈춤 4 · 지도 8 · 바퀴·자이로 32 · 가속 64)는 `/explore/status` 에 "닿음 신호 n (안 멈춤)" 으로 알리기만. `con_mask` 를 0 아닌 값(옛 71)으로 주면 그 신호에 명령 0 · 꺼짐 (`contact_resume_s` 뒤 저절로 켬) |
 | 끝 (위 표) | 명령 0 · `done` |
 | `/explore/reset` (std_srvs/Trigger — 지도 초기화 `map_reset` 이 부름) | 명령 0 · `idle`. 판·로봇 지도·본 칸·깊이 층·실패 자리와 다시 켬 이어 쓰기를 버림 — 다음에 켜면 새 지도 틀의 지금 자리에서 새 판 |
 
+- **닿음으로 안 멈춤 (2026-11-25 사용자 결정)**: 실물 1124 에서 가까이만 가도 '닿음' 으로 서서 네 번 다시 눌러야 했다(깊이 헛표시 등). 탐사 · 물체로 가기 · 순찰 모두
+  닿음 신호로는 서지 않는다. 미리 피하기는 그대로다 — 경로 계획(지도 · 지금 스캔 · 깊이 층), 지역 계획기의 단단한 충돌(몸통 외접원 0.194 + 0.012 m 안으로 더 안 감),
+  충돌 감시(Nav2 collision_monitor 꼴 — 2 s 안에 닿을 명령을 줄임). **진짜로 부딪히면**: 센서가 본 것이면 더 가까워지는 명령이 안 나가 그 자리에서 돌아 나오고(2 s 막히면
+  그 목표를 버림 — `recovery.goal_abort`), 센서가 못 본 것(라이다 면 밖 · 카메라 시야 밖)에 박아 바퀴가 서면 `stuck_drop_s`(1 s) 뒤 그 목표를 버리고 그 둘레를 10 s 피해
+  다른 데로 간다. 바퀴가 헛돌며 미는 경우는 10 s 동안 0.3 m 를 못 가면(`follow.stall_*`) 같은 처리. 그동안 모터는 계속 민다 — 사람 · 깨지는 물건 곁에서는 리모컨(SWB)으로 끌 것.
 - `dry_run:=true`(기본): `/cmd_vel` 발행자를 아예 안 만들고 같은 명령을 `/explore/cmd_debug`(TwistStamped)에만. dry run 에서는 닿음의 "멈춤" 신호(명령 대비 바퀴 정지)를 뺀다 — 명령이 안 나가 늘 참.
 - `max_speed`: 기본 = 시뮬 한도(자르지 않음). 토픽: `/explore/state`(idle · running · paused · done) · `/explore/status`(한 줄 — 까닭·리모컨·목표·명령·시간) · `/explore/done` · `/explore/goal`(지시 글) · `/explore/goal_status`.
   `debug:=true`(`real` · `sim.launch.xml` 은 켬)일 때만 화면 표시 토픽 `/explore/goal_marker` · `/explore/candidates` · `/explore/candidates_text`, `cmd_debug` 는 dry run 이거나 debug 일 때.

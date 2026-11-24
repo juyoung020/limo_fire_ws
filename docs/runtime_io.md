@@ -422,8 +422,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 값 | 때 |
 |---|---|
 | `idle` | 처음 뜸(늘 꺼진 채), `/explore/enable false` |
-| `running` | `/explore/enable true` 성공, `contact_resume_s > 0` 이면 닿음 뒤 저절로 |
-| `paused` | 리모컨이 오토 아님·`/rc_state` 끊김, 닿음(충돌 신호), 물체에 도착(`goto_resume: false`), 지시를 못 끝냄 — 모두 꺼짐으로 바뀌어 `/explore/enable true` 를 다시 불러야 함 |
+| `running` | `/explore/enable true` 성공 |
+| `paused` | 리모컨이 오토 아님·`/rc_state` 끊김, 물체에 도착(`goto_resume: false`), 지시를 못 끝냄 — 모두 꺼짐으로 바뀌어 `/explore/enable true` 를 다시 불러야 함. 닿음(충돌 신호)으로는 2026-11-25 부터 안 멈춤 (`con_mask: 0` — 바퀴가 막히면 그 목표를 버리고 다른 데로) |
 | `done` | 판 끝: 대충 다 앎 · 지도 닫힘 + 진척 없음 10 s · 진척 없음 · 시간 한도. 다시 켜면 새 판 |
 
 입력 끊김(라이다·TF·오도메트리 0.3 s)은 `/explore/state` 를 바꾸지 않고 명령만 0 으로 하며, 돌아오면 이어 간다.
@@ -433,6 +433,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 `<state> (<까닭>) · 리모컨 오토|오토 아님 · 걸음 N · 목표 칸 K[ (목표 없음)] · 명령 v ω · 결정 a 통과 b 막힘 c · 평균 ms: 걸음 · 관측 · 위층 (최대) · 리모컨 …(마지막 받은 뒤 ms, 받음 수, 발행자 수, 다시 구독 수, buttons[1]=값)`
 
 - `목표 칸` 은 로봇 지도 칸 번호(−1 = 없음).
+- 끝에 `닿음 신호 n (안 멈춤)` 이 붙으면 지난 1 s 에 닿음 신호가 있었다 (비트 합: 라이다 1 · 깊이 2 · 멈춤 4 · 지도 8 · 바퀴·자이로 32 · 가속 64 — 알리기만 함).
 
 **`/explore/goal_status` 글 (한글 한 줄, 앞말로 갈래를 안다)**
 

@@ -241,6 +241,14 @@ class Ctl {
     cmem_.fails.swap(f);
   }
   void force_redo() { redo_ = true; }   // 실물: 다시 켤 때 바로 결정 (시뮬에는 없음 — 판 중간에 멈추지 않으므로)
+  // 실물: 지금 목표를 버리고 그 자리를 피해 다시 결정 (바퀴가 실제로 막힘 — 센서가 못 본 것에 박음. 시뮬은 그때 판이 닿음으로 끝나 안 부름). 막힘 신호(정체)와 같은 처리
+  void drop_goal(const sim::EnvState& s) {
+    if (p_.use_cand && cmd_.follow != 0) cmem_.note_end(cur_id_, s.step, cand::kStall);
+    ++n_stall_;
+    if (cmd_.follow != 0) avoid_add(cmd_.target, s.step);
+    fmem_ = fu::Mem();
+    redo_ = true;
+  }
   const sim::LowCmd& cmd() const { return cmd_; }
   int slot() const { return slot_; }   // 준비 단계 행동 칸 (고른 후보 번호 · fuel 이면 0 · 없으면 −1)
   long n_dec() const { return n_dec_; }
