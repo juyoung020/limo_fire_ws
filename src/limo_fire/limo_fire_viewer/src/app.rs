@@ -494,11 +494,17 @@ impl App {
             let Some(i) = cam else { return };
             let (main, fb) = {
                 let sc = self.scene.lock().unwrap();
+                let after = self.cfg.displays[i].fallback_after_s;
                 let main = match &sc.data[i] {
-                    Data::Image(Some(img)) if img.recv.elapsed().as_secs_f32() < 2.0 => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h)),
+                    Data::Image(Some(img)) if img.recv.elapsed().as_secs_f32() < after => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h)),
                     _ => None,
                 };
-                let fb = sc.cam.get(&i).and_then(|c| c.image.as_ref().map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone())));
+                // 대신 볼 영상은 결과 영상이 없을 때만 꺼낸다 (장마다 안 쓸 영상·분할을 베끼지 않게)
+                let fb = if main.is_some() {
+                    None
+                } else {
+                    sc.cam.get(&i).and_then(|c| c.image.as_ref().map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone())))
+                };
                 (main, fb)
             };
             let avail = ui.available_width();

@@ -220,6 +220,13 @@ PC 에서 실물 bag(`1103_M_drive1` · `1103_M_drive3` · `1116_fuel_rl_1` · `
 | 녹화 (`record.launch.xml`) | `storage:=mcap` 선택 더함 (기본 sqlite3 그대로 — 분석 스크립트가 .db3 를 읽음) | 녹화 CPU 7.3 → 5.1 % (3 번씩) | 같은 토픽 · 크기 233 → 227 MB |
 | EKF | 안 바꿈 — `print_diagnostics` 끄기는 CPU 차이 없음 | | |
 
+2026-11-25 — 운용 화면(통합 뷰어)이 늘 떠 있게 되면서 생긴 영상 낭비 둘 (동작은 같음, 로봇에서 `top` 으로 확인할 것):
+
+| 모듈 | 바꾼 것 | PC 에서 잰 것 |
+|---|---|---|
+| 뷰어 → 카메라 | 뷰어가 "대신 볼 카메라"(`/camera/color/image_raw/compressed`) · 겹칠 탐지 · 분할(`/perception/mask`)을 늘 구독하던 것을 YOLO 결과 영상이 `fallback_after_s`(2 s) 넘게 안 올 때만 (돌아오면 `fallback_hold_s` 5 s 뒤 끊음). 구독자가 있으면 풀지 않아도 카메라 드라이버(image_transport)가 장마다 JPEG(품질 95)을 만들고 분할 영상(307 KB)이 프로세스 밖으로 한 번 더 나감 | 발행자 쪽 구독자 수: 옛 뷰어 늘 1 → 새 뷰어 YOLO 영상이 오면 0, 끊기면 2.5 s 안에 1. JPEG 품질 95 한 장 1.22 ms(Ryzen 5600X 한 코어) × 30 장/s = 한 코어의 3.7 % · 71 KB × 30 = 2.1 MB/s 가 녹화할 때만 남음. 프로세스 CPU 차이는 이 PC 에서는 재는 흔들림(±2 %) 안 |
+| YOLO `object_detector` | 결과 영상(덧칠 받기 · 상자 그리기 · JPEG 품질 80)을 장마다(30 장/s) 만들던 것을 초당 `image_max_hz` 10 장까지 — 뷰어는 어차피 10 장만 풀어 그림(`max_hz`). 탐지 · 마스크는 그대로 장마다 | 한 장 1.30 ms(복사 · 그리기 · 색 바꿈 · JPEG) × 줄어든 20 장/s = 한 코어의 2.6 % · 39 KB × 20 = 0.8 MB/s. TensorRT 가 없는 PC 라 노드는 못 돌림(문법 검사 · 주기 함수 gtest 만) |
+
 YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로봇에서. 측정 스크립트 · 결과는 저장소 밖 `limo_upper_keep/cpu_runs`, 보고 `limo_upper_keep/reports/cpu_opt.md`.
 
 ## 모듈별 입출력
@@ -295,8 +302,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | 받음 | `image_topic` = `/camera/color/image_raw` | `sensor_msgs/Image` (rgb8·bgr8·rgba8·bgra8) | SensorData, 프로세스 안 전달 끔(카메라는 다른 프로세스). 실행기 콜백이 빈 GPU 면 바로 걸고, 일하는 중이면 가장 최근 장만 쥠 | 카메라대로 | |
 | 냄 | `/perception/detections` | `vision_msgs/Detection2DArray` | 10 | 처리한 장마다 (빈 배열도 냄) | 컬러 영상 header 그대로 |
 | 냄 | `/perception/mask` | `sensor_msgs/Image` mono8, 컬러 영상과 같은 크기 | 10 | 물체가 있는 장만, `/perception/detections` 보다 **먼저** | 같음 |
-| 냄 | `/perception/detection_image` | `sensor_msgs/Image` rgb8 (상자·이름·덧칠) | R / V / 1 | 구독자 있을 때만, 없으면 5 s 뒤 GPU 버퍼 풂 | 같음 |
-| 냄 | `/perception/detection_image/compressed` | `sensor_msgs/CompressedImage` JPEG (같은 영상, `image_jpeg_quality` 80) | R / V / 1 | 구독자 있을 때만 — 원격 운용 화면(limo_fire_viewer)용, 날 영상의 약 1/10 | 같음 |
+| 냄 | `/perception/detection_image` | `sensor_msgs/Image` rgb8 (상자·이름·덧칠) | R / V / 1 | 구독자 있을 때만 · 초당 `image_max_hz`(10) 장까지 (탐지·마스크는 장마다), 없으면 5 s 뒤 GPU 버퍼 풂 | 같음 |
+| 냄 | `/perception/detection_image/compressed` | `sensor_msgs/CompressedImage` JPEG (같은 영상, `image_jpeg_quality` 80) | R / V / 1 | 구독자 있을 때만 · 초당 `image_max_hz`(10) 장까지 — 운용 화면(limo_fire_viewer)용, 날 영상의 약 1/10 | 같음 |
 
 `Detection2D` 한 개의 칸:
 

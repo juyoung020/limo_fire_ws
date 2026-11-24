@@ -7,6 +7,7 @@
     image_topic: /camera/color/image_raw
     publish_image: true   # 결과 영상(~/image)은 구독자가 있을 때만 만든다
     image_jpeg_quality: 80   # ~/detection_image/compressed (JPEG) 품질 — 원격 운용 화면용, 구독자가 있을 때만 만듦
+    image_max_hz: 10.0    # 결과 영상(~/detection_image · /compressed)은 초당 이만큼만 만든다 (0 = 장마다). 뷰어가 초당 10 장만 풀어 그림(viewer.yaml max_hz) — 탐지·마스크는 그대로 장마다
     vis_release_s: 5.0    # s, 결과 영상 구독자가 이만큼 없으면 그 GPU 버퍼·그래프를 풂
     poll_period: 0.002    # s, GPU 에 건 장이 끝났나 묻는 주기 (실행기 타이머 — 건 장이 있을 때만 돎). 늦어지는 것은 최대 이만큼
     class_names: [fire, smoke, fire_extinguisher, exit_sign, person, door, stairs]

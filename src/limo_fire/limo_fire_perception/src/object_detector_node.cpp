@@ -7,7 +7,7 @@
 //   영상 받음 → 빈 GPU 면 바로 걸기 · 일하는 중이면 가장 최근 장 하나만 쥠(앞 것은 버림 — 늦은 탐지보다 최신 탐지)
 //   끝남 → 결과 꺼냄 → 쥔 장이 있으면 GPU 에 먼저 걸고 → 앞 장 결과 발행 (GPU 와 겹침)
 // 그래서 한 스레드 컨테이너(app.launch.xml — object_map · explorer 와 같이)에서도 추론을 기다리며 실행기를 막지 않는다.
-// 결과 영상(~/image)은 구독자가 있을 때만 만들고, vis_release_s 초 동안 없으면 그 GPU 버퍼·그래프를 푼다
+// 결과 영상(~/detection_image)은 구독자가 있을 때만, 초당 image_max_hz 장까지만 만들고(탐지는 장마다), vis_release_s 초 동안 구독자가 없으면 그 GPU 버퍼·그래프를 푼다
 // 컴포넌트라 카메라 드라이버·object_map 과 한 프로세스에 올리면 영상·탐지·마스크를 복사 없이 주고받는다
 #include <chrono>
 #include <memory>
@@ -25,6 +25,7 @@
 #include <vision_msgs/msg/detection2_d_array.hpp>
 
 #include "limo_fire_perception/trt_yolo.hpp"
+#include "limo_fire_perception/vis_rate.hpp"
 
 namespace limo_fire_perception
 {
@@ -44,6 +45,9 @@ public:
     class_names_ = declare_parameter<std::vector<std::string>>("class_names");
     publish_image_ = declare_parameter<bool>("publish_image", true);
     vis_release_ = std::chrono::duration<double>(declare_parameter<double>("vis_release_s", 5.0));
+    // 결과 영상은 사람이 보는 것(뷰어는 초당 10 장만 풂)이라 탐지(장마다)보다 드물게 만든다: 덧칠 받기 · 그리기 · JPEG 을 그만큼 덜 함
+    const double image_max_hz = declare_parameter<double>("image_max_hz", 10.0);
+    vis_period_ = std::chrono::duration<double>(image_max_hz > 0 ? 1.0 / image_max_hz : 0.0);
     const auto image_topic = declare_parameter<std::string>("image_topic", "/camera/color/image_raw");
     const double poll_period = declare_parameter<double>("poll_period", 0.002);
 
@@ -205,8 +209,10 @@ private:
     }
     f.msg = std::move(msg);
     f.t_submit = Clock::now();
-    f.vis = image_wanted();
-    if (f.vis) {t_vis_wanted_ = f.t_submit;}
+    const bool wanted = image_wanted();
+    if (wanted) {t_vis_wanted_ = f.t_submit;}   // 보는 쪽이 있는 동안은 GPU 덧칠 버퍼를 풀지 않음 (쉬는 장이 있어도)
+    f.vis = wanted && vis_due(vis_period_, f.t_submit - t_vis_, t_vis_ != Clock::time_point{});
+    if (f.vis) {t_vis_ = f.t_submit;}
     const bool had_vis = yolo_->vis_enabled();
     f.slot = yolo_->submit(f.rgb, f.vis);
     if (!had_vis && yolo_->vis_enabled()) {RCLCPP_INFO(get_logger(), "결과 영상 구독자가 생겨 GPU 덧칠을 켬 — %s", yolo_->memory_report().c_str());}
@@ -264,7 +270,7 @@ private:
     }
     det_pub_->publish(std::move(arr));
 
-    if (f.vis || (publish_image_ && res.vis.empty() && image_wanted())) {
+    if (f.vis) {
       publish_vis(f, res);
     }
   }
@@ -327,6 +333,8 @@ private:
   rclcpp::Publisher<sensor_msgs::msg::CompressedImage>::SharedPtr img_jpeg_pub_;
   std::chrono::duration<double> vis_release_{5.0};
   Clock::time_point t_vis_wanted_{};
+  std::chrono::duration<double> vis_period_{0.1};   // 결과 영상 간격 (image_max_hz, 0 = 장마다)
+  Clock::time_point t_vis_{};                        // 마지막으로 결과 영상을 만들기로 한 장
   bool logged_memory_ = false;
   double ms_avg_ = 0;
   size_t frames_ = 0;

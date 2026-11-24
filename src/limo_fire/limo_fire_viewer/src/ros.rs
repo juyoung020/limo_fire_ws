@@ -11,7 +11,8 @@ use futures::task::LocalSpawnExt;
 use futures::StreamExt;
 use r2r::{QosProfile, WrappedServiceTypeSupport, WrappedTypesupport};
 
-use crate::config::{Config, QosCfg};
+use crate::config::{Config, DisplayKind, QosCfg};
+use crate::subs::FallbackStep;
 use crate::scene::*;
 use crate::tf::Iso;
 
@@ -672,6 +673,14 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
     for e in errs {
         scene.lock().unwrap().push_log(e);
     }
+    // 대신 볼 영상(fallback_topic)·겹칠 탐지·분할: 결과 영상이 안 올 때만 구독 (아래 poll 마다 — subs::fallback_step)
+    let mut fallbacks: Vec<(usize, Vec<AbortHandle>, Option<Instant>)> = cfg
+        .displays
+        .iter()
+        .enumerate()
+        .filter(|(i, d)| d.kind == DisplayKind::Image && !d.fallback_topic.is_empty() && d.enabled && !handles[*i].is_empty())
+        .map(|(i, _)| (i, Vec::new(), None))
+        .collect();
 
     let poll = Duration::from_secs_f64(cfg.service_poll_s.max(0.1));
     let mut next_poll = Instant::now();
@@ -980,6 +989,25 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         }
         if Instant::now() >= next_poll {
             next_poll = Instant::now() + poll;
+            for (i, hs, since) in fallbacks.iter_mut() {
+                let d = &cfg.displays[*i];
+                let main_age = match &scene.lock().unwrap().data[*i] {
+                    Data::Image(Some(o)) => Some(o.recv.elapsed().as_secs_f32()),
+                    _ => None,
+                };
+                match crate::subs::fallback_step(main_age, since.map(|t| t.elapsed().as_secs_f32()), d.fallback_after_s, d.fallback_hold_s) {
+                    FallbackStep::Subscribe => {
+                        *hs = crate::subs::enable_fallback(&mut node, &sp, &scene, *i, d);
+                        *since = Some(Instant::now());
+                    }
+                    FallbackStep::Unsubscribe => {
+                        // 손잡이를 끊으면 r2r 가 그 토픽의 다음 메시지에서 구독을 없앤다
+                        hs.drain(..).for_each(|h| h.abort());
+                        *since = None;
+                    }
+                    FallbackStep::Keep => {}
+                }
+            }
             let r = [
                 av[0].poll(&cl.explore, &sp),
                 av[1].poll(&cl.smoke, &sp),

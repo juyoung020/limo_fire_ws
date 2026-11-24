@@ -295,9 +295,16 @@ pub struct DisplayCfg {
     /// range·temperature·pose_array: 센서 값 글에 넣을 이름 (비면 안 넣음)
     #[serde(default)]
     pub label: String,
-    /// image: 이 토픽(이미 그려 낸 결과 영상)이 2 s 넘게 안 오면 대신 볼 영상 (카메라 원본 압축)
+    /// image: 이 토픽(이미 그려 낸 결과 영상)이 fallback_after_s 넘게 안 오면 대신 볼 영상 (카메라 원본 압축).
+    /// 그때에만 구독한다 — 구독자가 있으면 카메라 드라이버가 장마다 JPEG 을 만들기 때문
     #[serde(default)]
     pub fallback_topic: String,
+    /// image: 결과 영상이 이 초 넘게 안 오면 대신 볼 영상으로 (구독을 걸고 그것을 그림)
+    #[serde(default = "d_fallback_after")]
+    pub fallback_after_s: f32,
+    /// image: 대신 볼 영상을 한 번 구독하면 결과 영상이 돌아와도 적어도 이 초는 둔다 (결과 영상이 띄엄띄엄 올 때 구독을 걸었다 끊었다 하지 않게)
+    #[serde(default = "d_fallback_hold")]
+    pub fallback_hold_s: f32,
     /// image: 대신 볼 영상 위에 겹칠 탐지(vision_msgs/Detection2DArray)·분할(mono8, k = detections[k-1]) 토픽
     #[serde(default)]
     pub overlay_detections: String,
@@ -363,6 +370,8 @@ fn d_len() -> f32 { 0.3 }
 fn d_radius() -> f32 { 0.03 }
 fn d_cells() -> u32 { 20 }
 fn d_stride() -> usize { 1 }
+fn d_fallback_after() -> f32 { 2.0 }
+fn d_fallback_hold() -> f32 { 5.0 }
 
 pub fn load(path: &str) -> Result<Config, String> {
     let text = std::fs::read_to_string(path).map_err(|e| format!("설정 파일 {path} 를 못 읽음: {e}"))?;

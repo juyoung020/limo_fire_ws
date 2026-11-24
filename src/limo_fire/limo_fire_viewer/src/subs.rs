@@ -264,69 +264,7 @@ pub fn enable(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, i: usize,
             let max_w = d.max_width as usize;
             // 화면은 frame_rate(10 장/s)보다 자주 안 그리므로 그보다 빨리 오는 장은 풀지 않고 버린다 (max_hz, 0 = 다 풂)
             let min_dt = if d.max_hz > 0.0 { std::time::Duration::from_secs_f32(1.0 / d.max_hz) } else { std::time::Duration::ZERO };
-            // 대신 볼 카메라(결과 영상이 없을 때)와 그 위 탐지·분할 — 결과 영상이 2 s 안에 왔으면 풀지 않음
-            if !d.fallback_topic.is_empty() {
-                let s2 = scene.clone();
-                let s2b = scene.clone();
-                let on = move |img: ImageData| {
-                    let mut sc = s2.lock().unwrap();
-                    let ver = sc.cam.get(&i).and_then(|c| c.image.as_ref()).map(|o| o.version + 1).unwrap_or(1);
-                    sc.cam.entry(i).or_default().image = Some(ImageData { version: ver, ..img });
-                };
-                // 결과 영상이 2 s 안에 왔으면 카메라 원본은 풀지 않음 (가볍게)
-                let want = move || {
-                    let sc = s2b.lock().unwrap();
-                    !matches!(&sc.data[i], Data::Image(Some(o)) if o.recv.elapsed().as_secs_f32() < 2.0)
-                };
-                match image_sub(node, sp, &d.fallback_topic, q.clone(), max_w, min_dt, (mn, mx, norm), cmap.clone(), on, want) {
-                    Ok(h) => hs.push(h),
-                    Err(e) => scene.lock().unwrap().push_log(e),
-                }
-                if !d.overlay_detections.is_empty() {
-                    let s3 = scene.clone();
-                    match spawn_sub::<r2r::vision_msgs::msg::Detection2DArray, _>(node, sp, &d.overlay_detections, QosProfile::default().keep_last(5), move |m| {
-                        let dets = m
-                            .detections
-                            .iter()
-                            .map(|d| {
-                                let (class, score) = d.results.first().map(|r| (r.hypothesis.class_id.clone(), r.hypothesis.score)).unwrap_or_default();
-                                Det2 { cx: d.bbox.center.position.x, cy: d.bbox.center.position.y, w: d.bbox.size_x, h: d.bbox.size_y, class, score }
-                            })
-                            .collect();
-                        let mut sc = s3.lock().unwrap();
-                        let c = sc.cam.entry(i).or_default();
-                        c.dets = dets;
-                        c.dets_recv = Some(Instant::now());
-                    }) {
-                        Ok(h) => hs.push(h),
-                        Err(e) => scene.lock().unwrap().push_log(e),
-                    }
-                }
-                if !d.overlay_mask.is_empty() {
-                    let s4 = scene.clone();
-                    let mut last_m: Option<Instant> = None;
-                    match spawn_sub::<r2r::sensor_msgs::msg::Image, _>(node, sp, &d.overlay_mask, QosProfile::default().keep_last(2), move |m| {
-                        if !due(&mut last_m, min_dt) || m.encoding != "mono8" {
-                            return;
-                        }
-                        let (w, h, step) = (m.width as usize, m.height as usize, m.step as usize);
-                        if m.data.len() < step * h {
-                            return;
-                        }
-                        let mut px = Vec::with_capacity(w * h);
-                        for y in 0..h {
-                            px.extend_from_slice(&m.data[y * step..y * step + w]);
-                        }
-                        let mut sc = s4.lock().unwrap();
-                        let c = sc.cam.entry(i).or_default();
-                        let v = c.mask.as_ref().map(|m| m.3 + 1).unwrap_or(1);
-                        c.mask = Some((w, h, px, v));
-                    }) {
-                        Ok(h) => hs.push(h),
-                        Err(e) => scene.lock().unwrap().push_log(e),
-                    }
-                }
-            }
+            // 대신 볼 카메라(결과 영상이 없을 때)와 그 위 탐지·분할은 여기서 구독하지 않는다 — enable_fallback (ROS 루프가 필요할 때만)
             image_sub(node, sp, &d.topic, q, max_w, min_dt, (mn, mx, norm), cmap, move |img| {
                 let mut sc = s.lock().unwrap();
                 let ver = if let Data::Image(Some(o)) = &sc.data[i] { o.version + 1 } else { 1 };
@@ -587,6 +525,101 @@ pub fn float_hot(m: &r2r::sensor_msgs::msg::Image) -> Option<[f32; 3]> {
     best
 }
 
+/// 대신 볼 영상 구독을 지금 어떻게 할지: 결과 영상이 after_s 넘게 안 왔으면(한 번도 안 왔으면 None) 걸고,
+/// 돌아왔으면 건 지 hold_s 가 지난 뒤에 끊는다
+#[derive(Debug, PartialEq, Eq, Clone, Copy)]
+pub enum FallbackStep {
+    Keep,
+    Subscribe,
+    Unsubscribe,
+}
+
+pub fn fallback_step(main_age_s: Option<f32>, subscribed_for_s: Option<f32>, after_s: f32, hold_s: f32) -> FallbackStep {
+    let main_alive = main_age_s.map(|a| a < after_s).unwrap_or(false);
+    match (main_alive, subscribed_for_s) {
+        (false, None) => FallbackStep::Subscribe,
+        (true, Some(t)) if t >= hold_s => FallbackStep::Unsubscribe,
+        _ => FallbackStep::Keep,
+    }
+}
+
+/// 영상 표시의 "대신 볼 카메라"(fallback_topic)와 그 위에 겹칠 탐지·분할을 구독한다 — 결과 영상(d.topic)이 안 올 때만 ROS 루프가 부르고,
+/// 결과 영상이 돌아오면 돌려받은 손잡이를 끊는다. 늘 구독해 두면 풀지는 않아도 구독자가 있다는 것만으로 카메라 드라이버가
+/// 장마다 JPEG 을 만들고(image_transport 는 구독자가 있을 때만 압축) 분할 영상이 프로세스 밖으로 한 번 더 나간다
+pub fn enable_fallback(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, i: usize, d: &DisplayCfg) -> Vec<AbortHandle> {
+    let mut hs = Vec::new();
+    if d.kind != DisplayKind::Image || d.fallback_topic.is_empty() {
+        return hs;
+    }
+    let q = qos(&d.qos);
+    let (mn, mx, norm) = (d.min_value, d.max_value, d.normalize);
+    let cmap = d.colormap.clone();
+    let max_w = d.max_width as usize;
+    let min_dt = if d.max_hz > 0.0 { std::time::Duration::from_secs_f32(1.0 / d.max_hz) } else { std::time::Duration::ZERO };
+    let s2 = scene.clone();
+    let s2b = scene.clone();
+    let on = move |img: ImageData| {
+        let mut sc = s2.lock().unwrap();
+        let ver = sc.cam.get(&i).and_then(|c| c.image.as_ref()).map(|o| o.version + 1).unwrap_or(1);
+        sc.cam.entry(i).or_default().image = Some(ImageData { version: ver, ..img });
+    };
+    // 결과 영상이 fallback_after_s 안에 왔으면 카메라 원본은 풀지 않음 (구독을 끊기 전 fallback_hold_s 동안에도 가볍게)
+    let after = d.fallback_after_s;
+    let want = move || {
+        let sc = s2b.lock().unwrap();
+        !matches!(&sc.data[i], Data::Image(Some(o)) if o.recv.elapsed().as_secs_f32() < after)
+    };
+    match image_sub(node, sp, &d.fallback_topic, q, max_w, min_dt, (mn, mx, norm), cmap, on, want) {
+        Ok(h) => hs.push(h),
+        Err(e) => scene.lock().unwrap().push_log(e),
+    }
+    if !d.overlay_detections.is_empty() {
+        let s3 = scene.clone();
+        match spawn_sub::<r2r::vision_msgs::msg::Detection2DArray, _>(node, sp, &d.overlay_detections, QosProfile::default().keep_last(5), move |m| {
+            let dets = m
+                .detections
+                .iter()
+                .map(|d| {
+                    let (class, score) = d.results.first().map(|r| (r.hypothesis.class_id.clone(), r.hypothesis.score)).unwrap_or_default();
+                    Det2 { cx: d.bbox.center.position.x, cy: d.bbox.center.position.y, w: d.bbox.size_x, h: d.bbox.size_y, class, score }
+                })
+                .collect();
+            let mut sc = s3.lock().unwrap();
+            let c = sc.cam.entry(i).or_default();
+            c.dets = dets;
+            c.dets_recv = Some(Instant::now());
+        }) {
+            Ok(h) => hs.push(h),
+            Err(e) => scene.lock().unwrap().push_log(e),
+        }
+    }
+    if !d.overlay_mask.is_empty() {
+        let s4 = scene.clone();
+        let mut last_m: Option<Instant> = None;
+        match spawn_sub::<r2r::sensor_msgs::msg::Image, _>(node, sp, &d.overlay_mask, QosProfile::default().keep_last(2), move |m| {
+            if !due(&mut last_m, min_dt) || m.encoding != "mono8" {
+                return;
+            }
+            let (w, h, step) = (m.width as usize, m.height as usize, m.step as usize);
+            if m.data.len() < step * h {
+                return;
+            }
+            let mut px = Vec::with_capacity(w * h);
+            for y in 0..h {
+                px.extend_from_slice(&m.data[y * step..y * step + w]);
+            }
+            let mut sc = s4.lock().unwrap();
+            let c = sc.cam.entry(i).or_default();
+            let v = c.mask.as_ref().map(|m| m.3 + 1).unwrap_or(1);
+            c.mask = Some((w, h, px, v));
+        }) {
+            Ok(h) => hs.push(h),
+            Err(e) => scene.lock().unwrap().push_log(e),
+        }
+    }
+    hs
+}
+
 /// 영상 토픽 하나 구독 (압축이면 필요한 크기로만 풂, min_dt 보다 자주 오면 버림, want() 가 false 면 풀지 않음)
 #[allow(clippy::too_many_arguments)]
 pub fn image_sub<F, W>(
@@ -721,4 +754,30 @@ pub fn browse(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, name: &st
     })
     .ok()?;
     Some(h)
+}
+
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// 대신 볼 영상은 결과 영상이 안 올 때만 구독하고, 돌아오면 hold 뒤에 끊는다 (늘 구독하면 카메라가 장마다 JPEG 을 만듦)
+    #[test]
+    fn fallback_subscribes_only_while_main_is_missing() {
+        use FallbackStep::*;
+        let (after, hold) = (2.0, 5.0);
+        // 켠 직후: 결과 영상이 한 번도 안 옴 → 바로 구독
+        assert_eq!(fallback_step(None, None, after, hold), Subscribe);
+        // 구독한 채 결과 영상이 아직 없음 → 그대로
+        assert_eq!(fallback_step(None, Some(1.0), after, hold), Keep);
+        assert_eq!(fallback_step(Some(3.0), Some(60.0), after, hold), Keep);
+        // 결과 영상이 옴: hold 전에는 두고, 지나면 끊음
+        assert_eq!(fallback_step(Some(0.1), Some(4.9), after, hold), Keep);
+        assert_eq!(fallback_step(Some(0.1), Some(5.0), after, hold), Unsubscribe);
+        // 결과 영상이 오는 동안에는 구독하지 않음
+        assert_eq!(fallback_step(Some(0.1), None, after, hold), Keep);
+        assert_eq!(fallback_step(Some(1.9), None, after, hold), Keep);
+        // 결과 영상이 끊김(after 넘음) → 다시 구독
+        assert_eq!(fallback_step(Some(2.0), None, after, hold), Subscribe);
+    }
 }

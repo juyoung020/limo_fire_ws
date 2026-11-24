@@ -90,6 +90,9 @@ if(BUILD_TESTING)
   find_package(ament_cmake_gtest REQUIRED)
   ament_add_gtest(test_shared_image test/test_shared_image.cpp TIMEOUT 60)
   target_link_libraries(test_shared_image limo_fire_shared_image)
+  # 결과 영상 주기 제한 (object_detector image_max_hz — TensorRT 없는 PC 에서도 돎)
+  ament_add_gtest(test_vis_rate test/test_vis_rate.cpp TIMEOUT 60)
+  target_include_directories(test_vis_rate PRIVATE include)
 endif()
 
 install(TARGETS ${PERCEPTION_TARGETS}
