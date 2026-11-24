@@ -11,6 +11,7 @@
 
 using limo_fire_navigation::argv0_base;
 using limo_fire_navigation::find_children;
+using limo_fire_navigation::is_child;
 using limo_fire_navigation::stat_ppid;
 
 TEST(ProcScan, StatPpidSkipsCommWithSpacesAndParens)
@@ -54,5 +55,13 @@ TEST(ProcScan, FindsOnlySiblingsWithExactName)
   EXPECT_EQ(find_children(root.string(), 50, "cartographer_occupancy_grid_node"), std::vector<int>{101});
   EXPECT_TRUE(find_children(root.string(), 51, "cartographer_node").empty());
   EXPECT_TRUE(find_children((root / "없음").string(), 50, "cartographer_node").empty());
+  // 아는 PID 만 확인 (지켜보기): 부모·이름이 그대로일 때만 참 — 죽었거나(폴더 없음) PID 가 다른 프로세스로 다시 쓰였으면 거짓
+  EXPECT_TRUE(is_child(root.string(), 100, 50, "cartographer_node"));
+  EXPECT_FALSE(is_child(root.string(), 100, 50, "cartographer_occupancy_grid_node"));
+  EXPECT_FALSE(is_child(root.string(), 200, 50, "cartographer_node"));      // 다른 launch
+  EXPECT_FALSE(is_child(root.string(), 102, 50, "cartographer_node"));      // 이름이 앞부분만 같음
+  EXPECT_FALSE(is_child(root.string(), 999, 50, "cartographer_node"));      // 없는 PID
+  std::filesystem::remove_all(root / "100");                                // 죽음
+  EXPECT_FALSE(is_child(root.string(), 100, 50, "cartographer_node"));
   std::filesystem::remove_all(root);
 }

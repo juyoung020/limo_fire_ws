@@ -60,4 +60,12 @@ inline std::vector<int> find_children(const std::string & proc_root, int ppid, c
   return out;
 }
 
+// 이미 아는 PID 가 아직 그 형제인가 (부모가 ppid 이고 argv[0] 이름이 name). 파일 두 개만 읽는다 —
+// 지켜보기(1 s 마다)가 /proc 전체를 훑지 않고 아는 PID 만 확인하게 (프로세스 수백 개 × stat 읽기를 안 함)
+inline bool is_child(const std::string & proc_root, int pid, int ppid, const std::string & name)
+{
+  const std::string base = proc_root + "/" + std::to_string(pid);
+  return stat_ppid(read_all(base + "/stat")) == ppid && argv0_base(read_all(base + "/cmdline")) == name;
+}
+
 }  // namespace limo_fire_navigation

@@ -134,7 +134,12 @@ class SmokeSlamHandover : public rclcpp::Node {
     tick_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(0.05), [this] { on_tick(); });
     // 기다리는 Cartographer 자세: 그 시각 odom TF 가 왔나 자주 본다 (odom TF 50 Hz · EKF 30 Hz 보다 촘촘히)
     // (벽시계: 시뮬 시계는 /clock 걸음마다만 가서 5 ms 로 못 돈다. 기다림 상한은 노드 시계로 잼)
-    feed_timer_ = create_wall_timer(std::chrono::milliseconds(5), [this] { try_feed(); });
+    // 기다리는 자세가 있을 때만 돈다 (없으면 멈춤 — 늘 돌리면 실행기가 초당 200 번 헛되이 깬다): on_tracked 가 기다리게 되면 다시 켬
+    feed_timer_ = create_wall_timer(std::chrono::milliseconds(5), [this] {
+      try_feed();
+      if (!waiting_pose_) feed_timer_->cancel();
+    });
+    feed_timer_->cancel();
     // 1 분마다 넘긴 수와 그중 최근 TF 로 대신한 수 (같은 시각 TF 가 늦게 오는지 보는 진단)
     stats_timer_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(60.0), [this] {
       if (fed_ > 0) RCLCPP_INFO(get_logger(), "1 분 동안 Cartographer 자세 %d 번 넘김 (같은 시각 odom TF 없어 최근 TF 로: %d)", fed_, fed_latest_);
@@ -194,6 +199,7 @@ class SmokeSlamHandover : public rclcpp::Node {
     waiting_pose_ = m;
     pending_rx_ = now();
     try_feed();
+    if (waiting_pose_ && feed_timer_->is_canceled()) feed_timer_->reset();   // 그 시각 odom TF 가 아직 없음 — 5 ms 마다 다시 봄
   }
 
   void try_feed() {

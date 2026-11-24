@@ -168,6 +168,7 @@ private:
   void watch()
   {
     if (busy_) {return;}
+    if (known_alive()) {return;}                // 아는 PID 가 다 그대로 — /proc 전체를 훑지 않는다
     const std::set<int> now = pids();
     if (now.size() < procs_.size()) {return;}   // 아직 안 떴거나 죽은 채 — 다시 뜨면 본다
     if (known_.empty()) {known_ = now; return;}
@@ -193,6 +194,19 @@ private:
       for (int p : limo_fire_navigation::find_children("/proc", getppid(), n)) {s.insert(p);}
     }
     return s;
+  }
+
+  // 지난번에 본 PID 들(known_)이 빠짐없이 아직 같은 launch 의 그 프로세스인가 — 하나라도 사라졌거나 아직 다 못 봤으면 false (전체를 다시 훑음)
+  bool known_alive() const
+  {
+    if (known_.size() < procs_.size()) {return false;}
+    const int parent = getppid();
+    for (int p : known_) {
+      bool same = false;
+      for (const auto & n : procs_) {same = same || limo_fire_navigation::is_child("/proc", p, parent, n);}
+      if (!same) {return false;}
+    }
+    return true;
   }
 
   // 이름마다 새 PID(옛 것 아님)가 하나씩 떴는가

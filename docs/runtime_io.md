@@ -226,6 +226,11 @@ PC 에서 실물 bag(`1103_M_drive1` · `1103_M_drive3` · `1116_fuel_rl_1` · `
 |---|---|---|
 | 뷰어 → 카메라 | 뷰어가 "대신 볼 카메라"(`/camera/color/image_raw/compressed`) · 겹칠 탐지 · 분할(`/perception/mask`)을 늘 구독하던 것을 YOLO 결과 영상이 `fallback_after_s`(2 s) 넘게 안 올 때만 (돌아오면 `fallback_hold_s` 5 s 뒤 끊음). 구독자가 있으면 풀지 않아도 카메라 드라이버(image_transport)가 장마다 JPEG(품질 95)을 만들고 분할 영상(307 KB)이 프로세스 밖으로 한 번 더 나감 | 발행자 쪽 구독자 수: 옛 뷰어 늘 1 → 새 뷰어 YOLO 영상이 오면 0, 끊기면 2.5 s 안에 1. JPEG 품질 95 한 장 1.22 ms(Ryzen 5600X 한 코어) × 30 장/s = 한 코어의 3.7 % · 71 KB × 30 = 2.1 MB/s 가 녹화할 때만 남음. 프로세스 CPU 차이는 이 PC 에서는 재는 흔들림(±2 %) 안 |
 | YOLO `object_detector` | 결과 영상(덧칠 받기 · 상자 그리기 · JPEG 품질 80)을 장마다(30 장/s) 만들던 것을 초당 `image_max_hz` 10 장까지 — 뷰어는 어차피 10 장만 풀어 그림(`max_hz`). 탐지 · 마스크는 그대로 장마다 | 한 장 1.30 ms(복사 · 그리기 · 색 바꿈 · JPEG) × 줄어든 20 장/s = 한 코어의 2.6 % · 39 KB × 20 = 0.8 MB/s. TensorRT 가 없는 PC 라 노드는 못 돌림(문법 검사 · 주기 함수 gtest 만) |
+| 지도 초기화 `map_reset` | 1 s 마다 `/proc` 전체를 두 번 훑어(프로세스마다 stat 읽기) Cartographer 가 다시 떴나 보던 것을, 아는 PID 두 개만 확인하고 사라졌을 때만 전체를 | 대기 CPU 1.8 ~ 2.3 → 0.5 % (프로파일: 68 % 가 `/proc` 훑기). Cartographer 를 끄면 다시 뜬 것을 그대로 알아채고 `/map_reset/reset` 도 됨 |
+| `smoke_slam_handover` | Cartographer 자세의 odom TF 를 기다리는 5 ms 타이머를 기다리는 자세가 있을 때만 | 대기 CPU 2.5 ~ 2.9 → 1.8 %, 넘긴 자세 수 같음(분당 621 · 665 → 667) |
+
+위 둘은 real.launch 에서 로봇 드라이버 · 뷰어 · YOLO 를 뺀 나머지를 실물 1124 센서 입력 재생으로 띄워 60 s 잰 것(PC 한 코어 기준 %): Cartographer 13 · **Nav2 컨테이너 11 ~ 12** · `/app`(탐사 대기) 3.6 ~ 4.9 · handover 2.5 · smoke_mode 1.8 · map_reset 1.8 · 지도 그리기 1.3 · approach_aim 1.1 ~ 1.6, 합계 38.5 → 36.2.
+Nav2 는 탐사 중 아무 일도 안 하는데 Cartographer 와 비슷하게 쓴다 — 프로파일의 4 분의 3 이 실행기 · DDS 수신(TF 리스너 여러 개 · 오도메트리 · 스캔 · 노드마다 bond 10 Hz)이고 costmap 계산은 3 % 뿐이라 주기 값으로는 못 줄인다 (탐사 중 Nav2 를 내려 두는 것은 구조 결정 — 보고 `limo_upper_keep/reports/optimize_fable_1125.md`).
 
 YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로봇에서. 측정 스크립트 · 결과는 저장소 밖 `limo_upper_keep/cpu_runs`, 보고 `limo_upper_keep/reports/cpu_opt.md`.
 
