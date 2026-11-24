@@ -13,6 +13,7 @@ mod shots;
 mod subs;
 mod tf;
 mod theme;
+mod touch;
 
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{mpsc, Arc, Mutex};

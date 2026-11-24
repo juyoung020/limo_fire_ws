@@ -44,6 +44,9 @@ pub struct Config {
     /// 영상 칸(왼쪽) 폭(px)
     #[serde(default = "d_image_w")]
     pub image_panel_width: f32,
+    /// 터치스크린 입력 (단추 높이·누름 허용 거리·스크롤 막대 굵기)
+    #[serde(default)]
+    pub touch: crate::touch::TouchCfg,
 }
 
 #[derive(Debug, Clone, Deserialize)]

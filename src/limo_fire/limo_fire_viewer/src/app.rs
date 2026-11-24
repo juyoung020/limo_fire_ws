@@ -14,6 +14,7 @@ use crate::mapview::c32;
 use crate::ros::Cmd;
 use crate::scene::*;
 use crate::theme::{self, font};
+use crate::touch::{self, Tap};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 pub(crate) enum Mode {
@@ -43,7 +44,11 @@ pub struct App {
     pub(crate) angle: f32,
     pub(crate) mode: Mode,
     pub(crate) action: MapAction,
-    pub(crate) drag_from: Option<[f64; 2]>,
+    /// 지도를 누른 자리(화면 px) — 지도 위 단추가 아닌 곳을 누른 동안만. 떼면 순찰점·목표·위치를 보냄
+    pub(crate) map_press: Option<Pos2>,
+    /// 지도 위 단추·띠 자리 (앞 장) — 그 위 누름은 지도 누름·끌기가 아님
+    map_chrome: Vec<Rect>,
+    map_chrome_next: Vec<Rect>,
     pub(crate) map_tex: HashMap<usize, (TextureHandle, u64, u32, u32)>,
     pub(crate) img_tex: HashMap<String, (TextureHandle, u64)>,
     pub(crate) robot_tex: HashMap<(usize, usize), (TextureHandle, u64)>,
@@ -52,6 +57,9 @@ pub struct App {
     /// 물체 목록에 보인 줄 순서 (물체 id) · 지난 장에 마우스가 목록 위에 있었나 (있으면 순서 고정)
     obj_order: Vec<String>,
     obj_hot: bool,
+    /// 오른쪽 칸 높이 · 안쪽 맨 위 y (스크롤 안에서 물체 목록 높이를 칸에 맞춤)
+    right_h: f32,
+    right_top: f32,
     browser_open: bool,
     left_open: bool,
     toast: Option<(String, Instant)>,
@@ -62,6 +70,7 @@ impl App {
     pub fn new(cc: &eframe::CreationContext, cfg: Config, scene: Arc<Mutex<Scene>>, tx: Sender<Cmd>) -> Self {
         theme::install_fonts(&cc.egui_ctx, &cfg.fonts, &cfg.fonts_bold);
         theme::apply(&cc.egui_ctx);
+        touch::install(&cc.egui_ctx, cfg.touch);
         App {
             follow: !cfg.view.target_frame.is_empty(),
             center: [0.0, 0.0],
@@ -70,7 +79,9 @@ impl App {
             angle: cfg.view.angle,
             mode: Mode::Explore,
             action: MapAction::None,
-            drag_from: None,
+            map_press: None,
+            map_chrome: Vec::new(),
+            map_chrome_next: Vec::new(),
             map_tex: HashMap::new(),
             img_tex: HashMap::new(),
             robot_tex: HashMap::new(),
@@ -78,6 +89,8 @@ impl App {
             selected_obj: None,
             obj_order: Vec::new(),
             obj_hot: false,
+            right_h: 600.0,
+            right_top: 0.0,
             browser_open: false,
             left_open: true,
             toast: None,
@@ -122,7 +135,7 @@ impl App {
 /// 큰 둥근 단추 (fill = 뜻 색이면 흰 글)
 fn big(ui: &mut egui::Ui, text: &str, fill: Option<Color32>, enabled: bool) -> egui::Response {
     let txt = RichText::new(text).font(font(18.0, true));
-    let mut b = egui::Button::new(if fill.is_some() { txt.color(Color32::WHITE) } else { txt }).min_size(egui::vec2(ui.available_width(), 48.0));
+    let mut b = egui::Button::new(if fill.is_some() { txt.color(Color32::WHITE) } else { txt }).min_size(egui::vec2(ui.available_width(), touch::cfg().button_h));
     if let Some(c) = fill {
         b = b.fill(c);
     }
@@ -130,7 +143,7 @@ fn big(ui: &mut egui::Ui, text: &str, fill: Option<Color32>, enabled: bool) -> e
 }
 
 fn small_btn(ui: &mut egui::Ui, text: &str, enabled: bool) -> egui::Response {
-    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(font(14.0, true))).min_size(egui::vec2(0.0, 34.0)))
+    ui.add_enabled(enabled, egui::Button::new(RichText::new(text).font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h)))
 }
 
 /// 늦음 정도 → (색, 글)
@@ -145,6 +158,7 @@ fn lateness(age: Option<f32>, th: [f32; 2]) -> (Color32, String) {
 
 impl eframe::App for App {
     fn update(&mut self, ctx: &egui::Context, _frame: &mut eframe::Frame) {
+        touch::log_input(ctx);
         let narrow = ctx.screen_rect().width() < self.cfg.narrow_px;
         self.top_bar(ctx, narrow);
         let w = ctx.screen_rect().width();
@@ -242,57 +256,75 @@ impl App {
                         job.append(name, 0.0, egui::TextFormat { font_id: font(18.0, true), color: theme::INK, ..Default::default() });
                         job.append("   ● ", 0.0, egui::TextFormat { font_id: font(14.0, false), color: *col, ..Default::default() });
                         job.append(s, 0.0, egui::TextFormat { font_id: font(14.0, false), color: theme::INK, ..Default::default() });
-                        let mut b = egui::Button::new(job).min_size(egui::vec2(0.0, 44.0));
+                        let mut b = egui::Button::new(job).min_size(egui::vec2(0.0, touch::cfg().button_h));
                         b = if sel { b.fill(theme::ROBOT.gamma_multiply(0.35)).stroke(Stroke::new(2.0, theme::ROBOT)) } else { b.fill(theme::CARD) };
-                        if ui.add(b).on_hover_text("이 모드의 단추를 오른쪽에").clicked() {
+                        if ui.add(b).on_hover_text("이 모드의 단추를 오른쪽에").tap(ui) {
                             self.mode = *m;
                             self.action = MapAction::None;
                         }
                     }
-                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                        if ui.add(egui::Button::new(RichText::new("🔎 토픽 보기").font(font(14.0, true))).min_size(egui::vec2(0.0, 36.0))).clicked() {
-                            self.browser_open = !self.browser_open;
-                            let _ = self.tx.send(Cmd::BrowserOpen(self.browser_open));
-                        }
-                        if narrow && ui.add(egui::Button::new(RichText::new(if self.left_open { "◀ 영상 접기" } else { "▶ 영상 펴기" }).font(font(14.0, true))).min_size(egui::vec2(0.0, 36.0))).clicked() {
-                            self.left_open = !self.left_open;
-                        }
-                        ui.add_space(8.0);
-                        ui.label(RichText::new(format!("화면 CPU {cpu:.0}%")).font(font(12.0, false)).color(theme::MUTED))
-                            .on_hover_text("이 뷰어 프로세스가 쓰는 CPU (코어 하나 = 100 %)");
-                        for (name, age, tip) in [
-                            ("바퀴", ages[2], "odom → base_link (EKF) 를 마지막으로 받은 뒤"),
-                            ("위치", ages[1], "map → odom (SLAM·AMCL) 을 마지막으로 받은 뒤"),
-                            ("라이다", ages[0], "/scan 을 마지막으로 받은 뒤"),
-                        ] {
-                            let (c, t) = lateness(age, self.cfg.input_late_s);
-                            ui.label(RichText::new(format!("{name} {t}")).font(font(14.0, false))).on_hover_text(tip);
-                            ui.label(RichText::new("●").color(c).font(font(14.0, false)));
-                        }
-                    });
+                    // 좁은 화면(1024 등)에서는 상태 글이 모드 단추를 덮지 않게 둘째 줄로
+                    if !narrow {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| self.top_right(ui, narrow, cpu, ages));
+                    }
                 });
                 // 임무 흐름 한 줄: 순찰·탐사 → 불 발견 → 접근·조준 → 조준 완료 (임무 BT 가 있으면 그 단계 그대로)
                 ui.add_space(6.0);
                 ui.horizontal(|ui| {
-                    ui.label(RichText::new("지금 단계").font(font(13.0, true)).color(theme::MUTED));
-                    match &flow {
-                        Flow::Mission(stage) => {
-                            ui.label(RichText::new(format!("임무: {stage}")).font(font(14.0, true)).color(theme::INK));
-                        }
-                        Flow::Chain(steps, at) => {
-                            for (k, s) in steps.iter().enumerate() {
-                                if k > 0 {
-                                    ui.label(RichText::new("→").font(font(14.0, false)).color(theme::MUTED));
-                                }
-                                let (fg, bg) = if k == *at { (theme::INK, theme::ROBOT.gamma_multiply(0.45)) } else if k < *at { (theme::INK, theme::CARD) } else { (theme::MUTED, theme::BG) };
-                                egui::Frame::none().fill(bg).rounding(8.0).inner_margin(egui::Margin::symmetric(8.0, 3.0)).show(ui, |ui| {
-                                    ui.label(RichText::new(s).font(font(13.0, k == *at)).color(fg));
-                                });
-                            }
-                        }
+                    if narrow {
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            self.top_right(ui, narrow, cpu, ages);
+                            ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| Self::flow_row(ui, &flow));
+                        });
+                    } else {
+                        Self::flow_row(ui, &flow);
                     }
                 });
             });
+    }
+
+    /// 위 띠 둘째 줄: 지금 단계 흐름
+    fn flow_row(ui: &mut egui::Ui, flow: &Flow) {
+        ui.label(RichText::new("지금 단계").font(font(13.0, true)).color(theme::MUTED));
+        match flow {
+            Flow::Mission(stage) => {
+                ui.label(RichText::new(format!("임무: {stage}")).font(font(14.0, true)).color(theme::INK));
+            }
+            Flow::Chain(steps, at) => {
+                for (k, s) in steps.iter().enumerate() {
+                    if k > 0 {
+                        ui.label(RichText::new("→").font(font(14.0, false)).color(theme::MUTED));
+                    }
+                    let (fg, bg) = if k == *at { (theme::INK, theme::ROBOT.gamma_multiply(0.45)) } else if k < *at { (theme::INK, theme::CARD) } else { (theme::MUTED, theme::BG) };
+                    egui::Frame::none().fill(bg).rounding(8.0).inner_margin(egui::Margin::symmetric(8.0, 3.0)).show(ui, |ui| {
+                        ui.label(RichText::new(s).font(font(13.0, k == *at)).color(fg));
+                    });
+                }
+            }
+        }
+    }
+
+    /// 위 띠 오른쪽: 토픽 보기·영상 접기 단추, 화면 CPU, 입력 상태 점 (오른쪽부터)
+    fn top_right(&mut self, ui: &mut egui::Ui, narrow: bool, cpu: f32, ages: [Option<f32>; 3]) {
+            if ui.add(egui::Button::new(RichText::new("🔎 토픽 보기").font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
+                self.browser_open = !self.browser_open;
+                let _ = self.tx.send(Cmd::BrowserOpen(self.browser_open));
+            }
+            if narrow && ui.add(egui::Button::new(RichText::new(if self.left_open { "◀ 영상 접기" } else { "▶ 영상 펴기" }).font(font(14.0, true))).min_size(egui::vec2(0.0, touch::cfg().small_h))).tap(ui) {
+                self.left_open = !self.left_open;
+            }
+            ui.add_space(8.0);
+            ui.label(RichText::new(format!("화면 CPU {cpu:.0}%")).font(font(12.0, false)).color(theme::MUTED))
+                .on_hover_text("이 뷰어 프로세스가 쓰는 CPU (코어 하나 = 100 %)");
+            for (name, age, tip) in [
+                ("바퀴", ages[2], "odom → base_link (EKF) 를 마지막으로 받은 뒤"),
+                ("위치", ages[1], "map → odom (SLAM·AMCL) 을 마지막으로 받은 뒤"),
+                ("라이다", ages[0], "/scan 을 마지막으로 받은 뒤"),
+            ] {
+                let (c, t) = lateness(age, self.cfg.input_late_s);
+                ui.label(RichText::new(format!("{name} {t}")).font(font(14.0, false))).on_hover_text(tip);
+                ui.label(RichText::new("●").color(c).font(font(14.0, false)));
+            }
     }
 
     /// 위 흐름 띠: 임무 BT 현황판이 오면 그 단계, 아니면 모드 상태·물체 지도·조준 상태로 단계를 이어 보임
@@ -359,7 +391,8 @@ impl App {
 
     fn left_panel(&mut self, ui: &mut egui::Ui) {
         // 작은 화면(1366×768)에서 아래가 잘리지 않게 세로로 굴림
-        egui::ScrollArea::vertical().show(ui, |ui| self.left_panel_inner(ui));
+        let h = ui.available_height();
+        touch::scroll(ui, "left", h, |ui| self.left_panel_inner(ui));
     }
 
     fn left_panel_inner(&mut self, ui: &mut egui::Ui) {
@@ -590,6 +623,15 @@ pub(crate) fn class_color(class: &str) -> Color32 {
 impl App {
     fn right_panel(&mut self, ui: &mut egui::Ui) {
         ui.set_max_width(ui.available_width());
+        // 작은 화면에서 아래가 잘리지 않게 세로로 굴림 (터치: 끌어 굴리기 없이 막대·▲▼ 로)
+        let h = ui.available_height();
+        self.right_h = h;
+        touch::scroll(ui, "right", h, |ui| self.right_panel_inner(ui));
+    }
+
+    fn right_panel_inner(&mut self, ui: &mut egui::Ui) {
+        ui.set_max_width(ui.available_width());
+        self.right_top = ui.min_rect().top();
         // 칸(card) 안 너비 = 칸 밖 너비 − 안 여백 12 × 2 (egui Frame 은 안 너비를 스스로 줄이지 않음)
         // 오른쪽 칸: egui 가 칸 여백(12 × 2)을 정한 너비 밖에 더해 화면 오른쪽으로 24 px 넘침 → 그만큼 더 줄임
         let cw = ui.available_width() - 48.0;
@@ -649,7 +691,7 @@ impl App {
         }
         ui.add_space(6.0);
         let (t, fill) = if on { ("■ 프론티어 탐사 멈춤", theme::MUTED) } else { ("▶ 프론티어 탐사 시작", theme::OK) };
-        if big(ui, t, Some(fill), e.pending.is_none()).clicked() {
+        if big(ui, t, Some(fill), e.pending.is_none()).tap(ui) {
             let _ = self.tx.send(Cmd::ExploreToggle);
         }
     }
@@ -671,7 +713,7 @@ impl App {
         ui.add_space(6.0);
         let (t, fill) = if on { ("■ 순찰 멈춤", theme::MUTED) } else { ("▶ 순찰 시작", theme::OK) };
         let known = if p.ready { p.known } else { p.cp_start_ready };
-        if big(ui, t, Some(fill), known && p.pending.is_none() && (on || p.points > 0)).on_disabled_hover_text("순찰점을 먼저 찍으세요").clicked() {
+        if big(ui, t, Some(fill), known && p.pending.is_none() && (on || p.points > 0)).on_disabled_hover_text("순찰점을 먼저 찍으세요").tap(ui) {
             let _ = self.tx.send(Cmd::PatrolToggle);
         }
         ui.add_space(4.0);
@@ -681,14 +723,14 @@ impl App {
         if p.click_at.map(|t| t.elapsed().as_secs_f32() > 3.0).unwrap_or(false) {
             ui.label(RichText::new("찍은 점을 순찰 노드가 받지 않음 (click_patrol 확인)").color(theme::WARN));
         }
-        if pick.clicked() {
+        if pick.tap(ui) {
             self.action = if picking { MapAction::None } else { MapAction::PatrolPoint };
         }
         ui.horizontal(|ui| {
-            if small_btn(ui, "↩ 마지막 점 지우기", p.cp_ready && p.points > 0).clicked() {
+            if small_btn(ui, "↩ 마지막 점 지우기", p.cp_ready && p.points > 0).tap(ui) {
                 let _ = self.tx.send(Cmd::PatrolUndo);
             }
-            if small_btn(ui, "🗑 모두 지우기", p.cp_ready && p.points > 0).clicked() {
+            if small_btn(ui, "🗑 모두 지우기", p.cp_ready && p.points > 0).tap(ui) {
                 let _ = self.tx.send(Cmd::PatrolClear);
             }
         });
@@ -712,11 +754,11 @@ impl App {
         Self::aim_checks(ui, &l);
         ui.add_space(6.0);
         let can = l.start_ready && l.pending.is_none();
-        if big(ui, "🎯 조준 시작", Some(theme::ROBOT), can).on_disabled_hover_text("조준 노드가 없거나 답을 기다리는 중").on_hover_text("불 앞으로 다가가 좌우를 맞춤 (공은 쏘지 않음)").clicked() {
+        if big(ui, "🎯 조준 시작", Some(theme::ROBOT), can).on_disabled_hover_text("조준 노드가 없거나 답을 기다리는 중").on_hover_text("불 앞으로 다가가 좌우를 맞춤 (공은 쏘지 않음)").tap(ui) {
             let _ = self.tx.send(Cmd::AimStart);
         }
         ui.add_space(4.0);
-        if big(ui, "■ 조준 취소", None, l.cancel_ready).clicked() {
+        if big(ui, "■ 조준 취소", None, l.cancel_ready).tap(ui) {
             let _ = self.tx.send(Cmd::AimCancel);
         }
         ui.add_space(6.0);
@@ -816,17 +858,17 @@ impl App {
             let mut pick: Option<ShotKind> = None;
             ui.horizontal_wrapped(|ui| {
                 ui.label(RichText::new(format!("{} 번 결과:", l.shots[last].n)).font(font(12.0, true)));
-                if small_btn(ui, "명중", true).clicked() {
+                if small_btn(ui, "명중", true).tap(ui) {
                     pick = Some(ShotKind::Hit);
                 }
-                if small_btn(ui, "넘어짐", true).clicked() {
+                if small_btn(ui, "넘어짐", true).tap(ui) {
                     pick = Some(ShotKind::Topple);
                 }
                 ui.add(egui::DragValue::new(&mut cm).clamp_range(0.0..=100.0).speed(0.5).suffix(" cm"));
-                if small_btn(ui, "◀ 왼쪽", true).clicked() {
+                if small_btn(ui, "◀ 왼쪽", true).tap(ui) {
                     pick = Some(ShotKind::Left);
                 }
-                if small_btn(ui, "오른쪽 ▶", true).clicked() {
+                if small_btn(ui, "오른쪽 ▶", true).tap(ui) {
                     pick = Some(ShotKind::Right);
                 }
             });
@@ -883,7 +925,7 @@ impl App {
         }
         ui.add_space(6.0);
         let (t, fill) = if on { ("■ 연기 모드 끄기", theme::MUTED) } else { ("💨 연기 모드 켜기", theme::PATH) };
-        if big(ui, t, Some(fill), s.known && s.pending.is_none()).clicked() {
+        if big(ui, t, Some(fill), s.known && s.pending.is_none()).tap(ui) {
             let _ = self.tx.send(Cmd::SmokeToggle);
         }
         // 저장은 연기 중 초음파로 더한 칸이 있고 지도 저장 서비스가 떠 있을 때만 보임 (누르고 거절당하지 않게)
@@ -891,7 +933,7 @@ impl App {
             ui.add_space(4.0);
             if small_btn(ui, if s.saving.is_some() { "저장 중…" } else { "💾 연기 중 찾은 장애물 지도로 저장" }, s.known && s.saving.is_none())
                 .on_hover_text(format!("초음파로 더한 칸 {} 개를 넣은 지도를 원본과 다른 파일로", s.added_cells))
-                .clicked()
+                .tap(ui)
             {
                 let _ = self.tx.send(Cmd::SmokeSave);
             }
@@ -936,23 +978,19 @@ impl App {
             let sorted: Vec<String> = rows.iter().map(|r| r.1.id.clone()).collect();
             self.obj_order = keep_order(&self.obj_order, &sorted, self.obj_hot);
             let by_id: HashMap<String, (f64, ObjectEntry, [f64; 3])> = rows.into_iter().map(|r| (r.1.id.clone(), r)).collect();
-            // 높이: 아래 진행 글 자리만 남기고 다 씀 (260 px 로 잘라 아래 줄이 숨던 것) · 끌어 옮기기 끔 (누른 채 조금 움직이면 누름이 사라짐) · 막대 늘 보임
-            let h = (ui.available_height() - 150.0).max(180.0);
-            let bar = ui.spacing().scroll.bar_width + ui.spacing().scroll.bar_outer_margin + 4.0;
+            // 높이: 오른쪽 칸에서 아래 진행 글 자리만 남기고 다 씀 · 끌어 굴리기 끔(터치: 누른 채 조금 움직이면 칸이 굴러 누름이 빠짐) · 막대·▲▼ 로 굴림
+            let used = ui.cursor().top() - self.right_top;
+            let h = (self.right_h - used - 150.0).max(180.0);
             let order = self.obj_order.clone();
-            let out = egui::ScrollArea::vertical()
-                .id_source("objects")
-                .max_height(h)
-                .drag_to_scroll(false)
-                .scroll_bar_visibility(egui::scroll_area::ScrollBarVisibility::AlwaysVisible)
-                .show(ui, |ui| {
-                    for id in &order {
-                        let Some((d, e, p)) = by_id.get(id).cloned() else { continue };
-                        // 줄 위젯 id = 물체 id (자리 번호가 아님): 누르는 사이 순서가 바뀌어도 다른 물체로 가지 않음
-                        ui.push_id(&e.id, |ui| self.object_row(ui, d, &e, p, &oc, rc_why, bar));
-                    }
-                });
-            self.obj_hot = ui.rect_contains_pointer(out.inner_rect);
+            let (_, area) = touch::scroll(ui, "objects", h, |ui| {
+                for id in &order {
+                    let Some((d, e, p)) = by_id.get(id).cloned() else { continue };
+                    // 줄 위젯 id = 물체 id (자리 번호가 아님): 누르는 사이 순서가 바뀌어도 다른 물체로 가지 않음
+                    ui.push_id(&e.id, |ui| self.object_row(ui, d, &e, p, &oc, rc_why));
+                }
+            });
+            // 손가락(마우스)이 목록 위에 있거나 누르고 있는 동안 줄 순서 고정
+            self.obj_hot = ui.rect_contains_pointer(area) || ui.input(|i| i.pointer.any_down() && i.pointer.press_origin().is_some_and(|p| area.contains(p)));
         }
         // 가기 진행: 보냄 → 탐사 노드 답(/explore/goal_status: 가는 중 · 도착 · 못 감 까닭) 또는 응답 없음
         let now = Instant::now();
@@ -969,7 +1007,7 @@ impl App {
             if sent.is_some_and(|s| s.0 < oc.reply_timeout_s + 0.5) {
                 ui.ctx().request_repaint_after(std::time::Duration::from_millis(250)); // "응답 없음" 으로 넘어가는 때를 그림
             }
-            if tone == GotoTone::Ink && ex.goal_status.starts_with("가는 중") && small_btn(ui, "■ 가기 멈춤", true).clicked() {
+            if tone == GotoTone::Ink && ex.goal_status.starts_with("가는 중") && small_btn(ui, "■ 가기 멈춤", true).tap(ui) {
                 let _ = self.tx.send(Cmd::ExploreGoal(String::new()));
             }
         }
@@ -977,7 +1015,7 @@ impl App {
 
     /// 물체 목록 한 줄: 모양 · 이름 거리(누르면 지도에서 보기) · 가기 (누르는 순간 보냄)
     #[allow(clippy::too_many_arguments)]
-    fn object_row(&mut self, ui: &mut egui::Ui, d: f64, e: &ObjectEntry, p: [f64; 3], oc: &crate::config::ObjectsPanelCfg, rc_why: Option<&str>, bar: f32) {
+    fn object_row(&mut self, ui: &mut egui::Ui, d: f64, e: &ObjectEntry, p: [f64; 3], oc: &crate::config::ObjectsPanelCfg, rc_why: Option<&str>) {
         ui.horizontal(|ui| {
             let (icon, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), Sense::hover());
             for s in theme::sign_shapes(&e.class, icon.center(), 20.0) {
@@ -986,21 +1024,20 @@ impl App {
             let sel = self.selected_obj.as_deref() == Some(e.id.as_str());
             let name = theme::object_name(&e.id, &e.class);
             let dist = if d < f64::MAX { format!("{d:.1} m") } else { "—".into() };
-            if ui.selectable_label(sel, RichText::new(format!("{name}   {dist}")).font(font(14.0, true))).on_hover_text(format!("{} · 신뢰도 {:.2} · {:.0} s 전에 봄", e.id, e.score, e.seen_ago_s)).clicked() {
+            if ui.selectable_label(sel, RichText::new(format!("{name}   {dist}")).font(font(14.0, true))).on_hover_text(format!("{} · 신뢰도 {:.2} · {:.0} s 전에 봄", e.id, e.score, e.seen_ago_s)).tap(ui) {
                 self.selected_obj = Some(e.id.clone());
                 self.follow = false;
                 self.center = [p[0], p[1]];
                 self.offset = [0.0, 0.0];
             }
             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                ui.add_space(bar); // 떠 있는 스크롤 막대가 단추 오른쪽 끝을 덮어 누름을 가져가지 않게
                 let tip = match rc_why {
                     Some(w) => format!("그 물체 앞까지 감 — 지금은 {w} 라서 탐사 노드가 거절함"),
                     None => "그 물체 앞까지 감 (탐사가 꺼져 있어도 바로 출발, 닿으면 멈춤)".into(),
                 };
-                let r = small_btn(ui, "가기", true).on_hover_text(tip);
-                // 떼는 때가 아니라 누르는 순간 보냄: egui 클릭은 0.8 s 넘게 누르거나 6 px 넘게 움직이면 사라짐 (터치·느린 손)
-                if r.is_pointer_button_down_on() && ui.input(|i| i.pointer.primary_pressed()) {
+                let r = ui.add(egui::Button::new(RichText::new("가기").font(font(16.0, true))).min_size(egui::vec2(88.0, touch::cfg().button_h))).on_hover_text(tip);
+                // 떼는 때가 아니라 누르는 순간 보냄 (손가락이 미끄러지거나 오래 눌러도, 누름·뗌이 한 장에 와도 — touch.rs)
+                if r.tap(ui) {
                     let text = oc.goal_text.replace("{label}", &e.id).replace("{class}", &e.class);
                     self.selected_obj = Some(e.id.clone());
                     let _ = self.tx.send(Cmd::ExploreGoal(text));
@@ -1009,6 +1046,20 @@ impl App {
             });
         });
     }
+}
+
+/// 지도 누름·뗌 짝 맞추기. press = 지금 잡고 있는 누른 자리, events = 이 장의 (자리, 누름?) 차례대로,
+/// accept = 지도 누름으로 칠 자리인가. 반환 = (새 누른 자리, 끝난 (누른 자리, 뗀 자리) 들)
+pub(crate) fn map_gestures(mut press: Option<Pos2>, events: &[(Pos2, bool)], accept: impl Fn(Pos2) -> bool) -> (Option<Pos2>, Vec<(Pos2, Pos2)>) {
+    let mut done = Vec::new();
+    for &(p, pressed) in events {
+        if pressed {
+            press = if accept(p) { Some(p) } else { None };
+        } else if let Some(p0) = press.take() {
+            done.push((p0, p));
+        }
+    }
+    (press, done)
 }
 
 /// 물체 목록 줄 순서: 고정 중이면 앞 순서를 지키고(없어진 것만 빼고 새 것은 뒤에), 아니면 새로 정렬한 순서
@@ -1092,16 +1143,26 @@ impl App {
                 self.zoom_at(&mut view, hp, factor);
             }
         }
-        // 끌기: 옮기기 (지도 동작 단추가 꺼져 있을 때)
-        if self.action == MapAction::None && resp.dragged_by(egui::PointerButton::Primary) {
-            let d = resp.drag_delta();
+        // 끌기: 옮기기 (지도 동작 단추가 꺼져 있을 때) — 지도 위 단추를 누른 손가락이 미끄러져도 지도는 안 움직임.
+        // 두 손가락이면 두 손가락 가운데의 움직임으로 옮김 (확대는 위 zoom_delta)
+        let multi = ui.input(|i| i.multi_touch());
+        let d = if let Some(mt) = multi {
+            self.map_press = None; // 두 손가락 = 확대·옮기기, 누름 아님
+            mt.translation_delta
+        } else if self.map_press.is_some() && self.action == MapAction::None {
+            ui.input(|i| if i.pointer.primary_down() { i.pointer.delta() } else { egui::Vec2::ZERO })
+        } else {
+            egui::Vec2::ZERO
+        };
+        if d != egui::Vec2::ZERO {
             let a = self.angle as f64;
             let (dx, dy) = (-(d.x as f64) / self.scale as f64, d.y as f64 / self.scale as f64);
             self.offset[0] += dx * a.cos() - dy * a.sin();
             self.offset[1] += dx * a.sin() + dy * a.cos();
             view.center = [self.center[0] + self.offset[0], self.center[1] + self.offset[1]];
+            self.follow = false;
         }
-        self.map_input(&resp, &view);
+        self.map_input(ui, rect, &view);
 
         let mut layers = Layers::default();
         let mut overlays: Vec<(usize, r2r::rviz_2d_overlay_msgs::msg::OverlayText)> = Vec::new();
@@ -1116,8 +1177,9 @@ impl App {
             }
         }
         painter.extend(layers.finish());
-        if let (Some(a), Some(p)) = (self.drag_from, resp.interact_pointer_pos()) {
-            let b = view.to_world(p);
+        let cur = ui.input(|i| i.pointer.latest_pos());
+        if let (Some(p0), Some(p), MapAction::Goal | MapAction::InitialPose) = (self.map_press, cur, self.action) {
+            let (a, b) = (view.to_world(p0), view.to_world(p));
             let yaw = (b[1] - a[1]).atan2(b[0] - a[0]);
             let col = if self.action == MapAction::Goal { theme::PATH } else { theme::ROBOT };
             let mut out = Vec::new();
@@ -1126,6 +1188,7 @@ impl App {
         }
         self.draw_overlays(&painter, rect, overlays);
         self.map_buttons(ui, rect, &view);
+        self.map_chrome = std::mem::take(&mut self.map_chrome_next);
     }
 
     fn zoom_at(&mut self, view: &mut View, at: Pos2, factor: f32) {
@@ -1165,12 +1228,17 @@ impl App {
                 let sc = self.scene.lock().unwrap();
                 (sc.launcher.start_ready, sc.launcher.pending.is_some())
             };
-            let r = Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), egui::vec2(if aim_ok { 470.0 } else { 330.0 }, 48.0));
+            let bh = touch::cfg().button_h;
+            // 띠는 지도 안(오른쪽 위 확대 단추 왼쪽까지)에만 — 좁으면 "이 불로 조준" 은 빼고(발사 칸에 같은 단추) 줄임
+            let room = rect.width() - 24.0 - bh - 12.0;
+            let aim_ok = aim_ok && room >= 500.0;
+            let r = Rect::from_min_size(rect.min + egui::vec2(12.0, 12.0), egui::vec2((if aim_ok { 500.0 } else { 340.0f32 }).min(room.max(200.0)), bh + 14.0));
+            self.map_chrome_next.push(r);
             ui.painter().rect_filled(r, theme::R_BUTTON, theme::FIRE);
             let txt = if d.is_finite() { format!("🔥 불 {n}곳   가장 가까운 불 {d:.1} m") } else { format!("🔥 불 {n}곳") };
             ui.painter().text(r.left_center() + egui::vec2(14.0, 0.0), egui::Align2::LEFT_CENTER, txt, font(14.0, true), Color32::WHITE);
-            let br = Rect::from_min_size(Pos2::new(r.right() - 76.0, r.top() + 7.0), egui::vec2(68.0, 34.0));
-            if ui.put(br, egui::Button::new(RichText::new("보기").font(font(14.0, true))).fill(Color32::WHITE)).clicked() {
+            let br = Rect::from_min_size(Pos2::new(r.right() - 84.0, r.top() + 7.0), egui::vec2(76.0, bh));
+            if ui.put(br, egui::Button::new(RichText::new("보기").font(font(14.0, true))).fill(Color32::WHITE)).tap(ui) {
                 self.follow = false;
                 self.center = [p[0], p[1]];
                 self.offset = [0.0, 0.0];
@@ -1178,8 +1246,8 @@ impl App {
             }
             // 불을 찾으면 바로 조준 (조준 노드가 떠 있을 때만 — 조준 칸의 "조준 시작"과 같은 요청)
             if aim_ok {
-                let ar = Rect::from_min_size(Pos2::new(br.left() - 144.0, br.top()), egui::vec2(136.0, 34.0));
-                if ui.put(ar, egui::Button::new(RichText::new("🎯 이 불로 조준").font(font(14.0, true))).fill(Color32::WHITE)).clicked() && !aim_busy {
+                let ar = Rect::from_min_size(Pos2::new(br.left() - 160.0, br.top()), egui::vec2(152.0, bh));
+                if ui.put(ar, egui::Button::new(RichText::new("🎯 이 불로 조준").font(font(14.0, true))).fill(Color32::WHITE)).tap(ui) && !aim_busy {
                     let _ = self.tx.send(Cmd::AimStart);
                     self.say("조준 시작 보냄");
                 }
@@ -1195,49 +1263,58 @@ impl App {
         if let Some(h) = hint {
             let g = ui.painter().layout_no_wrap(h.to_string(), font(14.0, true), theme::INK);
             // 불 감지 띠(왼쪽 위 48 px) 아래에 — 겹치지 않게
-            let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 96.0), g.size() + egui::vec2(120.0, 20.0));
+            let bh = touch::cfg().button_h;
+            let r = Rect::from_center_size(Pos2::new(rect.center().x, rect.top() + 110.0), egui::vec2(g.size().x + 130.0, (g.size().y + 20.0).max(bh + 12.0)));
+            self.map_chrome_next.push(r);
             ui.painter().rect_filled(r, theme::R_BUTTON, theme::ROBOT);
             ui.painter().galley(r.left_center() + egui::vec2(14.0, -g.size().y / 2.0), g, theme::INK);
-            let br = Rect::from_min_size(Pos2::new(r.right() - 70.0, r.top() + 6.0), egui::vec2(62.0, r.height() - 12.0));
-            if ui.put(br, egui::Button::new(RichText::new("끝").font(font(14.0, true))).fill(Color32::WHITE)).clicked() {
+            let br = Rect::from_min_size(Pos2::new(r.right() - 78.0, r.top() + 6.0), egui::vec2(70.0, r.height() - 12.0));
+            if ui.put(br, egui::Button::new(RichText::new("끝").font(font(14.0, true))).fill(Color32::WHITE)).tap(ui) {
                 self.action = MapAction::None;
-                self.drag_from = None;
+                self.map_press = None;
             }
         }
         // 오른쪽 위: 확대·축소·로봇 따라가기
-        let bs = egui::vec2(44.0, 40.0);
+        let bh = touch::cfg().button_h;
+        let bs = egui::vec2(bh, bh);
         let x = rect.right() - 12.0 - bs.x;
         let mut y = rect.top() + 12.0;
         let mut v2 = *view;
         for (t, tip) in [("+", "확대"), ("−", "축소")] {
-            if ui.put(Rect::from_min_size(Pos2::new(x, y), bs), egui::Button::new(RichText::new(t).font(font(18.0, true))).fill(Color32::WHITE)).on_hover_text(tip).clicked() {
+            self.map_chrome_next.push(Rect::from_min_size(Pos2::new(x, y), bs));
+            if ui.put(Rect::from_min_size(Pos2::new(x, y), bs), egui::Button::new(RichText::new(t).font(font(18.0, true))).fill(Color32::WHITE)).on_hover_text(tip).tap(ui) {
                 self.zoom_at(&mut v2, rect.center(), if t == "+" { 1.25 } else { 0.8 });
             }
             y += bs.y + 6.0;
         }
-        let fr = Rect::from_min_size(Pos2::new(rect.right() - 12.0 - 140.0, y), egui::vec2(140.0, 40.0));
+        let fr = Rect::from_min_size(Pos2::new(rect.right() - 12.0 - 160.0, y), egui::vec2(160.0, bh));
+        self.map_chrome_next.push(fr);
         let fb = egui::Button::new(RichText::new(if self.follow { "⌖ 로봇 따라가는 중" } else { "⌖ 로봇으로" }).font(font(12.0, true))).fill(if self.follow { theme::ROBOT.gamma_multiply(0.35) } else { Color32::WHITE });
-        if ui.put(fr, fb).clicked() {
+        if ui.put(fr, fb).tap(ui) {
             self.follow = true;
             self.offset = [0.0, 0.0];
         }
         // 왼쪽 아래: 여기로 가기 · 위치 다시 잡기 (Nav2 목표·AMCL 위치)
         let mut x = rect.left() + 12.0;
-        let yb = rect.bottom() - 12.0 - 44.0;
+        let yb = rect.bottom() - 12.0 - bh;
         for (a, t, tip) in [
             (MapAction::Goal, "🚩 2D Goal Pose", "Nav2 로 그 자리까지 (/goal_pose)"),
             (MapAction::InitialPose, "📌 2D Pose Estimate", "지도에서 로봇 위치를 알려 줌 (/initialpose)"),
         ] {
             let on = self.action == a;
-            let w = 150.0;
+            // 좁은 지도에서는 두 단추가 지도 안에 들게 줄임 (지도 밖으로 나가면 가운데 칸 바탕이 오른쪽 칸을 덮음)
+            let w = (170.0f32).min(((rect.width() - 32.0) / 2.0).max(120.0));
             let b = egui::Button::new(RichText::new(t).font(font(14.0, true))).fill(if on { theme::ROBOT } else { Color32::WHITE });
-            if ui.put(Rect::from_min_size(Pos2::new(x, yb), egui::vec2(w, 44.0)), b).on_hover_text(tip).clicked() {
+            self.map_chrome_next.push(Rect::from_min_size(Pos2::new(x, yb), egui::vec2(w, bh)));
+            if ui.put(Rect::from_min_size(Pos2::new(x, yb), egui::vec2(w, bh)), b).on_hover_text(tip).tap(ui) {
                 self.action = if on { MapAction::None } else { a };
-                self.drag_from = None;
+                self.map_press = None;
             }
             x += w + 8.0;
         }
-        self.map_reset_button(ui, Pos2::new(x, yb));
+        // 지도 초기화가 같은 줄에 안 들면 한 줄 위 왼쪽으로
+        let at = if x + 200.0 > rect.right() - 12.0 { Pos2::new(rect.left() + 12.0, yb - bh - 8.0) } else { Pos2::new(x, yb) };
+        self.map_reset_button(ui, at);
     }
 
     /// 지도 초기화: 지도 만들기(map_reset 이 떠 있음)일 때만 보임. 실수 방지로 두 번 누름 — 첫 누름은 confirm_s 동안 주황 "한 번 더"
@@ -1254,7 +1331,8 @@ impl App {
             return;
         }
         let w = 200.0;
-        let r = Rect::from_min_size(at, egui::vec2(w, 44.0));
+        let r = Rect::from_min_size(at, egui::vec2(w, touch::cfg().button_h));
+        self.map_chrome_next.push(r);
         let (txt, fill) = if st.pending.is_some() {
             ("지도 비우는 중…".to_string(), theme::CARD)
         } else if let Some(t) = st.armed {
@@ -1271,7 +1349,7 @@ impl App {
         } else {
             resp.on_hover_text("지금 지도를 버리고 로봇이 선 자리에서 새로 그림 — 탐사·순찰·조준은 멈추고, 찾은 물체·순찰점도 지움")
         };
-        if resp.clicked() {
+        if resp.tap(ui) {
             let mut sc = self.scene.lock().unwrap();
             if sc.map_reset.armed.is_some() {
                 sc.map_reset.armed = None;
@@ -1298,51 +1376,64 @@ impl App {
         if let Some((t, c)) = line {
             let g = ui.painter().layout(t, font(12.0, false), c, 420.0);
             let lr = Rect::from_min_size(Pos2::new(at.x, at.y - g.size().y - 12.0), g.size() + egui::vec2(12.0, 6.0));
+            self.map_chrome_next.push(lr);
             ui.painter().rect_filled(lr, 6.0, Color32::WHITE.gamma_multiply(0.9));
             ui.painter().galley(lr.min + egui::vec2(6.0, 3.0), g, c);
         }
     }
 
-    fn map_input(&mut self, resp: &egui::Response, view: &View) {
-        let p = resp.interact_pointer_pos().or(resp.hover_pos());
-        match self.action {
-            MapAction::Goal | MapAction::InitialPose => {
-                if resp.drag_started_by(egui::PointerButton::Primary) || (resp.is_pointer_button_down_on() && self.drag_from.is_none()) {
-                    if let Some(p) = p {
-                        self.drag_from = Some(view.to_world(p));
+    /// 지도 누름 (터치 우선): 지도 위 단추·띠가 아닌 곳을 누르면 그 자리를 잡고, 떼면 동작
+    /// — 순찰점: 누른 자리에서 `tap_slop_px` 안에서 뗌, 목표·위치: 누른 자리 → 뗀 쪽으로 방향.
+    /// egui 클릭(6 px·0.8 s 넘으면 버림) 대신 누름·뗌 이벤트를 직접 봐서 한 장에 같이 온 탭도 잡음
+    fn map_input(&mut self, ui: &egui::Ui, rect: Rect, view: &View) {
+        let radius = touch::cfg().interact_radius;
+        let layer = ui.layer_id();
+        let ctx = ui.ctx().clone();
+        let chrome = self.map_chrome.clone();
+        let accept = |p: Pos2| rect.contains(p) && !chrome.iter().any(|r| r.expand(radius).contains(p)) && ctx.layer_id_at(p).map_or(true, |l| l == layer);
+        let events: Vec<(Pos2, bool)> = ui.input(|i| {
+            i.events
+                .iter()
+                .filter_map(|e| match e {
+                    egui::Event::PointerButton { pos, button: egui::PointerButton::Primary, pressed, .. } => Some((*pos, *pressed)),
+                    _ => None,
+                })
+                .collect()
+        });
+        let (press, done) = map_gestures(self.map_press, &events, accept);
+        self.map_press = press;
+        let slop = touch::cfg().tap_slop_px;
+        for (p, q) in done {
+            match self.action {
+                MapAction::Goal | MapAction::InitialPose => {
+                    let (a, b) = (view.to_world(p), view.to_world(q));
+                    // 손가락 떨림(slop 안)은 방향 없음(0) — 바라볼 쪽은 끌어서 줌
+                    let yaw = if p.distance(q) > slop { (b[1] - a[1]).atan2(b[0] - a[0]) } else { 0.0 };
+                    if self.action == MapAction::Goal {
+                        let _ = self.tx.send(Cmd::Goal([a[0], a[1], yaw]));
+                        self.say("그 자리로 가라고 보냄");
+                    } else {
+                        let _ = self.tx.send(Cmd::InitialPose([a[0], a[1], yaw]));
+                        self.say("로봇 위치를 다시 알려 줌");
                     }
+                    self.action = MapAction::None;
                 }
-                if resp.drag_stopped() || resp.clicked() {
-                    if let (Some(a), Some(p)) = (self.drag_from.take(), p) {
-                        let b = view.to_world(p);
-                        let yaw = if ((b[0] - a[0]).powi(2) + (b[1] - a[1]).powi(2)).sqrt() > 1e-3 { (b[1] - a[1]).atan2(b[0] - a[0]) } else { 0.0 };
-                        if self.action == MapAction::Goal {
-                            let _ = self.tx.send(Cmd::Goal([a[0], a[1], yaw]));
-                            self.say("그 자리로 가라고 보냄");
-                        } else {
-                            let _ = self.tx.send(Cmd::InitialPose([a[0], a[1], yaw]));
-                            self.say("로봇 위치를 다시 알려 줌");
-                        }
-                        self.action = MapAction::None;
+                MapAction::PatrolPoint if p.distance(q) <= slop => {
+                    let w = view.to_world(p);
+                    let _ = self.tx.send(Cmd::PublishPoint([w[0], w[1], 0.0]));
+                    {
+                        // 순찰 노드가 새 목록을 낼 때까지 누른 자리에 임시 핀 (받으면 그 목록으로 바뀜)
+                        let mut sc = self.scene.lock().unwrap();
+                        sc.patrol.clicks.push([w[0], w[1]]);
+                        sc.patrol.click_at = Some(std::time::Instant::now());
                     }
+                    self.say("순찰점 찍음");
                 }
+                _ => {}
             }
-            MapAction::PatrolPoint => {
-                if resp.clicked() {
-                    if let Some(p) = p {
-                        let w = view.to_world(p);
-                        let _ = self.tx.send(Cmd::PublishPoint([w[0], w[1], 0.0]));
-                        {
-                            // 순찰 노드가 새 목록을 낼 때까지 누른 자리에 임시 핀 (받으면 그 목록으로 바뀜)
-                            let mut sc = self.scene.lock().unwrap();
-                            sc.patrol.clicks.push([w[0], w[1]]);
-                            sc.patrol.click_at = Some(std::time::Instant::now());
-                        }
-                        self.say("순찰점 찍음");
-                    }
-                }
-            }
-            MapAction::None => {}
+        }
+        if self.map_press.is_some() {
+            ui.ctx().request_repaint(); // 끄는 화살표를 따라 그림
         }
     }
 
@@ -1416,7 +1507,7 @@ impl App {
                     ui.vertical(|ui| {
                         ui.set_width(380.0);
                         ui.label(RichText::new(format!("{} 개 — 누르면 그 토픽만 받음", topics.len())).font(font(12.0, false)).color(theme::MUTED));
-                        egui::ScrollArea::vertical().id_source("tl").max_height(480.0).show(ui, |ui| {
+                        touch::scroll(ui, "tl", 480.0, |ui| {
                             for (name, typ, pubs) in &topics {
                                 let (hz, age) = status_by_topic.get(name).cloned().unwrap_or((0.0, None));
                                 let dead = *pubs == 0 || age.map(|a| a > 3.0).unwrap_or(false);
@@ -1428,7 +1519,7 @@ impl App {
                                     None => String::new(),
                                 };
                                 let txt = RichText::new(format!("{name}   {short}   {rate}")).font(font(12.0, false)).color(if dead { theme::FIRE } else { theme::INK });
-                                if ui.selectable_label(sel, txt).on_hover_text(format!("{typ} · 내는 쪽 {pubs}")).clicked() {
+                                if ui.selectable_label(sel, txt).on_hover_text(format!("{typ} · 내는 쪽 {pubs}")).tap(ui) {
                                     let _ = self.tx.send(Cmd::BrowseSelect(Some((name.clone(), typ.clone()))));
                                 }
                             }
@@ -1458,7 +1549,7 @@ impl App {
                             ui.image((id, egui::vec2(aw, aw * h as f32 / w as f32)));
                         }
                         if let Some(j) = &json {
-                            egui::ScrollArea::vertical().id_source("tj").max_height(300.0).show(ui, |ui| json_tree(ui, "msg", j, 0));
+                            touch::scroll(ui, "tj", 300.0, |ui| json_tree(ui, "msg", j, 0));
                         }
                     });
                 });
@@ -1524,6 +1615,28 @@ mod tests {
 
     fn ids(v: &[&str]) -> Vec<String> {
         v.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn map_gesture_pairs_press_and_release_even_in_one_frame() {
+        let ok = |p: Pos2| p.x < 500.0; // 오른쪽(x ≥ 500)은 지도 위 단추 자리로 침
+        let a = Pos2::new(100.0, 100.0);
+        let b = Pos2::new(112.0, 109.0); // 15 px 미끄러짐
+        // 따로 온 누름·뗌
+        let (press, done) = map_gestures(None, &[(a, true)], ok);
+        assert_eq!(press, Some(a));
+        assert!(done.is_empty());
+        let (press, done) = map_gestures(press, &[(b, false)], ok);
+        assert_eq!(press, None);
+        assert_eq!(done, vec![(a, b)]);
+        // 한 장에 같이 온 탭
+        let (press, done) = map_gestures(None, &[(a, true), (a, false)], ok);
+        assert_eq!(press, None);
+        assert_eq!(done, vec![(a, a)]);
+        // 지도 위 단추를 누른 손가락은 지도 누름이 아님
+        let (press, done) = map_gestures(None, &[(Pos2::new(600.0, 10.0), true), (Pos2::new(400.0, 10.0), false)], ok);
+        assert_eq!(press, None);
+        assert!(done.is_empty());
     }
 
     #[test]

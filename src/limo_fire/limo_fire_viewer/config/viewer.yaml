@@ -21,6 +21,14 @@ input_late_s: [0.3, 1.0]    # 입력 상태 점: 0.3 s 넘으면 주황(늦음),
 tf_history_s: 10
 service_poll_s: 0.5         # 패널 서비스가 떠 있는지 다시 보기 (0.5 s)
 reply_timeout_s: 5.0
+# 터치스크린 (실물 로봇 화면) — 근거는 README "터치"
+touch:
+  button_h: 48              # 주요 단추 높이 px (손가락 끝 ~9 mm: Material 48 dp · Apple 44 pt)
+  small_h: 44               # 작은 단추·▲▼ 높이 px
+  tap_slop_px: 20           # 지도 누름: 누른 자리에서 이 안에서 떼면 그 자리 누름(순찰점) — egui 클릭은 6 px 에서 버림
+  scroll_bar_px: 22         # 스크롤 막대 굵기 (끌어 굴리기는 모두 끔 — 막대·▲▼ 단추로)
+  interact_radius: 8        # 단추 가장자리 바깥 이 거리까지 누름을 그 단추로 (egui 기본 5)
+  flash_s: 0.35             # 누른 단추가 파랗게 빛나는 시간
 
 tools:                      # RViz Tools 와 같은 토픽·공분산
   publish_point_topic: /clicked_point     # Publish Point (Single click) → click_patrol 순찰점
