@@ -67,6 +67,17 @@ class RobotEnv {
   int layer_n() const { return b_.cfg.cam_lw > 0 ? sim::cam_npix(b_.cfg) : 0; }
   void layer_from_image(const uint16_t* mm, int w, int h, int step_px, float fx, float fy, float cx, float cy, uint8_t* out) const;
   void set_layer_depth(const uint8_t* d);
+  // 깊이 카메라 숙임 · 높이를 장마다 바닥 면으로 (2026-11-24, explorer.yaml floor_track_*): on 이면 low_prepare 가 깊이 층을 갱신하기 전에 이번 관측 깊이 한 장의
+  // 바닥 점으로 (숙임, 높이)를 맞춰(sim/include/cam_floor.h — 숙임 점검과 같은 함수) 이 걸음 층 · 닿음에 씀. 설정 숙임에서 max_dev rad · 높이 max_dz m 넘게 벗어나거나
+  // 잔차 > max_rms · 점 < min_pts 면 설정 값 그대로. 까닭: 손 고정 마운트 · 섀시 흔들림으로 실물 숙임이 4.2 ~ 8.6° 로 흔들려(설정 7.2°, 1124 녹화) 1.5 ~ 2.5 m 바닥이
+  // 띠 아래 끝을 넘어 헛표시로 찍힘 (1° 가 2.5 m 에서 4.4 cm). 끄면 늘 설정 값 (시뮬과 같음 — 시뮬 숙임은 설정과 같으니 켜도 거의 같음)
+  void set_floor_track(bool on, float max_dev, float max_dz, float max_rms, int min_pts);
+  struct FloorNow {
+    int ok = 0;               // 1 = 이번 걸음 맞춘 값을 씀
+    float pitch = 0.f, h = 0.f, rms = 0.f;
+    long n = 0, n_ok = 0, n_try = 0;   // 맞춘 점 · 맞춤을 쓴 걸음 · 해 본 걸음
+  };
+  const FloorNow& floor_now() const { return floor_; }
 
   // ---- 아래층 (규칙 추종기) — 한 걸음 차례 (시뮬 env_ref.cpp step_env + low_prepare_env 와 같게):
   //   step(감각, 라이다 장) → set_depth(깊이) → [set_cmd(위층 목표, 바뀔 때만)] → set_slot · low_prepare() → low_act(명령) → (명령을 내보냄)
@@ -193,6 +204,12 @@ class RobotEnv {
 
  private:
   void obs();
+  void track_floor();
+  bool floor_on_ = false;
+  float floor_dev_ = 0.05f, floor_dz_ = 0.03f, floor_rms_ = 0.008f;
+  int floor_min_ = 300;
+  float base_cp_ = 1.f, base_sp_ = 0.f, base_z_ = 0.f;   // 설정 숙임 cos · sin · 높이
+  FloorNow floor_;
   sim::EnvBatch b_{};
   sim::MapDev m_{};
   sim::EnvState e_{};
@@ -208,6 +225,7 @@ class RobotEnv {
   std::vector<int16_t> lmap_;
   std::vector<uint32_t> marks_, trail_;
   std::vector<uint8_t> depth_, cvox_, cldep_, wall_ring_;
+  std::vector<uint16_t> cseen_, shift_seen_;   // 깊이 층 칸 마지막 표시 걸음 (EnvBatch::cseen) · shift_local 옮김 칸
   std::vector<float> ring_, cpts_, lp_viz_;
   std::vector<int> keep_cells_;
   std::vector<uint8_t> trk_mask_, trk_base_, trk_hit_;

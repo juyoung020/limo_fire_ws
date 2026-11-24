@@ -119,7 +119,9 @@ struct CamClear {
 };
 struct CamMark {
   uint8_t* V;
-  DEV void operator()(int ci, uint8_t bit) const { V[ci] |= bit; }
+  uint16_t* S;    // 칸마다 마지막 표시 걸음 (EnvBatch::cseen — 없으면 nullptr)
+  uint16_t step;
+  DEV void operator()(int ci, uint8_t bit) const { V[ci] |= bit; if (S) S[ci] = step; }
 };
 
 // 깊이 카메라 장애물 층 갱신 (GPU env_camlayer_kernel 과 같은 차례: 모든 픽셀 지우기 → 모든 픽셀 표시 → 몸통 밑 지우기 — 끄기·켜기라 픽셀 차례와 무관)
@@ -128,7 +130,8 @@ inline void camlayer_ref(const EnvBatch& b, const EnvState& e, int env) {
   uint8_t* V = b.cvox + (size_t)env * b.cfg.size * b.cfg.size;
   const int np = cam_npix(b.cfg);   // 층 격자 (cam_lw 0 이면 관측 깊이 64 × 40)
   for (int i = 0; i < np; ++i) cam_pixel(b, e, env, i, 0, CamClear{V});
-  for (int i = 0; i < np; ++i) cam_pixel(b, e, env, i, 1, CamMark{V});
+  uint16_t* S = b.cseen ? b.cseen + (size_t)env * b.cfg.size * b.cfg.size : nullptr;
+  for (int i = 0; i < np; ++i) cam_pixel(b, e, env, i, 1, CamMark{V, S, (uint16_t)e.step});
   for (int col = 0; col < mdp::obs::DEPTH_W; ++col) cam_column(b, e, env, col);
   cam_compact(b, env);
   const int nfp = cam_fp_cells(b.cfg);

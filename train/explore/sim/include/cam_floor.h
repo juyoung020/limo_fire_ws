@@ -38,7 +38,8 @@ class FloorFit {
   }
   size_t size() const { return pts_.size(); }
   void clear() { pts_.clear(); head_ = 0; }
-  Res fit(const EnvCfg& c) const {
+  // lo · hi: 숙임 찾는 범위 (rad), min_pts: 맞춤에 쓸 점이 이보다 적으면 안 맞춤 (기본 = 여러 장 모은 점검용 값)
+  Res fit(const EnvCfg& c, double lo = -0.10, double hi = 0.40, long min_pts = kMinPts) const {
     const DepthSpec& D = c.depth.spec;
     Res r;
     r.n_all = (long)pts_.size();
@@ -76,9 +77,9 @@ class FloorFit {
         for (size_t j = 0; j < pts_.size(); ++j) use[j] = std::fabs(H - hgt(j, sp, cp)) < 0.015;
       }
       double P0 = 0;
-      if (!search(-0.10, 0.40, 0.005, &P0, &H, &var, &m)) return r;   // 숙임 −5.7° ~ 23° 거친 격자
+      if (!search(lo, hi, 0.005, &P0, &H, &var, &m)) return r;   // 숙임 거친 격자 (기본 −5.7° ~ 23°)
       if (!search(P0 - 0.005, P0 + 0.005, 0.0005, &P, &H, &var, &m)) return r;
-      if (m < kMinPts) return r;
+      if (m < min_pts) return r;
     }
     r.ok = true;
     r.pitch = P;

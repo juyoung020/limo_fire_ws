@@ -72,7 +72,7 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
     사람 길 위에 서게 되면 사람에게서 멀어지는 궤적은 허용(`nav_people_escape`), 움직이는 사람 둘레는 경로 계획에서 빼 지역 계획기가 예측으로 피함(`nav_plan_skip_*` —
     사람 점을 둘러 짠 경로가 사람이 움직일 때마다 뒤집혀 사람 길 위에서 맴돌았음), 추적 거름을 통과한 맞음이 떠난 칸 둘레에서 라이다 면을 가로지르는 깊이 표시(다리 · 몸)를
     지움(`nav_vacate_*` — 움직임으로 못 잡힌 사람 자취가 구석 목표 뒤 경로를 막았음, 매달린 상판 · 바닥 물체 표시는 그대로). 진단 `trk_diag_log` (걸음마다 추적 거리 안 라이다 점 · 거름 비트).
-  - 깊이 층 높이 띠 0.02 ~ 0.25 m (바닥 전선 — 바닥 틈 24 mm 보다 굵은 것, 차체 높이 아래 매달린 책상 상판 · 선반 밑 — 발사대 위 끝 0.29 m 까지는 못 덮음). 0.03 m 아래(전선 띠)는 1.0 m 안만 표시.
+  - 깊이 층 높이 띠 0.02 ~ 0.25 m (아래 끝 = LIMO Pro 바닥 틈 24 mm 에서 4 mm 여유 — 그보다 얇은 전선은 밟고 지나감, 굵은 것은 피함, 차체 높이 아래 매달린 책상 상판 · 선반 밑 — 발사대 위 끝 0.29 m 까지는 못 덮음). 0.03 m 아래(전선 띠)는 1.0 m 안만 표시.
     벽 둘레 · 라이다 막힘 둘레 · 라이다 빔이 지나간 칸(`nav_lidar_clear_m` 3 m) 지움은 라이다 면 높이에 걸친 표시만, 바닥 칸 지움(`nav_floor_tol` 0.018 m — 띠 아래 끝보다 작게)은 바닥에 닿은 표시만 · 같은 장에 보이는 물체 칸은 빼고
     → 매달린 것 · 전선 표시가 지워지지 않음. 범퍼 앞 0.35 m 카메라 사각은 층 기억으로.
   - 통합 뷰어(`viewer.yaml` 묶음 "우리 회피·탐사"): `/explore/plan_map`(100 라이다 · 99 약한 막힘 · 90 깊이 낮은 층 · 70 깊이 높은 층 · 50 깊이 · 30 사람 예측),
@@ -126,7 +126,7 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 | 처음 · `/explore/enable false` | 명령 0 (`idle`). `/explore/enable true` 로 켬 — **리모컨이 오토일 때만 켜진다** |
 | 리모컨이 오토가 아님 (`/rc_state` `buttons[1]` ≠ 2 — SWB 위가 2) 또는 `/rc_state` 0.5 s 넘게 안 옴 | 명령 0 · 꺼짐 (`paused`). **다시 오토로 바꿔도 저절로 안 감 — `/explore/enable true` 를 다시** |
 | 라이다·TF·오도메트리 0.3 s 넘게 안 옴 | 명령 0, 돌아오면 이어 감 |
-| 닿음 (`train/explore/sim/include/contact.h` `sense_step` — 라이다·깊이·멈춤·IMU 수평 가속 > 15 m/s², 마스크 71 · 멈춤 2 걸음 — 그만둔 RL 학습 low_w3 의 값) | 명령 0 · 꺼짐. `contact_resume_s: 1.0` 이면 1 s 뒤 저절로 켬 (기본 0 = `/explore/enable` 따로) |
+| 닿음 (`train/explore/sim/include/contact.h` `sense_step` — 라이다·깊이·멈춤·IMU 수평 가속 > 15 m/s², 마스크 71 · 멈춤 2 걸음 — 그만둔 RL 학습 low_w3 의 값. 깊이는 `con_cam_age_s` 3 s 안에 찍힌 표시만 — 2026-11-24) | 명령 0 · 꺼짐. `contact_resume_s: 1.0` 이면 1 s 뒤 저절로 켬 (기본 0 = `/explore/enable` 따로) |
 | 끝 (위 표) | 명령 0 · `done` |
 | `/explore/reset` (std_srvs/Trigger — 지도 초기화 `map_reset` 이 부름) | 명령 0 · `idle`. 판·로봇 지도·본 칸·깊이 층·실패 자리와 다시 켬 이어 쓰기를 버림 — 다음에 켜면 새 지도 틀의 지금 자리에서 새 판 |
 
@@ -220,6 +220,11 @@ ros2 topic echo /explore/goal_status        # 고른 물체 · 가는 중 · 도
 녹화 `app_1120_1842` 를 다시 돌리면 설정 0.0902 에서 3 s 째 닫힘·후보 0 (노드 로그와 같은 8.0 s 에 끝), 0.1250 에서는 닫힘 없이 후보 6~8 개
 (근거·그림 `limo_upper_keep/reports/real_spin.md`). 그래서 env.yaml 숙임을 0.1250 으로 다시 맞췄다(시뮬도 같은 값).
 
+- **장마다 바닥 맞춤 (2026-11-24, `floor_track*`)**: 깊이 층 · 닿음은 그 장의 바닥 면으로 잰 숙임 · 높이를 씀 (설정에서 3° · 3 cm 안이고 바닥 점 300 개 · 잔차 8 mm 안일 때만,
+  아니면 설정 값). 실물 숙임이 장마다 5.8 ~ 8.7° (p5 ~ p95, 녹화 run_1123) 로 흔들려 1.5 ~ 2.5 m 바닥이 헛표시로 찍히던 것. `/explore/status` 에 `바닥 맞춤 n/m 걸음 숙임 …`.
+  `low_explore_replay <녹화> --floor-track 0.05 --layer-stat` 로 녹화에서 견줌.
+- **깊이 닿음은 최근 표시만 (2026-11-24, `con_cam_age_s` 3 s)**: 2026-11-24 실물에서 21 s 전 2.3 m 밖에서 돌며 찍힌 헛표시가 범퍼 앞 칸에 남아 '닿음 (신호 2: 깊이)' 로 섰음
+  (그때 라이다 앞 0.41 m 까지 빔 · 카메라 영상도 빈 바닥). 경로 계획 · 지역 계획기는 그 표시를 그대로 피하고, 닿음 신호만 3 s 넘은 표시를 안 봄 (보고서 `limo_upper_keep/reports/explore_real_1124.md`).
 - **노드가 스스로 잼**: 1 s 마다 깊이 영상 한 장의 바닥 점을 모아 숙임·높이를 맞추고(`train/explore/sim/include/cam_floor.h` — 녹화 도구와 같은 함수),
   설정과 `camera_pitch_check_deg`(1°) 넘게 다르면 경고 로그와 `/explore/status` 에 `깊이 카메라 숙임 실측 7.2° · 설정 5.2° …`. 켜기 전(idle)에도 잰다. 판단·명령은 안 바꾼다(설정 그대로 — 시뮬과 같은 값).
 - **녹화로 재기**: `low_explore_replay <녹화> --floor-fit` → 숙임·높이·잔차와, 그 바닥이 녹화 설정으로는 몇 cm 로 보이는지(3 cm 넘으면 층에 찍힘).

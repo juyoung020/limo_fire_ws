@@ -443,6 +443,10 @@ EnvHostCfg load_env_cfg(const std::string& path) {
       c.con_yaw = envf("SIM_CON_YAW", 1.5f);
       c.con_yaw_k = (int)envf("SIM_CON_YAW_K", 2.f);
       c.con_acc = envf("SIM_CON_ACC", 15.f);         // 실물 보통 세게 몰기 최대 10.8, 99.9 % ≤ 7.5 m/s² (imu_peaks.py)
+      // 깊이 닿음은 최근 표시만 (2026-11-24, reports explore_real_1124.md): 마지막 깊이 점이 이 시간(s) 넘게 전이면 그 칸은 닿음에서 뺌 (계획은 그대로 피함).
+      // 실물 1124 녹화 110.6 s '닿음 (깊이)' 는 21 s 전 2.3 m 밖에서 돌며 찍힌 헛표시 — 그때 라이다는 앞 0.41 m 까지 비었고 영상도 빈 바닥. 진짜 낮은 물체는 다가가는 동안
+      // 카메라 사각(범퍼 앞 0.35 m)에 들기 직전까지 찍히므로 0.15 m/s 로도 2.3 s 안 — 3 s (잠정). 박는 것은 멈춤 · 가속 신호가 잡음. 0 = 끔 (옛 동작)
+      c.con_cam_age = (int)std::lround(envf("SIM_CON_CAM_AGE", 3.f) / ((float)c.substeps * c.dt));
       // 규칙 추종기 앞 범퍼 정지 끄기 (진단 — 기준선을 앞 정지 없이 잴 때). 정책 명령을 고치는 층은 없음 (2026-11-14 에 없앰)
       if (const char* g = std::getenv("SIM_SAFETY")) c.safety = g[0] == '0' ? 0 : c.safety;
     }

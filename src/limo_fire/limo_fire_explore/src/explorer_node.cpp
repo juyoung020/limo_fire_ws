@@ -131,6 +131,11 @@ class ExplorerNode : public rclcpp::Node {
     // 더 숙였으면 먼 바닥이 깊이 층에 장애물로 찍혀 후보가 사라지고 제자리에서 돌다 '대충 다 앎' 으로 끝난다 (2026-11-20 실물 — README "깊이 카메라 숙임")
     pitch_check_deg_ = declare_parameter<double>("camera_pitch_check_deg", 1.0);
     pitch_check_s_ = declare_parameter<double>("camera_pitch_check_s", 5.0);   // 이 간격(s)마다 모은 바닥 점으로 맞춤 (점은 1 s 마다 마지막 깊이 영상 한 장)
+    // 장마다 바닥 맞춤 (RobotEnv::set_floor_track): 깊이 층 · 닿음이 그 장의 바닥 면으로 잰 숙임 · 높이를 씀 (설정에서 floor_track_max_dev_deg 안일 때만)
+    const bool floor_track = declare_parameter<bool>("floor_track", true);
+    const double ft_dev = declare_parameter<double>("floor_track_max_dev_deg", 3.0), ft_dz = declare_parameter<double>("floor_track_max_dz_m", 0.03);
+    const double ft_rms = declare_parameter<double>("floor_track_max_rms_m", 0.008);
+    const int ft_min = (int)declare_parameter<int>("floor_track_min_pts", 300);
     const std::string scan_topic = declare_parameter<std::string>("scan_topic", "/scan");
     const std::string odom_topic = declare_parameter<std::string>("odom_topic", "/odom");
     const std::string imu_topic = declare_parameter<std::string>("imu_topic", "/imu");
@@ -142,6 +147,7 @@ class ExplorerNode : public rclcpp::Node {
     const int con_mask = (int)declare_parameter<int>("con_mask", -1);
     const int con_stall = (int)declare_parameter<int>("con_stall", -1);
     const double con_acc = declare_parameter<double>("con_acc", -1.0);
+    const double con_cam_age = declare_parameter<double>("con_cam_age_s", -1.0);   // 깊이 닿음은 이 시간(s) 안에 찍힌 표시만 (음수 = env_cfg.cpp 기본 SIM_CON_CAM_AGE)
     // 녹화 다시 돌리기 (rec_to_bag — README "녹화를 노드로 다시 돌리기"): 비우지 않으면 env.yaml 대신 그 녹화 머리의 설정(EnvHostCfg)으로 — 그때 노드와 같은 값.
     // 아래 파라미터 덮어쓰기(camera_* · con_*)는 그 위에 그대로 (녹화 값을 지키려면 con_* 를 −1 로)
     const std::string env_rec = declare_parameter<std::string>("env_rec", "");
@@ -163,6 +169,7 @@ class ExplorerNode : public rclcpp::Node {
     if (con_mask >= 0) hc_.cfg.con_mask = con_mask;
     if (con_stall >= 0) hc_.cfg.con_stall = con_stall;
     if (con_acc >= 0.0) hc_.cfg.con_acc = (float)con_acc;
+    if (con_cam_age >= 0.0) hc_.cfg.con_cam_age = (int)std::lround(con_cam_age / ((double)hc_.cfg.substeps * hc_.cfg.dt));
     if (dry_run_ && (hc_.cfg.con_mask & sim::kConStall)) {   // dry run: 명령이 안 나가 로봇이 안 움직이므로 "명령은 가라는데 바퀴가 섬"(멈춤 신호)은 늘 참 — 빼고 셈
       hc_.cfg.con_mask &= ~sim::kConStall;
       RCLCPP_WARN(get_logger(), "dry run: 닿음 신호에서 멈춤(명령 대비 바퀴 정지)을 뺌 — 명령이 실제로 안 나가서");
@@ -176,6 +183,7 @@ class ExplorerNode : public rclcpp::Node {
     // 걸음마다 관측에서 쓰는 것만 (RobotEnv::set_obs): 계층형 후보 8 칸은 노드가 안 씀 (low_explore_check --node-obs 가 같은 설정으로 비교).
     // 걸음 사이 프론티어 칸 판정 기억은 RobotEnv 기본 켬 (값 같음 — low_explore_check --fc-check 가 처음부터 다시 센 값과 견줌)
     env_->set_obs(false);
+    env_->set_floor_track(floor_track, (float)(ft_dev / 57.2958), (float)ft_dz, (float)ft_rms, ft_min);
     ctl_ = std::make_unique<lxc::Ctl>(lp_);
     RCLCPP_INFO(get_logger(),
                 "아래층 규칙 추종기 (A* + path_step) · 위층 규칙 (후보 0 번) · 결정 %d 걸음 · 피하기 %.2f m %.0f s · 닿음 마스크 %d "
@@ -937,12 +945,12 @@ class ExplorerNode : public rclcpp::Node {
     std::vector<uint8_t> dep((size_t)mdp::obs::DEPTH_SIZE, 0);
     env_->depth_from_image(dmm, (int)depth_->width, (int)depth_->height, dstep,
                            (float)info_->k[0], (float)info_->k[4], (float)info_->k[2], (float)info_->k[5], dep.data());
-    floor_fit_.add(env_->cfg(), dep.data());
+    floor_fit_.add(hc_.cfg, dep.data());   // 설정 값으로 (장마다 바닥 맞춤이 바꾼 값 말고)
     if (++pitch_n_ < std::max(1, (int)std::lround(pitch_check_s_)) || floor_fit_.size() < kPitchPts) return;   // 반들한 바닥은 1 m 밖이 구멍이라 점이 모일 때까지
     pitch_n_ = 0;
-    const sim::FloorFit::Res r = floor_fit_.fit(env_->cfg());
+    const sim::FloorFit::Res r = floor_fit_.fit(hc_.cfg);
     if (!r.ok || r.rms > 0.01) return;   // 바닥이 덜 보이거나 바닥 아닌 낮은 물체가 많음 — 판정 안 함
-    const double cfg_deg = sim::cfg_pitch(env_->cfg()) * 57.2958, fit_deg = r.pitch * 57.2958;
+    const double cfg_deg = sim::cfg_pitch(hc_.cfg) * 57.2958, fit_deg = r.pitch * 57.2958;
     char b[220];
     if (std::fabs(fit_deg - cfg_deg) > pitch_check_deg_) {
       std::snprintf(b, sizeof b, "깊이 카메라 숙임 실측 %.1f° · 설정 %.1f° (높이 실측 %.3f m) — 먼 바닥이 장애물로 찍혀 후보가 사라질 수 있음: env.yaml body.camera_pitch 를 고칠 것",
@@ -1697,6 +1705,13 @@ class ExplorerNode : public rclcpp::Node {
     st.data = buf;
     st.data += " · " + rc_info();
     if (!pitch_msg_.empty()) st.data += " · " + pitch_msg_;
+    if (env_->floor_now().n_try > 0) {   // 장마다 바닥 맞춤 (RobotEnv::set_floor_track): 쓴 걸음 몫 · 이번 걸음 숙임
+      const RobotEnv::FloorNow& f = env_->floor_now();
+      char fb[120];
+      std::snprintf(fb, sizeof fb, " · 바닥 맞춤 %ld/%ld 걸음%s", f.n_ok, f.n_try, f.ok ? "" : " (이번 장은 설정 값)");
+      st.data += fb;
+      if (f.ok) { std::snprintf(fb, sizeof fb, " 숙임 %.1f° 높이 %.3f m", f.pitch * 57.2958, f.h); st.data += fb; }
+    }
     if (n_self_drop_ > 0) st.data += " · 라이다 자기 몸 점 뺌 " + std::to_string(n_self_drop_) + " (몸 안 장 " + std::to_string(n_self_body_scans_) + ")" + (self_msg_.empty() ? "" : " — " + self_msg_);
     {   // 아래층 상태 (막힘·복구를 밖에서 보려고): 걸음 분류(low_task.h kLow*) · 쉼 · 막힘 판정 · 포기 · 물러나기 남은 걸음 · 초음파 씀/뺌
       const sim::EnvState& e = env_->state();

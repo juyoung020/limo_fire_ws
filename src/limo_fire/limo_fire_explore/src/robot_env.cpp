@@ -1,6 +1,8 @@
 // 실물 쪽 탐사 환경 — robot_env.h 설명
 #include "limo_fire_explore/robot_env.h"
 
+#include "cam_floor.h"
+
 #include <cmath>
 #include <algorithm>
 #include <cstring>
@@ -12,6 +14,9 @@ RobotEnv::RobotEnv(const sim::EnvHostCfg& hc) {
   keep_.use_cache = true;   // 걸음 사이 프론티어 칸 판정 기억 (set_frontier_cache)
   b_.cfg = hc.cfg;
   sim::EnvCfg& c = b_.cfg;
+  base_cp_ = c.cam_cp;
+  base_sp_ = c.cam_sp;
+  base_z_ = c.cam_z;
   c.action_mode = sim::kActPath;   // 계층형 (후보·경로 계획)
   // 합친 탐사 (scripts/combine_run.cpp 와 같게): 아래층 걸음 길 · 목표는 호스트(위층) · 탐사 판 끝 규칙 · 정체는 막힘 신호만.
   // 닫힘을 라이다 지도만으로 하려면 부르는 쪽이 low_explore 2 로 줌 (env.h EnvCfg::low_explore)
@@ -54,6 +59,7 @@ RobotEnv::RobotEnv(const sim::EnvHostCfg& hc) {
     cpts_.assign((size_t)mdp::obs::DEPTH_W * 2, 3e38f);
     b_.cvox = cvox_.data();
     b_.cpts = cpts_.data();
+    if (c.con_cam_age > 0) { cseen_.assign((size_t)n, 0); b_.cseen = cseen_.data(); }   // 깊이 닿음은 최근 표시만 (contact.h)
     if (layer_n() > 0) { cldep_.assign((size_t)layer_n(), 0); b_.cldep = cldep_.data(); }   // 층 전용 깊이 (set_layer_depth)
   }
   // 아래층 걸음 길 (env_host.cpp 가 cfg.low_rl 일 때 잡는 칸)
@@ -251,7 +257,40 @@ void RobotEnv::hold() {
   e_.cmd_v = e_.cmd_vy = e_.cmd_w = 0.f;
 }
 
+void RobotEnv::set_floor_track(bool on, float max_dev, float max_dz, float max_rms, int min_pts) {
+  floor_on_ = on;
+  floor_dev_ = max_dev;
+  floor_dz_ = max_dz;
+  floor_rms_ = max_rms;
+  floor_min_ = min_pts;
+  if (!on) { b_.cfg.cam_cp = base_cp_; b_.cfg.cam_sp = base_sp_; b_.cfg.cam_z = base_z_; floor_.ok = 0; }
+}
+
+void RobotEnv::track_floor() {
+  sim::EnvCfg& c = b_.cfg;
+  c.cam_cp = base_cp_;   // 바닥 후보 점은 설정 값으로 고름 (높이 ±8 cm — 맞춤이 지난 맞춤을 따라 떠내려가지 않게)
+  c.cam_sp = base_sp_;
+  c.cam_z = base_z_;
+  floor_.ok = 0;
+  ++floor_.n_try;
+  sim::FloorFit ff(mdp::obs::DEPTH_SIZE);
+  ff.add(c, mdp::obsgen::depth_out(b_, 0));
+  const double p0 = std::atan2((double)base_sp_, (double)base_cp_);
+  const sim::FloorFit::Res r = ff.fit(c, p0 - floor_dev_, p0 + floor_dev_, floor_min_);
+  if (!r.ok || r.rms > floor_rms_ || std::fabs(r.pitch - p0) >= floor_dev_ - 1e-4 || std::fabs(r.h - base_z_) > floor_dz_) return;   // 찾는 범위 끝에 붙음 = 못 믿음
+  c.cam_cp = (float)std::cos(r.pitch);
+  c.cam_sp = (float)std::sin(r.pitch);
+  c.cam_z = (float)r.h;
+  floor_.ok = 1;
+  floor_.pitch = (float)r.pitch;
+  floor_.h = (float)r.h;
+  floor_.rms = (float)r.rms;
+  floor_.n = r.n;
+  ++floor_.n_ok;
+}
+
 void RobotEnv::low_prepare() {
+  if (floor_on_ && (sim::lowrl_cam_due(b_, e_, 0) || sim::lowrl_due(b_, e_, 0))) track_floor();   // 이번 장 바닥으로 숙임 · 높이 (깊이 층 갱신 앞)
   // 시뮬 env_ref.cpp low_prepare_env 와 같은 차례: 계획 차례면 깊이 카메라 층 · 경로 계획(행동 칸 = set_slot — 위층이 고른 후보 번호, fuel 이면 0, −1 목표 없음)
   cam_ran_ = sim::lowrl_cam_due(b_, e_, 0) || sim::lowrl_due(b_, e_, 0);
   if (sim::lowrl_cam_due(b_, e_, 0) || sim::lowrl_due(b_, e_, 0)) keep_.valid = false;   // 깊이 층이 바뀜 → 이 걸음 찾기 결과는 더 안 맞음
@@ -370,14 +409,17 @@ int RobotEnv::shift_local(double dx, double dy, double dth, float radius) {
     if (x1 >= x0 && y1 >= y0) {
       const int W = x1 - x0 + 1, H = y1 - y0 + 1;
       shift_buf_.assign((size_t)W * H, 0);
+      shift_seen_.assign(cseen_.empty() ? 0 : (size_t)W * H, 0);
       for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x) {   // 새 칸 가운데 ← 옛 자리 Δ⁻¹
           const double wx = m_.ox + (x + 0.5) * c.res - dx, wy = m_.oy + (y + 0.5) * c.res - dy;
           const double sx = co * wx + sn * wy, sy = -sn * wx + co * wy;
           const int ux = (int)std::floor((sx - m_.ox) / c.res), uy = (int)std::floor((sy - m_.oy) / c.res);
           uint8_t v = 0;
-          if (ux >= 0 && uy >= 0 && ux < m_.gw && uy < m_.gh) v = cvox_[(size_t)uy * c.size + ux];
+          uint16_t sv = 0;
+          if (ux >= 0 && uy >= 0 && ux < m_.gw && uy < m_.gh) { v = cvox_[(size_t)uy * c.size + ux]; if (!cseen_.empty()) sv = cseen_[(size_t)uy * c.size + ux]; }
           shift_buf_[(size_t)(y - y0) * W + (x - x0)] = v;
+          if (!shift_seen_.empty()) shift_seen_[(size_t)(y - y0) * W + (x - x0)] = sv;   // 표시 걸음도 같이 옮김
         }
       for (int y = y0; y <= y1; ++y)
         for (int x = x0; x <= x1; ++x) {
@@ -385,6 +427,7 @@ int RobotEnv::shift_local(double dx, double dy, double dth, float radius) {
           const uint8_t v = shift_buf_[(size_t)(y - y0) * W + (x - x0)];
           moved += d != v;
           d = v;
+          if (!shift_seen_.empty()) cseen_[(size_t)y * c.size + x] = shift_seen_[(size_t)(y - y0) * W + (x - x0)];
         }
       keep_.valid = false;
     }

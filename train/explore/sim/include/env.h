@@ -172,6 +172,9 @@ struct EnvCfg {
   // 깊이 층 낮은 띠 (2026-11-21 7 차, env.yaml camera_obstacles.low_band): cam_low_h 아래 점은 센서에서 수평 cam_low_range 안만 표시 (바닥 위 전선 —
   // 먼 바닥 깊이 · 숙임 오차 거름). 0 = 옛 동작 (녹화 판 9 이하). 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 10)
   float cam_low_h, cam_low_range;
+  // 깊이 닿음은 최근 표시만 (2026-11-24, contact.h · explorer.yaml con_cam_age_s): 깊이 층 칸이 마지막으로 깊이 점에 찍힌 지 이 걸음 넘게 지났으면 닿음 신호(kConCam)에서 뺌
+  // (경로 계획 · 지역 계획기는 그대로 봄). 0 = 끔. 끝에 붙여 앞 칸 자리는 그대로 (sim/tools/low_node_rec.h 판 11)
+  int32_t con_cam_age;
 };
 
 // 칸 격자 비트 (MapDev::grid, World::grid — env_host.cpp build_world)
@@ -349,6 +352,7 @@ struct EnvBatch {
   // 깊이 카메라 장애물 층 (cam_on 일 때만, 아니면 nullptr): 칸마다 높이 칸 비트 [env · size²] (uint8, GPU 는 4 칸 낱말로 원자 연산),
   // 마지막 깊이 장 열마다 가장 가까운 높이 띠 안 점 (지도 좌표 x, y — 앞으로 모음, 끝 x = kCamNone) [env · DEPTH_W · 2] — collision_monitor 점 출처
   uint8_t* cvox;
+  uint16_t* cseen;  // 칸마다 마지막으로 깊이 점이 표시한 걸음 (하위 16 비트) [env · size²] — con_cam_age > 0 일 때만 (닿음이 오래된 표시를 안 봄), 아니면 nullptr
   float* cpts;
   uint8_t* cldep;   // 층 전용 깊이 바이트 [env · cam_lw · cam_lh] (cam_lw > 0 일 때만, 아니면 nullptr — 깊이 관측을 씀). 시뮬은 층 갱신 때 그리고, 실물은 영상에서 (RobotEnv::set_layer_depth)
   // 아래층 계측·목표 넣기 (low_stat·low_task 일 때만, 아니면 nullptr — include/low_task.h): 판 누적 [env] · 호스트가 넣는 목표 [env]

@@ -36,7 +36,7 @@
 
 namespace lowrec {
 constexpr int32_t kMagic = 0x4E574F4C;   // "LOWN"
-constexpr int32_t kVersion = 10;
+constexpr int32_t kVersion = 11;
 // 판 5 꼴 EnvHostCfg (1616 바이트) — 판 6 에서 지운 칸 [시작, 끝) 바이트: finish_declare · max_delay … goal_margin. 나머지는 차례·크기 그대로라 이 자리만 빼면 지금 구조체
 constexpr size_t kV5Size = 1616;
 constexpr std::pair<size_t, size_t> kV5Gone[] = {{788, 792}, {868, 900}};
@@ -75,7 +75,11 @@ constexpr size_t kV9Size = kV8Size + kV9Len;
 constexpr size_t kV10Lp = sizeof(sim::LpCfg), kV10Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, cam_low_h), kV10Len = 2 * sizeof(float);
 static_assert(offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, rec_nobk) == kV8Off + kV10Lp, "판 9 칸은 lp 바로 뒤");
 static_assert(kV10Off == kV8Off + kV10Lp + kV9Len, "판 10 칸은 rough_wait 바로 뒤");
-static_assert(kV9Size - kV8Len + kV10Lp + kV10Len == sizeof(sim::EnvHostCfg),
+constexpr size_t kV10Size = kV9Size - kV8Len + kV10Lp + kV10Len;
+// 판 11: EnvCfg 끝(cam_low_range 뒤)에 con_cam_age (깊이 닿음은 최근 표시만 — 0 = 옛 동작)
+constexpr size_t kV11Off = offsetof(sim::EnvHostCfg, cfg) + offsetof(sim::EnvCfg, con_cam_age), kV11Len = sizeof(int32_t);
+static_assert(kV11Off == kV10Off + kV10Len, "판 11 칸은 cam_low_range 바로 뒤");
+static_assert(kV10Size + kV11Len == sizeof(sim::EnvHostCfg),
               "EnvHostCfg 가 바뀜 — 녹화 판 번호(kVersion)를 올리고 옛 판을 새 구조체로 옮기는 길을 Reader 에 더할 것");
 using Window = limo_fire_explore::RobotEnv::Window;
 // 'A' 사건의 아래층 목적지: 0 없음 · 1 세계 좌표 (x, y) · 2 판 1 녹화 — 지도 자세 기준 (x = 거리 m, y = 방향 rad, 그 걸음 지도 자세에서 셈)
@@ -155,7 +159,7 @@ class Reader {
     if (hd[1] >= 2 && hd[1] <= kVersion) {
       int32_t sz[3];
       r(sz, sizeof(sz));
-      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 9 ? kV9Size : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
+      const size_t want = hd[1] == kVersion ? sizeof(sim::EnvHostCfg) : hd[1] == 10 ? kV10Size : hd[1] == 9 ? kV9Size : hd[1] == 8 ? kV8Size : hd[1] == 7 ? kV7Size : hd[1] == 6 ? kV6Size : hd[1] == 5 ? kV5Size : hd[1] == 4 ? kV4Size : hd[1] == 3 ? kV3Size : kV2Size;
       if (sz[0] != (int32_t)want || sz[1] != (int32_t)sizeof(limo_fire_explore::Proprio) || sz[2] != (int32_t)sizeof(Window))
         throw std::runtime_error("구조체 크기가 녹화와 다름 (소스 판이 다름?)");
       version = hd[1];
@@ -282,6 +286,13 @@ class Reader {
   // 판 ver 꼴 EnvHostCfg 바이트 → 지금 구조체: 판 5 아래면 그 뒤 판에서 더한 칸 자리에 0 을 끼워 판 5 꼴로, 판 5 꼴이면 판 6 에서 지운 칸을 뺌
   void from_old(const uint8_t* src, int ver) {
     if (ver == kVersion) { std::memcpy(&hc, src, sizeof(hc)); return; }
+    if (ver == 10) {   // 판 11 칸(con_cam_age) 자리에 0 = 옛 동작
+      uint8_t* d = reinterpret_cast<uint8_t*>(&hc);
+      std::memset(d, 0, sizeof(hc));
+      std::memcpy(d, src, kV11Off);
+      std::memcpy(d + kV11Off + kV11Len, src + kV11Off, kV10Size - kV11Off);
+      return;
+    }
     std::vector<uint8_t> v8(kV8Size, 0);
     if (ver == 8) {
       std::memcpy(v8.data(), src, kV8Size);
@@ -332,7 +343,7 @@ class Reader {
     L.fwd_off = o.fwd_off; L.w_prog = o.w_prog; L.w_v = o.w_v; L.w_dev = o.w_dev; L.dev_free = o.dev_free; L.w_head = o.w_head; L.w_clr = o.w_clr;
     L.w_hys = o.w_hys; L.w_rot = o.w_rot; L.w_flip = o.w_flip;
     std::memcpy(d + kV8Off + kV10Lp, src + kV9Off, kV9Len);
-    std::memcpy(d + kV10Off + kV10Len, src + kV9Off + kV9Len, kV9Size - kV9Off - kV9Len);
+    std::memcpy(d + kV11Off + kV11Len, src + kV9Off + kV9Len, kV9Size - kV9Off - kV9Len);   // 판 10 칸 · 판 11 칸은 0
   }
   // 판 ver(≤ 5) 꼴 → 판 6 꼴 바이트 (d, kV6Size)
   void from_v5(const uint8_t* src, int ver, uint8_t* d) {

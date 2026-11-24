@@ -299,6 +299,7 @@ Env::Env(const EnvHostCfg& hc, const std::vector<World>& worlds, const LidarMode
     if (gpu) b_.pplanes = alloc<uint32_t>((size_t)n_env * kPathPlanes * hc.cfg.size * ((hc.cfg.size + 31) / 32));
     if (hc.cfg.cam_on) {   // 깊이 카메라 장애물 층 (hier_path.h) — 리셋(reset_map)이 비움
       b_.cvox = alloc<uint8_t>(cells * n_env);
+      if (hc.cfg.con_cam_age > 0) b_.cseen = alloc<uint16_t>(cells * n_env);   // 깊이 닿음은 최근 표시만 (contact.h)
       b_.cpts = alloc<float>((size_t)mdp::obs::DEPTH_W * 2 * n_env);
       if (hc.cfg.cam_lw > 0) b_.cldep = alloc<uint8_t>((size_t)cam_npix(hc.cfg) * n_env);   // 층 전용 깊이 (갱신 때마다 새로 그림 — 상태 아님)
     }

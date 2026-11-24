@@ -76,11 +76,12 @@ DEV void sense_map_gaps(const EnvBatch& b, const EnvState& e, int env, float vb,
   for (int y = y0; y <= y1; ++y)
     for (int x = x0; x <= x1; ++x) {
       const bool occ = mdp::cell_class(L[y * c.size + x]) == mdp::kOcc, cam = cam_lethal(b, env, x, y);
+      const bool cam_now = cam && cam_recent(b, e, env, x, y);   // 닿음(g_cam)은 최근 표시만 — 오래된 헛표시(실물 1124: 21 s 전 2.3 m 밖에서 찍힌 낮은 표시)가 범퍼 칸에 남아 섰음
       if (!occ && !cam) continue;
       const float wx = m.ox + ((float)x + 0.5f) * c.res - px, wy = m.oy + ((float)y + 0.5f) * c.res - py;
       const float u = co * wx + s * wy, v = co * wy - s * wx, g = rect_gap(c, u, v) - 0.5f * c.res;
       if (occ) gm = dm::minf(gm, g);
-      if (cam) gc = dm::minf(gc, g);
+      if (cam_now) gc = dm::minf(gc, g);
       if (g < gd) {
         const float cl = rect_close(c, u, v, vb, wb);
         if (cl > 0.f) { gd = g; gcl = cl; }

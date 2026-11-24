@@ -95,6 +95,9 @@ int main(int argc, char** argv) {
   // --time-log 목표 없음 회전 까닭 (걸음): '대충 다 앎' 기다림 중 · 후보 0 인데 대충 다 앎 아님 (그중 쉬는 덩어리가 모두 로봇 곁) · 후보는 있는데 모두 최근 실패·피함.
   //   그리고 '대충 다 앎' 상태가 새 후보로 깨진 수
   long tl_ng_rough = 0, tl_ng_empty = 0, tl_ng_near = 0, tl_ng_fail = 0, tl_rough_brk = 0;
+  long tl_straight = 0, tl_wflip = 0, tl_stopgo = 0;   // --time-log 주행 꼴: 곧게 감 걸음 · 도는 쪽 뒤집힘 · 가다가 섬
+  int tl_wsign = 0, tl_moving = 0;
+  double tl_vsum = 0.0;
   int tl_rough_prev = -1;
   double tl_revisit = 0.0, tl_path = 0.0, tl_px = 0.0, tl_py = 0.0;
   int tl_g1 = -1, tl_g2 = -1;   // 직전 목표 · 그 앞 목표 (칸)
@@ -609,6 +612,9 @@ int main(int argc, char** argv) {
         if (!cr.rough_done(robot.state().step)) { ++d_cmd; if (first_bad < 0) first_bad = t; }
       } else if (!end_code && cr.rough_done(robot.state().step)) { ++d_cmd; if (first_bad < 0) first_bad = t; }
       if (end_code != 0) {   // 판 끝 (시뮬은 리셋됨) — 실물 쪽 판 끝 코드가 같은지
+        if (robot.state().contact)   // 닿음으로 끝: 어느 신호였나 (contact.h kCon* — 라이다 1 · 깊이 2 · 멈춤 4 …) · 그때 간격
+          std::printf("판 %ld 닿음 끝 (걸음 %d): 신호 %d · 라이다 간격 %.3f · 깊이 층 간격 %.3f · 멈춤 %d\n", n_ep + 1, robot.state().step, robot.state().s_kind, robot.state().s_lid,
+                      robot.state().s_cam, robot.state().s_stall);
         if (dn[0] != 0 && robot.done() != dn[0]) {
           ++d_cmd;
           if (first_bad < 0) first_bad = t;
@@ -637,9 +643,10 @@ int main(int argc, char** argv) {
             std::fprintf(tf, "\t%.2f\t%d\t%.2f\t%.2f\t%d\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t", le.dist_all, abn, abd, le.left_sum, le.n_goal, cr.n_dec(), cr.n_reach(), n_sw, tl_n, tl_fast, tl_zero);
             for (int k = 0; k < sim::kLowKinds; ++k) std::fprintf(tf, "%s%ld", k ? "," : "", tl_zero_k[k]);
             if (tl_stuck_run >= 100) tl_stuck_long += tl_stuck_run;
-            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\t%ld\t%.2f\t%.2f\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n,
+            std::fprintf(tf, "\t%d\t%d\t%ld\t%ld\t%ld\t%ld\t%.3f\t%.3f\t%ld\t%ld\t%ld\t%.2f\t%.2f\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%ld\t%.2f\t%ld\n", le.imm_n, le.wedge, tl_stuck_max, tl_stuck_long, tl_stuck_run, tl_plan_n,
                          tl_plan_n ? tl_plan_ms / tl_plan_n : 0.0, tl_plan_max, tl_back, tl_spin, tl_flip, tl_revisit, tl_path, tl_sw_score, tl_sw_gone, tl_sw_renum,
-                         tl_ng_rough, tl_ng_empty, tl_ng_near, tl_ng_fail, tl_rough_brk, tl_flip_far, tl_rev);
+                         tl_ng_rough, tl_ng_empty, tl_ng_near, tl_ng_fail, tl_rough_brk, tl_flip_far, tl_rev, tl_straight, tl_wflip, tl_vsum, tl_stopgo);
+            tl_straight = tl_wflip = tl_stopgo = 0; tl_wsign = 0; tl_moving = 0; tl_vsum = 0.0;
             tl_ng_rough = tl_ng_empty = tl_ng_near = tl_ng_fail = tl_rough_brk = 0; tl_rough_prev = -1; tl_flip_far = tl_rev = 0;
             tl_flip = tl_sw_score = tl_sw_gone = tl_sw_renum = 0; tl_revisit = tl_path = 0.0; tl_g1 = tl_g2 = -1; tl_last.clear();
             tl_n = tl_fast = tl_zero = tl_stuck_run = tl_stuck_max = tl_stuck_long = tl_plan_n = tl_back = tl_spin = 0;
@@ -690,6 +697,14 @@ int main(int argc, char** argv) {
         ++tl_n;
         tl_back += st[0].v < -0.02f;
         tl_spin += av < 0.05f && std::fabs(st[0].w) > 0.3f;
+        {   // 주행 꼴 (2026-11-24, 참 몸통): 곧게 감(|v| > 0.3 · |ω| / |v| < 0.5 /m) · 도는 쪽 뒤집힘(|ω| > 0.3 걸음끼리) · 속도 합 · 섰다 감(가다가 |v| < 0.05)
+          const float aw = std::fabs(st[0].w);
+          tl_straight += av > 0.3f && aw < 0.5f * av;
+          if (aw > 0.3f) { const int sg = st[0].w > 0.f ? 1 : -1; tl_wflip += tl_wsign != 0 && sg != tl_wsign; tl_wsign = sg; }
+          tl_vsum += av;
+          tl_stopgo += tl_moving && av < 0.05f;
+          tl_moving = av > 0.1f ? 1 : (av < 0.05f ? 0 : tl_moving);
+        }
         if (const char* rh = std::getenv("LOW_CHECK_ROTHIST")) {   // 진단: 제자리 회전 걸음의 경로 방향 차 (0.6 m 앞 경로 점) 구간별 · 목표 바뀐 뒤 시간
           static long hb[6] = {0, 0, 0, 0, 0, 0}, hs[3] = {0, 0, 0};
           static int last_goal = -1, goal_step = 0;

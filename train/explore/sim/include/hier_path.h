@@ -268,6 +268,12 @@ DEV void cam_compact(const EnvBatch& b, int env) {
 DEV bool cam_lethal(const EnvBatch& b, int env, int x, int y) {
   return b.cvox && b.cvox[(size_t)env * b.cfg.size * b.cfg.size + (size_t)y * b.cfg.size + x] != 0;
 }
+// 층 칸이 최근(con_cam_age 걸음 안)에 깊이 점으로 찍혔나 — 깊이 닿음만 씀 (EnvCfg::con_cam_age, 끄면 늘 참)
+DEV bool cam_recent(const EnvBatch& b, const EnvState& e, int env, int x, int y) {
+  if (!b.cseen || b.cfg.con_cam_age <= 0) return true;
+  const uint16_t s = b.cseen[(size_t)env * b.cfg.size * b.cfg.size + (size_t)y * b.cfg.size + x];
+  return (uint16_t)((uint16_t)e.step - s) <= (uint16_t)b.cfg.con_cam_age;
+}
 
 // (c) 제자리 회전 검사: 직전 장들(링의 지난 kLidarRing − 1 장, 0.1~0.4 s 전 — 장마다 그때 지도 자세 lid_pose)의 점을 지금 로봇 기준으로 옮겨,
 // 지금 라이다가 못 보는 곳(라이다에서 ±110° 밖 — 뒤 140°)에 있고 몸통이 돌며 쓰는 원(발자국 꼭짓점 반경) 안·지금 발자국 밖인 점이 max_points 넘으면 true.

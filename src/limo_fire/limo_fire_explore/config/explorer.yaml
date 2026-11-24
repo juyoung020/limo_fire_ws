@@ -53,6 +53,14 @@
     camera_pitch_check_deg: 1.0  # ° — 바닥 면으로 잰 깊이 카메라 숙임이 env.yaml body.camera_pitch 와 이만큼 넘게 다르면 경고 · /explore/status 에 실측 값 (0 = 끔).
                               # 2026-11-20 실물: 실측 7.2° · 설정 5.2° 로 먼 바닥이 장애물로 찍혀 제자리 회전 → '대충 다 앎' (README "깊이 카메라 숙임"). 1° = 2.5 m 에서 4.4 cm
     camera_pitch_check_s: 5.0 # s — 이 간격마다 맞춤 (1 s 마다 깊이 영상 한 장의 바닥 점)
+    # 장마다 바닥 맞춤 (2026-11-24, RobotEnv::set_floor_track — reports explore_real_1124.md): 깊이 층 · 닿음이 그 장 바닥 면으로 잰 숙임 · 높이를 씀.
+    # 실물 숙임이 장마다 흔들림 — 녹화 run_1123 real2 · real3 장마다 맞춤 p5 ~ p95 6.4 ~ 8.7° · 5.8 ~ 8.7° (설정 7.2°), 1124 노드 점검 4.2 ~ 8.6°.
+    # 1° 는 2.5 m 에서 4.4 cm 라 먼 바닥이 띠 아래 끝(2.4 cm)을 넘어 헛표시가 됨. 아래 범위를 벗어나거나 바닥이 덜 보이면 그 장은 설정 값 (false = 늘 설정 값, 시뮬과 같음)
+    floor_track: true
+    floor_track_max_dev_deg: 3.0   # 설정 숙임에서 이 안만 (마운트 흔들림 p5 ~ p95 의 두 배 남짓 — 잠정)
+    floor_track_max_dz_m: 0.03     # 설정 높이에서 이 안만 (m, 잠정)
+    floor_track_max_rms_m: 0.008   # 바닥 점 잔차 (1103 ~ 1123 맞춤 잔차 2 ~ 3 mm 의 약 3 배 — 바닥 아닌 낮은 물체가 많은 장은 안 씀, 잠정)
+    floor_track_min_pts: 300       # 관측 깊이 64 × 40 중 바닥 점이 이만큼은 있어야 (반들한 바닥은 1 m 밖이 구멍 — 잠정)
     # 라이다 자기 몸 점 거르기 (include/limo_fire_explore/scan_self.h, README "라이다 자기 몸 점"): 몸통 안 점은 늘 빼고, 판 시작(켬) 뒤 로봇이 아직 안 움직인 동안
     # 몸통에서 scan_self_zone_m 안 점을 자기 몸(선 · 부품)으로 외워 판 끝까지 뺌. 2026-11-20 녹화 1839: 회로선 점(몸통 앞 변 밖 1 ~ 14 mm)이 지도 칸으로 발자국에
     # 겹쳐 아래층 충돌 검사가 475 / 476 걸음 막혀 47.6 s 섬. 맞추기 1839 · 확인 1837 · 1831 · 1842 (nav9/rec1120 — 걸음 재생 sdiag · 노드 경로 run.sh)
@@ -70,6 +78,7 @@
     con_mask: 71
     con_stall: 2
     con_acc: 15.0
+    con_cam_age_s: 3.0        # 깊이 닿음(신호 2)은 마지막 깊이 점이 이 안(s)에 찍힌 칸만 — 오래된 헛표시로 서지 않게 (계획은 그대로 피함, env_cfg.cpp SIM_CON_CAM_AGE 와 같은 값)
     record: ""                # 비우지 않으면 입력·명령 녹화 (꼴은 train/explore/sim/tools/low_node_rec.h — low_explore_replay · node_stats 로 다시 돌림)
     # 주행 목표 서버 (/explore/navigate_to_pose, 7 차 — 뒤로 안 감, reports/obstacle_nav.md 15 절). 나머지 nav_* 기본은 explorer_node.cpp 주석
     nav_reach_m: 0.05         # 받아들이는 띠: 허용(nav_arrive_m 0.25) 안에서도 이만큼까지 감속하며 다가감 (구석 붙기)

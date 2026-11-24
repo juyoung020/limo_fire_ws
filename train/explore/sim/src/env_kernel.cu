@@ -1343,7 +1343,10 @@ __global__ void __launch_bounds__(kRT) env_camlayer_kernel(EnvBatch b) {
     cam_pixel(b, e, env, i, 0, [&](int ci, uint8_t bit) { atomicAnd(&V[ci >> 2], ~((uint32_t)bit << (8 * (ci & 3)))); });
   __syncthreads();
   for (int i = tid; i < np; i += kRT)
-    cam_pixel(b, e, env, i, 1, [&](int ci, uint8_t bit) { atomicOr(&V[ci >> 2], (uint32_t)bit << (8 * (ci & 3))); });
+    cam_pixel(b, e, env, i, 1, [&](int ci, uint8_t bit) {
+      atomicOr(&V[ci >> 2], (uint32_t)bit << (8 * (ci & 3)));
+      if (b.cseen) b.cseen[(size_t)env * b.cfg.size * b.cfg.size + ci] = (uint16_t)e.step;   // 같은 걸음 값이라 겹쳐 써도 같음
+    });
   for (int col = tid; col < mdp::obs::DEPTH_W; col += kRT) cam_column(b, e, env, col);
   __syncthreads();
   if (tid == 0) cam_compact(b, env);

@@ -11,6 +11,7 @@
 //     '대충 다 앎' 끝(Ctl::rough_done)이 난 걸음도 적는다 (노드는 거기서 끝).
 //   --cam-pitch rad · --cam-z m: 녹화 머리의 깊이 카메라 숙임·높이를 바꿔 다시 돌림 (궤적·라이다 지도는 녹화 그대로, 깊이 층·후보만 바뀜 — 맞춤 확인용)
 //   --depth-stat: 깊이 카메라 층이 표시하는 점의 (거리, 높이) 표 — 바닥이 장애물로 찍히는지
+//   --layer-stat: 걸음마다 깊이 닿음 신호 · 몸통 곁 깊이 칸 · 둘레 층 칸(라이다가 빈 칸으로 아는 곳의 라이다 면 높이 표시 = 헛표시 어림)
 //   --depth-pix 접두사: 관측 깊이 픽셀(40 × 64)마다 층 표시 몫·평균 깊이·base_link 점 — 로봇에 붙은 것(발사대 등)은 돌아도 같은 픽셀·같은 깊이로 남는다.
 //     접두사_mark.pgm (표시 몫 0~1 → 0~255, 8 배 확대) · 접두사_mean.pgm (평균 깊이 0~3 m → 검정~흰, 구멍 0) · 접두사_pix.tsv (표시 몫 > 0 픽셀) ·
 //   --floor-fit: 바닥 면으로 깊이 카메라 높이·숙임 맞춤 — 녹화 설정(camera_mount·camera_pitch)으로 높이 ±8 cm 안·센서 수평 2 m 안 점을 바닥 후보로 모아
@@ -18,6 +19,7 @@
 //   --depth-pix-every N 이면 N 장마다 그 장 깊이 그림 접두사_f장번호.pgm
 //   녹화에 없는 것: 꺼짐·리모컨 멈춤 동안 노드는 녹화를 안 쓰고, 다시 켤 때의 즉시 결정(force_redo)도 안 남는다 — 멈춤이 끼인 녹화는 그 뒤 결정 차례가 조금 다를 수 있다.
 // 결정마다: 시각·로봇 자세·왜 결정했나(주기 · 통과 · 경로 끝 밖 · 경로 없음 · 막힘 · 판 시작)·고른 목표(세계 좌표)·바뀜·거리·노드 수·지금 목표 노드·순회 값·목표 없음 까닭.
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -135,6 +137,10 @@ int main(int argc, char** argv) {
   bool use_cand = false;   // --upper cand
   float cam_pitch = NAN, cam_z = NAN;
   std::string cam_cfg;
+  bool layer_stat = false;
+  float floor_track = 0.f;
+  std::vector<float> ft_pitch;
+  long ls_con_cam = 0, ls_con_any = 0, ls_con_ev = 0, ls_run = 0, ls_near5 = 0, ls_cells = 0, ls_lidar_free = 0, ls_low = 0, ls_far_low = 0, ls_frames = 0;
   fu::Opt fo;   // 실물 노드 기본 (config/explorer.yaml)
   fo.time = fo.global = fo.vp = true;
   fo.v_eff = 0.981f;
@@ -155,7 +161,9 @@ int main(int argc, char** argv) {
       }
       else if (a == "--cam-pitch") cam_pitch = std::stof(nx());
       else if (a == "--cam-z") cam_z = std::stof(nx());
-      else if (a == "--cam-cfg") cam_cfg = nx();   // 깊이 층 높이 띠(min · max · z_voxels · low_band)를 이 env.yaml 값으로 (녹화 머리의 옛 띠 대신 — 바닥이 찍히는지 지금 설정으로)
+      else if (a == "--cam-cfg") cam_cfg = nx();
+      else if (a == "--layer-stat") layer_stat = true;
+      else if (a == "--floor-track") floor_track = std::stof(nx());   // 장마다 바닥 맞춤으로 숙임 · 높이 (RobotEnv::set_floor_track — 설정에서 이 rad 안, 0 = 끔)   // 걸음마다 깊이 층 표시 몫 · 깊이 닿음 신호 (헛표시 · 헛닿음 견줌)   // 깊이 층 높이 띠(min · max · z_voxels · low_band)를 이 env.yaml 값으로 (녹화 머리의 옛 띠 대신 — 바닥이 찍히는지 지금 설정으로)
       else if (a == "--fuel-v") fo.v_eff = std::stof(nx());
       else if (a == "--fuel-w") fo.w_eff = std::stof(nx());
       else if (a == "--fuel-t0") fo.t0 = std::stof(nx());
@@ -190,6 +198,7 @@ int main(int argc, char** argv) {
       std::printf("깊이 층 띠: %s 값 [%.3f, %.3f] m · 높이 칸 %d · %.3f m 아래는 %.2f m 안만\n", cam_cfg.c_str(), k.cam_min_h, k.cam_max_h, k.cam_nz, k.cam_low_h, k.cam_low_range);
     }
     limo_fire_explore::RobotEnv robot(rd.hc);
+    if (floor_track > 0.f) robot.set_floor_track(true, floor_track, 0.03f, 0.008f, 300);   // explorer.yaml floor_track_* 기본과 같은 값
     const sim::EnvCfg& c = robot.cfg();
     lxc::Params lp = lxc::Params::from_cfg(c);
     lp.fuel = fo;
@@ -244,6 +253,13 @@ int main(int argc, char** argv) {
         rd.step(&p, &sc);
         robot.step(p, sc);
         ++n_steps;
+        if (layer_stat) {
+          const sim::EnvState& s0 = robot.state();
+          ls_con_cam += (s0.s_kind & 2) != 0;
+          ls_con_any += s0.contact != 0;
+          if (s0.s_kind & 2) { if (ls_run == 0) ++ls_con_ev; ++ls_run; } else ls_run = 0;
+          if (s0.s_cam < 0.05f) ++ls_near5;
+        }
         const int dn = robot.done();
         if (dn == mdp::cur::kDeclareOk || dn == mdp::cur::kNoProgress || dn == mdp::cur::kTruncated) { done = dn; continue; }
         // 걸음 뒤 (Ctl::after_step 과 같은 판정 — 까닭만 적으려고 앞서 셈)
@@ -362,6 +378,36 @@ int main(int argc, char** argv) {
         robot.low_prepare();
         robot.low_act(&v, &w);
         ++n_act;
+        if (floor_track > 0.f && robot.floor_now().ok) ft_pitch.push_back(robot.floor_now().pitch);
+        if (layer_stat && robot.cam_layer()) {   // 로봇 둘레 1.5 m 깊이 층 표시: 모두 · 라이다가 빈 칸으로 아는 칸에 라이다 면 높이 비트(라이다와 어긋남) · 라이다 면 아래만
+          const sim::EnvState& e = robot.state();
+          const sim::MapDev& md = robot.map();
+          const uint8_t lb = robot.lidar_bits(), below = robot.below_lidar_bits();
+          const int R = (int)std::ceil(1.5f / c.res);
+          const int rcx = (int)std::floor((e.x - md.ox) / c.res), rcy = (int)std::floor((e.y - md.oy) / c.res);
+          for (int y = std::max(0, rcy - R); y <= std::min(md.gh - 1, rcy + R); ++y)
+            for (int x = std::max(0, rcx - R); x <= std::min(md.gw - 1, rcx + R); ++x) {
+              if ((x - rcx) * (x - rcx) + (y - rcy) * (y - rcy) > R * R) continue;
+              const uint8_t bits = robot.cam_layer()[(size_t)y * c.size + x];
+              if (!bits) continue;
+              ++ls_cells;
+              const int16_t L = robot.lmap()[(size_t)y * c.size + x];
+              const bool lfree = mdp::cell_class(L) != mdp::kUnk && mdp::cell_class(L) != mdp::kOcc;
+              if (lfree && (bits & lb)) ++ls_lidar_free;
+              if ((bits & ~below) == 0) ++ls_low;
+            }
+          const int R2 = (int)std::ceil(2.5f / c.res);   // 1.5 ~ 2.5 m 고리: 라이다 빈 칸 위 라이다 면 아래만 표시 (먼 바닥 헛표시 어림 — 숙임 1° 가 2.5 m 에서 4.4 cm)
+          for (int y = std::max(0, rcy - R2); y <= std::min(md.gh - 1, rcy + R2); ++y)
+            for (int x = std::max(0, rcx - R2); x <= std::min(md.gw - 1, rcx + R2); ++x) {
+              const int d2 = (x - rcx) * (x - rcx) + (y - rcy) * (y - rcy);
+              if (d2 > R2 * R2 || d2 <= R * R) continue;
+              const uint8_t bits = robot.cam_layer()[(size_t)y * c.size + x];
+              if (!bits || (bits & ~below) != 0) continue;
+              const int16_t L = robot.lmap()[(size_t)y * c.size + x];
+              if (mdp::cell_class(L) != mdp::kUnk && mdp::cell_class(L) != mdp::kOcc) ++ls_far_low;
+            }
+          ++ls_frames;
+        }
         d_cmd += std::memcmp(&v, &v0, 4) != 0 || std::memcmp(&w, &w0, 4) != 0;
       } else {
         throw std::runtime_error(std::string("녹화 사건 종류를 모름: ") + ch);
@@ -431,6 +477,18 @@ int main(int argc, char** argv) {
       std::printf("후보 (cand): 결정마다 평균 %.2f 개 · 후보 0 결정 %ld / %ld · '대충 다 앎' 끝 %s\n", n_dec ? (double)n_cand_sum / n_dec : 0.0, n_cand0, n_dec,
                   rough_step >= 0 ? (std::to_string(rough_step) + " 걸음 (" + std::to_string(rough_step * dt).substr(0, 5) + " s)").c_str() : "없음");
     if (use_fuel) std::printf("목표 없음 까닭: 시작 칸 없음 %ld · 덩어리 없음 %ld · 자격 칸 없음 %ld · 모두 피함 %ld · 시점 자격 없음 %ld\n", nog_why[1], nog_why[2], nog_why[3], nog_why[4], nog_why[5]);
+    if (floor_track > 0.f && !ft_pitch.empty()) {
+      std::vector<float> q = ft_pitch;
+      std::sort(q.begin(), q.end());
+      const auto pc = [&](double f) { return 57.2958 * q[std::min(q.size() - 1, (size_t)(f * (double)q.size()))]; };
+      std::printf("장마다 바닥 맞춤 (--floor-track): 쓴 걸음 %ld / %ld · 숙임 p5 %.2f° · p50 %.2f° · p95 %.2f° (설정 %.2f°)\n", robot.floor_now().n_ok, robot.floor_now().n_try,
+                  pc(0.05), pc(0.5), pc(0.95), 57.2958 * std::atan2((double)rd.hc.cfg.cam_sp, (double)rd.hc.cfg.cam_cp));
+    }
+    if (layer_stat)
+      std::printf("깊이 층 (--layer-stat): 띠 [%.3f, %.3f] — 걸음 %ld 중 깊이 닿음 신호 %ld (이어진 덩어리 %ld) · 닿음(마스크) %ld · "
+                  "몸통 5 cm 안 깊이 칸 %ld · 둘레 1.5 m 층 칸 평균 %.1f (라이다 빈 칸에 라이다 면 높이 %.1f · 라이다 면 아래만 %.1f) · 1.5 ~ 2.5 m 라이다 빈 칸 위 낮은 표시 %.1f\n",
+                  c.cam_min_h, c.cam_max_h, n_steps, ls_con_cam, ls_con_ev, ls_con_any, ls_near5, ls_frames ? (double)ls_cells / ls_frames : 0.0,
+                  ls_frames ? (double)ls_lidar_free / ls_frames : 0.0, ls_frames ? (double)ls_low / ls_frames : 0.0, ls_frames ? (double)ls_far_low / ls_frames : 0.0);
     std::printf("녹화 명령과 다른 명령 %ld / %ld (녹화 판 %d — 같은 위층 설정이면 0 이어야 함)\n", d_cmd, n_act, rd.version);
     return 0;
   } catch (const std::exception& ex) {
