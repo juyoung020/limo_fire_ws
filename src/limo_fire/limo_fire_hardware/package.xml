@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_hardware</name>
-  <version>0.2.0</version>
+  <version>0.11.0</version>
   <description>실물 LIMO 탁구공 발사대: 불 관측 전달, 정지 거리 접근·차체 좌우 정렬·(선택) 한 발, 사람이 쓰는 발사대 터미널. 발사대 각은 기구로 15° 고정. 시리얼은 limo_fire_esp32_bridge 가 연다</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">Robot programming team</maintainer>
   <license>Apache-2.0</license>

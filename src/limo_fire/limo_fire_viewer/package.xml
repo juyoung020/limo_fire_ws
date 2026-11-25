@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_viewer</name>
-  <version>0.1.0</version>
+  <version>0.11.0</version>
   <description>운용 화면 통합 뷰어 (Rust: r2r + egui) — 지도·우리 회피 층·탐사 후보·물체·로봇·라이다·영상·ESP32 센서와 순찰·탐사·발사·연기 패널을 창 하나로</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
   <license>Apache-2.0</license>

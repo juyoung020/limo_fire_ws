@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_description</name>
-  <version>0.1.0</version>
+  <version>0.11.0</version>
   <description>화재 대응 LIMO Pro 로봇 모델(URDF/xacro)과 TF 발행 launch</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
   <license>MIT</license>

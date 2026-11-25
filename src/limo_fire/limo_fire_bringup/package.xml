@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_bringup</name>
-  <version>0.1.0</version>
+  <version>0.11.0</version>
   <description>실물 LIMO Pro 켜기: 센서·구동, Cartographer 지도 만들기·저장, Nav2 주행 launch 와 센서 파라미터</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
   <license>MIT</license>

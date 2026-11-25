@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_explore</name>
-  <version>0.1.0</version>
+  <version>0.11.0</version>
   <description>탐사 노드: 합친 탐사 explorer(컴포넌트 — 위층 규칙(프론티어 후보 0 번) + 아래층 A* 경로 추종, 시뮬과 같은 코드)</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">김주영</maintainer>
   <license>MIT</license>

@@ -2,7 +2,7 @@
 <?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
 <package format="3">
   <name>limo_fire_recorder</name>
-  <version>0.1.0</version>
+  <version>0.11.0</version>
   <description>녹화 노드: 운용 화면 단추 하나로 정해 둔 토픽 묶음을 ~/limo_bags 에 녹화 시작·멈춤 (rosbag2), 구독 수·크기·남은 디스크 상태</description>
   <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
   <license>Apache-2.0</license>
