@@ -70,9 +70,12 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 - **벽 맞추기 쉼** (`include/limo_fire_navigation/wall_health.hpp`, 값은 `wall.health.*`, 모두 잠정): 이상하면 고치기를 쉬고 바퀴 + IMU 만으로(= `hold`) 가다가 괜찮아지면 다시 고친다.
   위치를 완전히 잃었을 때 지도 전체에서 다시 찾지는 않는다(그건 연기 모드를 나와 AMCL 이 한다).
   - 끊김: 초음파 토픽이 1 s 넘게 하나도 안 오면 바로 쉰다. 메아리 없음(+inf)은 온 것이다 — 빈 곳은 이상이 아니다.
-  - 안 맞음: 맞추기에 쓴 메아리가 모은 것의 30 % 밑이거나, 고친 뒤 잔차가 0.10 m 넘거나, 고친 뒤가 더 나쁜 틱이 4 번(2 s) 이어지면 쉰다.
+  - 안 맞음: 맞는 메아리가 8 개(`wall.min_hits`) 이상인데 고친 뒤 잔차가 0.10 m 넘는 틱이 4 번(2 s) 이어지면 쉰다.
+    쓴 메아리 비율 문턱(`min_inlier_ratio`)은 있으나 기본 0(끔) — 실물 녹화 재생에서 맞게 가는 중에도 비율이 0.3 밑으로 자주 떨어져 시간의 65 % 를 쉬었다(2026-11-25).
   - 너무 큼: 5 s 동안 고친 양의 합이 0.20 m · 0.10 rad 를 넘을 고침은 적용하기 전에 막고 쉰다(지도와 다른 물체에 한쪽으로 끌려가지 않게).
-  - 벽이 가까이 없어 메아리가 모자란 틱은 세지 않는다. 쉬는 동안에도 맞추기는 계산만 하고, 좋은 틱이 6 번(3 s) 이어지면 다시 고친다.
+  - 정보가 모자란 틱 — 벽이 가까이 없어 메아리가 모자람 · 맞는 메아리가 8 개 밑 · 고친 뒤 잔차가 더 큼 — 은 고치지 않지만 "안 맞음"으로 세지도 않는다
+    (트인 곳·비스듬한 벽 앞에서 괜히 쉬지 않게). 쉬는 동안에도 맞추기는 계산만 하고, 좋은 틱이 6 번(3 s) 이어지면 다시 고친다(정보가 모자란 틱은 셈을 끊지 않음).
+  - 한 주기(메아리 모으기·불확실성·맞추기·검사·고침)는 `include/limo_fire_navigation/wall_tracker.hpp` 하나 — 노드와 아래 `smoke_replay` 가 같은 코드.
   - 쉬면 WARN 로그·`smoke_mode/status`(패널 주황 글), 나올 때 쉰 횟수·시간을 로그에. `nav_benchmark` 보고서에도 적힌다.
 - **갱신 지도** (`include/limo_fire_navigation/sonar_memory.hpp`): 저장 지도 + 초음파로 찾은 장애물을 `smoke_mode/map`(OccupancyGrid, transient local, 바뀌면 1 s 마다)으로 낸다. 운용 화면 "연기 갱신 지도".
   - 연기 모드에서 나와도, 다시 들어가도 이어 쓴다. 다른 저장 지도(`/map`)를 받으면 새로 시작한다. 지우기: `ros2 service call /smoke_mode/clear_map std_srvs/srv/Trigger`.
@@ -114,6 +117,22 @@ ros2 topic echo /smoke_mode/active                                        # 지�
   map_server + map_saver + 고정 TF + 가짜 초음파로 켜기 → 상태 `wall`·쉼 없음·더한 칸 6 → 초음파를 끊자 "초음파 끊김" 으로 쉼 → 나와도 6 칸 유지 →
   `save_map` 이 `map_smoke_<날짜_시각>.yaml/.pgm` 을 따로 씀(원본 그대로) → `clear_map` 으로 0. **Webots 주행 비교(쉼 있는 `wall` vs 없는 `wall` vs `hold`)는 아직**.
 - **아직 안 함**: 실물 주행, 실물 수준 오도메트리 오차에서의 측정.
+
+### 실물 녹화로 다시 돌리기 `smoke_replay`
+
+로봇 없이 실물 초음파로 `wall` 을 고치고 확인한다. 연기 없이 찍은 탐사·주행 녹화(`/tf`·`/tf_static`·`/scan`·`/map`·초음파 둘)를 읽어
+정답 자세(라이다 끝점을 녹화 끝 지도에 맞춘 것 — 채점에만 씀)로 연기 모드에 들어간 셈 치고, 바퀴 + IMU(`hold`)와 `wall`(노드와 같은 `wall_tracker.hpp`)을
+2 Hz 로 돌려 추정 오차를 잰다. 빨리 돌 때(0.3 rad/s 넘게)의 라이다 장은 휘어서 정답으로 안 쓴다.
+
+```bash
+ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
+  --params src/limo_fire/limo_fire_navigation/config/smoke_mode.yaml --entries 20 --duration 60 [--set wall.blend=0.6] [--sweep]
+```
+
+- 출력: 정답을 잡은 장 수, 정답 자세에서 메아리가 지도와 맞는 비율(맞음 · 짧음 = 지도에 없는 것 · 긺 · 안 보임), `hold`·`wall` 자리·방향 오차와 쉰 비율.
+- `--sweep`: 메아리 시각 밀기 · 장착 방향 · 원뿔 폭을 바꿔 맞음 비율을 본다(장착·시각 확인). `--trace`·`--echo-csv`·`--truth-csv`: 판·메아리·정답 CSV.
+- 녹화 중 지도 초기화가 있었으면 `--map-before <초>` 로 그 직전 지도. Humble 녹화를 Jazzy 에서도 읽는다(초음파 메시지를 직접 풂).
+- 맞추기와 확인은 다른 녹화로(작업 규칙). 초음파가 전부 메아리 없음인 녹화(2026-11-25 녹화 다섯 개)는 쓸 수 없다.
 
 ## 지도 만들기 중 연기 모드
 

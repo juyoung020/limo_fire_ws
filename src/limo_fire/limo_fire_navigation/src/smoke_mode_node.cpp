@@ -45,6 +45,7 @@
 #include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/sonar_wall.hpp"
 #include "limo_fire_navigation/wall_health.hpp"
+#include "limo_fire_navigation/wall_tracker.hpp"
 #include "nav2_msgs/msg/speed_limit.hpp"
 #include "nav2_msgs/srv/clear_entire_costmap.hpp"
 #include "nav2_msgs/srv/save_map.hpp"
@@ -154,7 +155,17 @@ class SmokeModeNode : public rclcpp::Node {
     if (hp.stale_s <= 0.0 || hp.min_inlier_ratio < 0.0 || hp.min_inlier_ratio > 1.0 || hp.max_rms <= 0.0 || hp.bad_ticks < 1 ||
         hp.good_ticks < 1 || hp.jump_window <= 0.0 || hp.max_shift_xy <= 0.0 || hp.max_shift_yaw <= 0.0)
       throw std::invalid_argument("smoke_mode: wall.health.* 파라미터 확인 (min_inlier_ratio 는 [0, 1])");
-    health_ = WallHealth(hp);
+    TrackerParams tp;
+    tp.window = wall_window_;
+    tp.rate = wall_rate_;
+    tp.min_hits = wall_min_hits_;
+    tp.max_hits = wall_max_hits_;
+    tp.blend = wall_blend_;
+    tp.q_xy = wall_q_xy_;
+    tp.q_yaw = wall_q_yaw_;
+    tp.wp = wp_;
+    tp.hp = hp;
+    tracker_ = WallTracker(tp);
     // 진입 전 자세 검사 (entry_check.hpp): 라이다 끝점이 저장 지도 벽에 맞는지 + AMCL σ
     ep_.enabled = declare_parameter<bool>("entry_check.enabled", ep_.enabled);
     ep_.rate = declare_parameter<double>("entry_check.rate", ep_.rate);
@@ -358,15 +369,12 @@ class SmokeModeNode : public rclcpp::Node {
     last_odom_base_ = *ob;
     dist_m_ = 0.0;
     turn_rad_ = 0.0;
-    echoes_.clear();
     // 갱신 지도(초음파로 더한 칸)는 지우지 않는다 — 앞서 연기 모드에서 찾은 장애물을 이어 쓴다. 지우기는 smoke_mode/clear_map
     wall_tried_ = wall_applied_ = 0;
     fallback_count_ = 0;
     fallback_time_ = 0.0;
     fallback_since_.reset();
-    health_.reset();
-    reset_wall_cov();
-    wall_last_ob_ = *ob;
+    tracker_.reset(entry_sxy_, entry_syaw_, flat(*ob));   // 시작 σ: 진입 검사 결과 (entry_start)
     clear_costmaps();
     publish_active();
     publish_speed_limit();
@@ -464,7 +472,7 @@ class SmokeModeNode : public rclcpp::Node {
   }
 
   // 들어가는 순간: 지금 검사 → 실패면 good_max_age 안의 통과 자세 → 그것도 없으면 그대로 두고 시작 불확실성을 키운다.
-  // 시작 σ 는 벽 맞추기 사전(reset_wall_cov)과 추정 자세 공분산(estimate) 둘 다에 쓴다
+  // 시작 σ 는 벽 맞추기 사전(tracker_.reset)과 추정 자세 공분산(estimate) 둘 다에 쓴다
   void entry_start() {
     entry_uncertain_ = false;
     entry_note_.clear();
@@ -544,7 +552,7 @@ class SmokeModeNode : public rclcpp::Node {
       entry_syaw_ = wall_init_yaw_;
       if (entry_uncertain_) entry_note_ = "사람이 시작 자세를 고침";
       entry_uncertain_ = false;
-      reset_wall_cov();
+      tracker_.reset_cov(entry_sxy_, entry_syaw_);
       publish_status();
       RCLCPP_INFO(get_logger(), "연기 모드: 사람이 준 자세로 옮김, 쌓인 불확실성 초기화");
     }
@@ -590,13 +598,13 @@ class SmokeModeNode : public rclcpp::Node {
       if (memory_.add_echo(ms.getOrigin().x(), ms.getOrigin().y(), tf2::getYaw(ms.getRotation()), r, m->field_of_view))
         map_dirty_ = true;
     }
-    if (want_wall) echoes_.push_back({t, os, r, m->field_of_view});
+    if (want_wall) tracker_.add_echo(t.seconds(), flat(os), r, m->field_of_view);
   }
 
   // 벽 맞추기 토픽 중 하나라도 stale_s 안에 왔나
   bool sonar_fresh(const rclcpp::Time& t) const {
     return std::any_of(last_rx_.begin(), last_rx_.end(), [&](const std::optional<rclcpp::Time>& r) {
-      return r && (t - *r).seconds() <= health_.params().stale_s;
+      return r && (t - *r).seconds() <= tracker_.health().params().stale_s;
     });
   }
 
@@ -647,109 +655,50 @@ class SmokeModeNode : public rclcpp::Node {
   }
 
   void on_wall_tick() {
-    if (!smoke_ || localization_ != "wall" || !dist_ || !map_odom_) return;
+    if (!smoke_ || localization_ != "wall" || !dist_ || !grid_ || !map_odom_) return;
     const rclcpp::Time t = now();
-    while (!echoes_.empty() && (t - echoes_.front().stamp).seconds() > wall_window_) echoes_.pop_front();
-    HealthTick tick;
-    tick.t = t.seconds();
-    tick.sonar_fresh = sonar_fresh(t);
-    tick.min_hits = wall_min_hits_;
-    tick.collected = static_cast<int>(echoes_.size());
+    tracker_.set_map(&*grid_, &*dist_);
     const auto ob = odom_base();
-    if (tick.collected < wall_min_hits_ || !ob) {   // 벽이 가까이 없음(중립) — 끊김만 본다
-      judge(tick);
-      return;
-    }
-    // 메아리가 max_hits 보다 많으면 창 전체에서 고르게 솎는다 (시간은 메아리 수에 비례)
-    const size_t n = echoes_.size(), keep = std::min(n, static_cast<size_t>(wall_max_hits_));
-    std::vector<SonarHit> hits;
-    hits.reserve(keep);
-    for (size_t i = 0; i < keep; ++i) {
-      const auto& e = echoes_[i * n / keep];
-      const tf2::Transform ms = *map_odom_ * e.odom_sensor;
-      hits.push_back({ms.getOrigin().x(), ms.getOrigin().y(), tf2::getYaw(ms.getRotation()), e.r, e.fov});
-    }
-    const tf2::Transform mb = *map_odom_ * *ob;
-    const double cx = mb.getOrigin().x(), cy = mb.getOrigin().y();
-    // 지난 맞추기 뒤 움직인 만큼 불확실성을 키운다 (칼만 예측). 오차 상태 = 지금 자리 둘레 (dx, dy, dyaw) in map.
-    // 방향 오차 δθ 는 그 뒤 움직인 만큼 자리 오차가 된다: δp += δθ × Δ (Δ = map 에서 본 이동) → P = F P Fᵀ + Q
-    const tf2::Transform step = wall_last_ob_.inverse() * *ob;
-    const tf2::Vector3 dm = tf2::Transform(map_odom_->getRotation()) * (ob->getOrigin() - wall_last_ob_.getOrigin());
-    wall_last_ob_ = *ob;
-    const double dist = std::hypot(step.getOrigin().x(), step.getOrigin().y());
-    const std::array<double, 9> F = {1, 0, -dm.y(), 0, 1, dm.x(), 0, 0, 1};
-    std::array<double, 9> FP{}, P{};
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 3; ++k) FP[3 * i + j] += F[3 * i + k] * wall_cov_[3 * k + j];
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 3; ++k) P[3 * i + j] += FP[3 * i + k] * F[3 * j + k];
-    P[0] += wall_q_xy_ * dist;
-    P[4] += wall_q_xy_ * dist;
-    P[8] += wall_q_yaw_ * std::fabs(tf2::getYaw(step.getRotation()));
-    wall_cov_ = P;
-    WallParams p = wp_;
-    p.prior_cov = wall_cov_;
-    const double prior_xy = std::sqrt(0.5 * (P[0] + P[4])), prior_yaw = std::sqrt(P[8]);
-    // 한 메아리가 창(window) 안에 있는 동안 window × rate 번 다시 쓰이므로 그만큼 덜 믿는다
-    p.sigma = wp_.sigma * std::sqrt(std::max(1.0, wall_window_ * wall_rate_));
+    Pose2 mo = flat(*map_odom_);
     const auto t0 = std::chrono::steady_clock::now();
-    const WallResult m = match_walls(*dist_, *grid_, hits, p, cx, cy);
+    const TrackerTick k = tracker_.tick(t.seconds(), sonar_fresh(t), ob ? std::optional<Pose2>(flat(*ob)) : std::nullopt, mo);
     const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - t0).count();
+    judge(k.verdict);
+    if (!k.ran) return;
     if (ms > 500.0 / wall_rate_)   // 주기의 절반을 넘으면 TF·가상 스캔이 밀린다
-      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "초음파 벽 맞추기가 느림: 메아리 %zu 개 %.0f ms", hits.size(), ms);
+      RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "초음파 벽 맞추기가 느림: 메아리 %d 개 %.0f ms", k.tick.collected, ms);
     ++wall_tried_;
-    const double k = wall_blend_;
-    tick.collected = static_cast<int>(hits.size());
-    tick.used = m.used;
-    tick.rms0 = m.rms0;
-    tick.rms = m.rms;
-    tick.dx = k * m.dx;
-    tick.dy = k * m.dy;
-    tick.dyaw = k * m.dyaw;
-    const bool apply = judge(tick);
+    const WallResult& m = k.m;
     // 기록용: [쓴 메아리, 모은 메아리, 고치기 전 rms, 후 rms, dx, dy, dyaw, 고쳤나(1/0), 정보 작은 고윳값, 사전 σxy, 사전 σyaw,
     //          쉬는 중(1/0)]. dx·dy·dyaw 는 blend 곱하기 전
     std_msgs::msg::Float64MultiArray rec;
-    rec.data = {static_cast<double>(m.used), static_cast<double>(hits.size()), m.rms0, m.rms, m.dx, m.dy, m.dyaw,
-                apply ? 1.0 : 0.0, m.info_min, prior_xy, prior_yaw, health_.fallback() ? 1.0 : 0.0};
+    rec.data = {static_cast<double>(m.used), static_cast<double>(k.tick.collected), m.rms0, m.rms, m.dx, m.dy, m.dyaw,
+                k.verdict.apply ? 1.0 : 0.0, m.info_min, k.prior_xy, k.prior_yaw, tracker_.health().fallback() ? 1.0 : 0.0};
     wall_pub_->publish(rec);
-    if (!apply) return;
-    wall_cov_ = m.cov;
-    // map 에서 (cx, cy) 둘레로 k·dyaw 돌리고 k·(dx, dy) 옮김 → map → odom 앞에 곱한다
+    if (!k.verdict.apply) return;
     tf2::Quaternion q;
-    q.setRPY(0, 0, k * m.dyaw);
-    const tf2::Transform rot(q, tf2::Vector3(0, 0, 0));
-    const tf2::Transform to_c(tf2::Quaternion::getIdentity(), tf2::Vector3(cx, cy, 0));
-    const tf2::Transform shift(tf2::Quaternion::getIdentity(), tf2::Vector3(k * m.dx, k * m.dy, 0));
-    map_odom_ = shift * to_c * rot * to_c.inverse() * *map_odom_;
+    q.setRPY(0, 0, mo.yaw);
+    map_odom_ = tf2::Transform(q, tf2::Vector3(mo.x, mo.y, 0));
     ++wall_applied_;
   }
 
-  // 건강 검사에 한 틱을 넣고 적용할지 답한다. 쉼 ↔ 고침이 바뀌면 알리고 쉰 횟수·시간을 센다
-  bool judge(const HealthTick& tick) {
-    const HealthVerdict v = health_.update(tick);
-    if (v.changed) {
-      const rclcpp::Time t = now();
-      if (health_.fallback()) {
-        ++fallback_count_;
-        fallback_since_ = t;
-        RCLCPP_WARN(get_logger(), "초음파 벽 맞추기 쉼 (%s): 바퀴 + IMU 만으로 움직임", health_text(health_.reason()));
-      } else {
-        if (fallback_since_) fallback_time_ += (t - *fallback_since_).seconds();
-        fallback_since_.reset();
-        RCLCPP_INFO(get_logger(), "초음파 벽 맞추기 다시 함");
-      }
-      publish_status();
+  // 쉼 ↔ 고침이 바뀌면 알리고 쉰 횟수·시간을 센다
+  void judge(const HealthVerdict& v) {
+    if (!v.changed) return;
+    const rclcpp::Time t = now();
+    if (tracker_.health().fallback()) {
+      ++fallback_count_;
+      fallback_since_ = t;
+      RCLCPP_WARN(get_logger(), "초음파 벽 맞추기 쉼 (%s): 바퀴 + IMU 만으로 움직임", health_text(tracker_.health().reason()));
+    } else {
+      if (fallback_since_) fallback_time_ += (t - *fallback_since_).seconds();
+      fallback_since_.reset();
+      RCLCPP_INFO(get_logger(), "초음파 벽 맞추기 다시 함");
     }
-    return v.apply;
+    publish_status();
   }
 
-  void reset_wall_cov() {
-    // 시작 σ: 진입 검사 결과 (entry_start — 통과면 max(wall.init, AMCL σ), 불확실이면 entry_check.uncertain_init)
-    wall_cov_ = {entry_sxy_ * entry_sxy_, 0, 0, 0, entry_sxy_ * entry_sxy_, 0, 0, 0, entry_syaw_ * entry_syaw_};
-  }
+  static Pose2 flat(const tf2::Transform& t) { return {t.getOrigin().x(), t.getOrigin().y(), tf2::getYaw(t.getRotation())}; }
 
   std::optional<tf2::Transform> odom_base() {
     try {
@@ -929,8 +878,8 @@ class SmokeModeNode : public rclcpp::Node {
     s.header.stamp = now();
     s.active = smoke_;
     s.localization = localization_;
-    s.fallback = smoke_ && localization_ == "wall" && health_.fallback();
-    s.reason = s.fallback ? health_text(health_.reason()) : "";
+    s.fallback = smoke_ && localization_ == "wall" && tracker_.health().fallback();
+    s.reason = s.fallback ? health_text(tracker_.health().reason()) : "";
     s.added_cells = static_cast<uint32_t>(std::max(0, memory_.cells()));
     s.entry_uncertain = smoke_ && entry_uncertain_;
     s.entry_note = smoke_ ? entry_note_ : "";
@@ -1051,25 +1000,17 @@ class SmokeModeNode : public rclcpp::Node {
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr smoke_map_pub_;
   rclcpp::TimerBase::SharedPtr tf_timer_, scan_timer_, speed_timer_, wall_timer_, map_timer_, save_timer_;
   // wall
-  struct Echo {
-    rclcpp::Time stamp;
-    tf2::Transform odom_sensor;
-    double r, fov;
-  };
   std::vector<std::string> wall_topics_;
   double wall_window_, wall_rate_, wall_blend_, wall_echo_ratio_, wall_dist_cap_;
   double wall_init_xy_, wall_init_yaw_, wall_q_xy_, wall_q_yaw_;
-  std::array<double, 9> wall_cov_{};   // wall 추정 불확실성 (dx, dy, dyaw) 3 × 3 행 우선
-  tf2::Transform wall_last_ob_;
   int wall_min_hits_, wall_max_hits_, wall_tried_ = 0, wall_applied_ = 0;
   WallParams wp_;
-  WallHealth health_;
+  WallTracker tracker_;   // 메아리 모으기 · 불확실성 · 맞추기 · 건강 검사 (wall_tracker.hpp — smoke_replay 와 같은 코드)
   std::vector<std::optional<rclcpp::Time>> last_rx_;   // wall_topics_ 마다 마지막으로 받은 시각
   int fallback_count_ = 0;                             // 이번 연기 모드에서 쉰 횟수·시간
   double fallback_time_ = 0.0;
   std::optional<rclcpp::Time> fallback_since_;
   std::optional<DistField> dist_;
-  std::deque<Echo> echoes_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> range_subs_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr wall_pub_;
   // 진입 전 자세 검사

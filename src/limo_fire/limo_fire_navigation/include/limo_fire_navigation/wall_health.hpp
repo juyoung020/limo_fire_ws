@@ -3,12 +3,14 @@
 //
 // 물러나는 경우
 //   끊김(kNoSonar): 벽 맞추기 초음파 토픽이 stale_s 넘게 하나도 안 옴 → 바로. 메아리 없음(+inf)도 "옴" 이다 — 빈 곳은 이상이 아니다.
-//   안 맞음(kMismatch): 나쁜 틱이 bad_ticks 번 이어짐. 나쁜 틱 = 쓴 메아리 비율 < min_inlier_ratio, 고친 뒤 잔차 > max_rms,
-//     또는 기존 거절(쓴 수 < min_hits · 고친 뒤 잔차가 더 큼). 고치기 전 잔차는 보지 않는다 — 위치가 틀어졌을 때 커지는 값이라
-//     그걸로 물러나면 고쳐야 할 때 쉬게 된다. 지도와 실제가 어긋났거나(위치 틀어짐·지도 밖 물체) 센서가 이상할 때.
+//   안 맞음(kMismatch): 나쁜 틱이 bad_ticks 번 이어짐. 나쁜 틱 = 쓴 메아리 비율 < min_inlier_ratio, 또는 쓴 메아리가 min_hits 이상인데
+//     고친 뒤 잔차 > max_rms. 고치기 전 잔차는 보지 않는다 — 위치가 틀어졌을 때 커지는 값이라 그걸로 물러나면 고쳐야 할 때 쉬게 된다.
+//     지도와 실제가 어긋났거나(위치 틀어짐·지도 밖 물체) 센서가 이상할 때.
+// 중립(적용 안 함, 세지 않음): 벽이 근처에 없어 모은 메아리가 min_hits 보다 적음 · 쓴 메아리가 min_hits 보다 적음(비율은 넘음) ·
+//   고친 뒤 잔차가 더 큼. "이번엔 정보가 모자람"이지 "안 맞음"이 아니다 — 2026-11-25 실물 녹화 재생(1124_explore_spin3)에서
+//   이것들을 나쁜 틱으로 세면 정답 자세로 들어가도 시간의 71 % 를 쉬었다(트인 곳·비스듬한 벽 앞). 중립 틱은 돌아오기 셈도 끊지 않는다.
 //   튐(kJump): 이번 고침을 더하면 jump_window 초 동안 고친 양(벡터 합)이 max_shift 를 넘음 → 적용하기 전에 막고 바로.
 //     한 방향으로 계속 끌려가는 것(지도와 다른 물체를 벽으로 착각)을 막는다. 막은 뒤라 되돌릴 것이 없다.
-// 벽이 근처에 없어 모은 메아리가 min_hits 보다 적은 틱은 중립(세지 않음) — 넓은 곳에서 괜히 물러나지 않게.
 // 돌아오기: 물러난 동안에도 맞추기는 계산만 하고(적용 안 함), 좋은 틱이 good_ticks 번 이어지면 다시 고친다.
 #pragma once
 
@@ -78,9 +80,12 @@ class WallHealth {
     if (!k.sonar_fresh) return fall(HealthReason::kNoSonar);
     if (!ran) return {false, false};   // 벽이 가까이 없음 — 중립
 
-    const bool bad = !accepted || k.used < p_.min_inlier_ratio * k.collected || k.rms > p_.max_rms;
+    const bool enough = k.used >= k.min_hits;
+    const bool bad = k.used < p_.min_inlier_ratio * k.collected || (enough && k.rms > p_.max_rms);
+    const bool neutral = !bad && !accepted;
 
     if (fallback_) {
+      if (neutral) return {false, false};
       good_ = bad ? 0 : good_ + 1;
       if (good_ < p_.good_ticks) return {false, false};
       fallback_ = false;                // 돌아옴. 이번 틱은 적용하지 않고 다음부터 (사전 불확실성이 넓어진 채로 다시 시작)
@@ -94,6 +99,7 @@ class WallHealth {
       if (++bad_ >= p_.bad_ticks) return fall(HealthReason::kMismatch);
       return {false, false};
     }
+    if (neutral) return {false, false};
     bad_ = 0;
 
     double sx = k.dx, sy = k.dy, syaw = k.dyaw;

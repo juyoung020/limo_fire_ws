@@ -76,14 +76,43 @@ TEST(WallHealth, ResidualAndRejectAreBad) {
     EXPECT_FALSE(h.update(k).apply);
     EXPECT_TRUE(h.fallback());
   }
-  {
-    WallHealth h(p);
-    HealthTick k = good(0.0);
-    k.rms = 0.05;   // 고친 뒤 잔차가 더 큼 = 기존 거절
-    k.rms0 = 0.03;
-    EXPECT_FALSE(h.update(k).apply);
-    EXPECT_TRUE(h.fallback());
-  }
+}
+
+// 정보가 모자란 틱(고친 뒤 잔차가 더 큼 · 쓴 메아리 < min_hits 인데 비율은 넘음)은 적용 안 하지만 물러나지도 않는다 (2026-11-25 실물 재생)
+TEST(WallHealth, RejectWithoutMismatchIsNeutral) {
+  HealthParams p;
+  p.bad_ticks = 1;
+  WallHealth h(p);
+  HealthTick k = good(0.0);
+  k.rms = 0.05;   // 고친 뒤 잔차가 더 큼
+  k.rms0 = 0.03;
+  EXPECT_FALSE(h.update(k).apply);
+  EXPECT_FALSE(h.fallback());
+  HealthTick f = good(0.5);
+  f.collected = 10;   // 쓴 6 < min_hits 8, 비율 0.6
+  f.used = 6;
+  EXPECT_FALSE(h.update(f).apply);
+  EXPECT_FALSE(h.fallback());
+  EXPECT_TRUE(h.update(good(1.0)).apply);
+}
+
+// 물러난 동안 중립 틱은 돌아오기 셈을 끊지 않는다
+TEST(WallHealth, NeutralDoesNotResetRecovery) {
+  HealthParams p;
+  p.bad_ticks = 1;
+  p.good_ticks = 3;
+  WallHealth h(p);
+  h.update(bad(0.0));
+  ASSERT_TRUE(h.fallback());
+  h.update(good(0.5));
+  h.update(good(1.0));
+  HealthTick n = good(1.5);
+  n.rms = 0.05;
+  n.rms0 = 0.03;
+  h.update(n);
+  EXPECT_TRUE(h.fallback());
+  EXPECT_TRUE(h.update(good(2.0)).changed);
+  EXPECT_FALSE(h.fallback());
 }
 
 TEST(WallHealth, FewEchoesAreNeutral) {
