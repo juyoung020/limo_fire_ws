@@ -148,6 +148,30 @@ class ApproachAim : public rclcpp::Node {
       r->message = active_ ? "취소 요청 — 정지 확인 중" : "진행 중인 임무 없음";
     });
     timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] { tick(); });
+    // 보정 각은 실행 중에 바꿀 수 있다(운용 화면 발사 기록의 "적용") — 다음 조준 시작부터(read_mount). 조준 중·범위 밖은 거절
+    param_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& ps) {
+      rcl_interfaces::msg::SetParametersResult res;
+      res.successful = true;
+      std::optional<double> bias;
+      for (const auto& q : ps) {
+        if (q.get_name() != "aim_yaw_bias_deg") continue;
+        const double v = q.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE ? q.as_double() : NAN;
+        if (!std::isfinite(v) || std::fabs(v) > 10.0) {
+          res.successful = false;
+          res.reason = "aim_yaw_bias_deg 는 -10 ~ 10° 실수";
+        } else if (active_) {
+          res.successful = false;
+          res.reason = "조준 중에는 못 바꿈 — 끝난 뒤에";
+        } else {
+          bias = v;
+        }
+      }
+      if (res.successful && bias) {
+        aim_bias_ = rad(*bias);
+        RCLCPP_INFO(get_logger(), "보정 각 aim_yaw_bias_deg → %+.2f° (다음 조준부터)", *bias);
+      }
+      return res;
+    });
     set_state("idle", std::string(get_fully_qualified_name()) + "/start 를 한 번 부르면 한 바퀴 (발사대 각 " +
                           num(launcher_pitch_deg_, 1) + "° 고정)");
   }
@@ -176,7 +200,8 @@ class ApproachAim : public rclcpp::Node {
   template <class T>
   T p(const std::string& name, const T& def) {
     rcl_interfaces::msg::ParameterDescriptor d;
-    d.read_only = true;   // 장치 설정은 한 번 실행 동안 고정 — 바꾸려면 다시 켠다
+    // 장치 설정은 한 번 실행 동안 고정 — 바꾸려면 다시 켠다. 보정 각만 실행 중에 바꿈(아래 param_cb_, 다음 조준부터)
+    d.read_only = name != "aim_yaw_bias_deg";
     return declare_parameter<T>(name, def, d);
   }
 
@@ -871,6 +896,7 @@ class ApproachAim : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr launcher_sub_;
   rclcpp::Service<Trigger>::SharedPtr start_srv_, cancel_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
   // 상태
   std::string phase_ = "idle", terminal_ = "cancelled", terminal_reason_, launcher_state_ = "unknown";
   bool active_ = false, after_alignment_ = false, cmd_owned_ = false;

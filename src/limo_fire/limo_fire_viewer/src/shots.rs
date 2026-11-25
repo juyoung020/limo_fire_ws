@@ -98,14 +98,18 @@ pub fn set_result(sc: &mut Scene, idx: usize, kind: ShotKind, cm: f32) -> Result
 /// 평균을 보정 각에 더한 값을 추천. (추천, 쏜 수, 남은 휨 평균 cm, 흩어짐 cm)
 pub fn suggest(shots: &[ShotRecord]) -> Option<(f64, usize, f64, f64)> {
     let mut v = Vec::new();
-    let mut bias = 0.0;
+    // 보정 각을 바꾼 뒤에는 그 뒤에 쏜 발만 본다 (남은 휨은 쏠 때의 보정 각 기준이라 섞으면 틀림)
+    let Some(last) = shots.iter().rev().find(|s| s.result.is_some() && s.geometry).map(|s| s.bias_deg) else { return None };
+    let bias = last;
     for s in shots {
         let (Some((kind, cm)), true) = (s.result, s.geometry) else { continue };
+        if (s.bias_deg - last).abs() > 0.05 {
+            continue;
+        }
         let d = s.distance_m.max(0.3);
         // 표적이 축 왼쪽으로 e° 면 휨이 없을 때 공은 표적 오른쪽 d·tan(e) 에 떨어진다
         let residual = kind.left_cm(cm) as f64 / 100.0 + d * s.lateral_deg.to_radians().tan();
         v.push((residual, d));
-        bias = s.bias_deg;
     }
     if v.len() < 2 {
         return None;

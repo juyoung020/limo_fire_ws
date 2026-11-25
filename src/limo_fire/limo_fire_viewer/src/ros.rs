@@ -26,6 +26,8 @@ pub enum Cmd {
     /// 조준 — /launcher/approach_aim/start (누르면 바로)
     AimStart,
     AimCancel,
+    /// 보정 각 바꾸기 — <aim>/set_parameters aim_yaw_bias_deg (다음 조준부터)
+    AimBias(f64),
     PublishPoint([f64; 3]),
     InitialPose([f64; 3]),
     Goal([f64; 3]),
@@ -445,6 +447,7 @@ struct Clients {
     clear: r2r::Client<Trigger>,
     aim_start: r2r::Client<Trigger>,
     aim_cancel: r2r::Client<Trigger>,
+    aim_params: r2r::Client<r2r::rcl_interfaces::srv::SetParameters::Service>,
     cp_stop: r2r::Client<Trigger>,
     cp_start: r2r::Client<Trigger>,
     map_reset: r2r::Client<Trigger>,
@@ -637,6 +640,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             clear: node.create_client::<Trigger>(&pc.patrol.clear, svc.clone())?,
             aim_start: node.create_client::<Trigger>(&format!("{aim}/start"), svc.clone())?,
             aim_cancel: node.create_client::<Trigger>(&format!("{aim}/cancel"), svc.clone())?,
+            aim_params: node.create_client::<r2r::rcl_interfaces::srv::SetParameters::Service>(&format!("{aim}/set_parameters"), svc.clone())?,
             cp_stop: node.create_client::<Trigger>(&pc.patrol.stop, svc.clone())?,
             cp_start: node.create_client::<Trigger>(&pc.patrol.start, svc.clone())?,
             map_reset: node.create_client::<Trigger>(&pc.map_reset.reset, svc.clone())?,
@@ -929,6 +933,22 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                     request(&sp, &cl.aim_cancel, &r2r::std_srvs::srv::Trigger::Request {}, &scene, |sc, r| match r {
                         Ok(r) => sc.launcher.message = format!("취소: {}", r.message),
                         Err(e) => sc.launcher.error = format!("취소 요청 실패: {e} — 로봇 정지를 직접 확인"),
+                    });
+                }
+                Cmd::AimBias(v) => {
+                    scene.lock().unwrap().launcher.error.clear();
+                    let mut req = r2r::rcl_interfaces::srv::SetParameters::Request::default();
+                    let mut p = r2r::rcl_interfaces::msg::Parameter::default();
+                    p.name = "aim_yaw_bias_deg".into();
+                    p.value.type_ = 3; // rcl_interfaces/ParameterType PARAMETER_DOUBLE
+                    p.value.double_value = v;
+                    req.parameters.push(p);
+                    request(&sp, &cl.aim_params, &req, &scene, move |sc, r| match r {
+                        Ok(r) if r.results.first().map_or(false, |x| x.successful) => {
+                            sc.launcher.message = format!("보정 각 {v:+.1}° 적용 — 다음 조준부터 (끄고 다시 띄우면 설정 파일 값)")
+                        }
+                        Ok(r) => sc.launcher.error = format!("보정 각 거절: {}", r.results.first().map(|x| x.reason.clone()).unwrap_or_default()),
+                        Err(e) => sc.launcher.error = format!("보정 각 요청 실패: {e}"),
                     });
                 }
                 Cmd::PublishPoint(p) => {

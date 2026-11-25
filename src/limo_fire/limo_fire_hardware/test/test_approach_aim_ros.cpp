@@ -484,6 +484,26 @@ TEST_F(AimRos, AimYawBiasTurnsAxisOppositeToCurve) {
   EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
 }
 
+// 보정 각을 실행 중에 바꿈(운용 화면 "적용"): 다음 조준부터 반영, 범위 밖·조준 중에는 거절
+TEST_F(AimRos, AimYawBiasCanBeChangedWhileRunning) {
+  aim_params = {"motion_enabled:=true"};
+  start_fixture();
+  auto pc = std::make_shared<rclcpp::AsyncParametersClient>(probe_, "/launcher/approach_aim");
+  ASSERT_TRUE(pc->wait_for_service(5s));
+  auto set = [&](double v) {
+    auto f = pc->set_parameters({rclcpp::Parameter("aim_yaw_bias_deg", v)});
+    if (f.wait_for(3s) != std::future_status::ready) return rcl_interfaces::msg::SetParametersResult();
+    return f.get().at(0);
+  };
+  EXPECT_FALSE(set(25.0).successful);
+  const auto ok = set(2.0);
+  ASSERT_TRUE(ok.successful) << ok.reason;
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_FALSE(set(1.0).successful);   // 조준 중
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
+}
+
 // 이동 한도: 후보까지 0.8 m 인데 한도 0.6 m 면 Nav2 목표를 보내지 않고 까닭을 알린다
 TEST_F(AimRos, TravelLimitRefusesFarSpot) {
   aim_params = {"motion_enabled:=true", "max_travel_m:=0.6"};

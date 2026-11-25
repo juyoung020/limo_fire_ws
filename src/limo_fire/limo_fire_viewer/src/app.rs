@@ -61,6 +61,8 @@ pub struct App {
     right_h: f32,
     right_top: f32,
     browser_open: bool,
+    /// 발사 기록 칸에서 고치는 중인 보정 각 (None = 조준 노드가 쓰는 값을 따라감)
+    bias_edit: Option<f64>,
     left_open: bool,
     toast: Option<(String, Instant)>,
     cpu: (u64, Instant, f32),
@@ -92,6 +94,7 @@ impl App {
             right_h: 600.0,
             right_top: 0.0,
             browser_open: false,
+            bias_edit: None,
             left_open: true,
             toast: None,
             cpu: (0, Instant::now(), 0.0),
@@ -927,8 +930,47 @@ impl App {
     }
 
     /// 발사 기록 + 결과 넣기 + 보정 각 추천 (~/launcher_shots/shots.jsonl, shot_*.png)
+    /// 보정 각 바꾸기: 값(또는 추천값)을 골라 "적용" → 조준 노드 aim_yaw_bias_deg (다음 조준부터, 조준 중엔 거절)
+    fn bias_row(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
+        let now = l.metrics.as_ref().map(|(_, m)| m.aim_yaw_bias_deg);
+        let suggest = crate::shots::suggest(&l.shots).map(|x| x.0);
+        let mut v = self.bias_edit.or(now).unwrap_or(0.0);
+        let (mut edited, mut apply) = (false, false);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("보정 각").font(font(12.0, true)));
+            if ui.add(egui::DragValue::new(&mut v).clamp_range(-10.0..=10.0).speed(0.05).fixed_decimals(1).suffix("°")).changed() {
+                edited = true;
+            }
+            if let Some(s) = suggest {
+                if small_btn(ui, &format!("추천 {s:+.1}° 넣기"), true).tap(ui) {
+                    v = (s * 10.0).round() / 10.0;
+                    edited = true;
+                }
+            }
+            if small_btn(ui, "적용", now.is_some()).tap(ui) {
+                apply = true;
+            }
+        });
+        if edited {
+            self.bias_edit = Some(v);
+        }
+        if apply {
+            let _ = self.tx.send(Cmd::AimBias(v));
+            self.bias_edit = None;
+        }
+        ui.label(
+            RichText::new(match now {
+                Some(b) => format!("지금 조준 노드 {b:+.1}° · 적용은 다음 조준부터 · 끄고 다시 띄우면 설정 파일 값 — 맞으면 설정 파일에도 넣을 것"),
+                None => "조준 노드 소식 없음 — 적용 못 함".into(),
+            })
+            .font(font(12.0, false))
+            .color(theme::MUTED),
+        );
+    }
+
     fn shot_log(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
         Self::title(ui, "발사 기록");
+        self.bias_row(ui, l);
         if l.shots.is_empty() {
             ui.label(RichText::new(format!("이 화면을 켠 뒤 쏜 발이 없음. 쏘면 그때 거리·좌우·영상이 남고 결과를 넣을 수 있음 ({})", crate::shots::dir().display())).font(font(12.0, false)).color(theme::MUTED));
             return;
