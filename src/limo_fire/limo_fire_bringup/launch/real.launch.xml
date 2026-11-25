@@ -12,7 +12,7 @@
      주행을 내는 것(순찰 · 탐사 · 조준 · 여기로 가기)은 한 번에 하나 — 뷰어가 하나를 켜면 나머지를 멈춘다 (탐사는 Nav2 없이 /cmd_vel 을 바로 냄).
      순찰을 탐사 스택(우리 회피)으로: nav_action:=/explore/navigate_to_pose. 기본은 Nav2
      발사대 조준은 기본으로 미리보기만(aim_motion:=false — 다가갈 자리·거리·좌우만 계산). 다가가 맞추려면 aim_motion:=true aim_drive_verified:=true
-     (주행 모드 확인 — limo_fire_hardware README), 실측 장착값은 aim_config:=<복사해 고친 approach_aim.yaml>. 공은 이 launch 로는 안 나간다(자동 발사 끔 — 발사대 터미널)
+     (주행 모드 확인 — limo_fire_hardware README), 실측 장착값은 aim_config:=<복사해 고친 approach_aim.yaml>. 공은 기본으로 안 나간다(자동 발사 끔 — 발사대 터미널). aim_auto_fire:=true 면 조준 뒤 한 발 — 임무 BT 발사대 모드는 이것까지 켜야 쏜다
      대시보드 limo_base 나 robot.launch.xml 을 따로 켜 두었으면 robot:=false (섀시 포트는 드라이버 하나만) -->
 <launch>
   <arg name="robot" default="true" description="센서·섀시·EKF (robot.launch.xml). 따로 켜 두었으면 false"/>
@@ -31,6 +31,7 @@
   <arg name="aim" default="true" description="발사대 조준 노드(/launcher/approach_aim) + 불 관측 전달(/fire_observation_bridge) — 뷰어 발사 칸"/>
   <arg name="aim_config" default="$(find-pkg-share limo_fire_hardware)/config/approach_aim.yaml" description="조준 설정 (실측 장착값은 복사해 고친 판을 줌)"/>
   <arg name="aim_motion" default="false" description="true: 조준 시작이 Nav2·제자리 회전으로 실제로 다가가 맞춤. false(기본): 자리·거리·좌우 미리보기만"/>
+  <arg name="aim_auto_fire" default="false" description="true: 조준이 끝나면 장전+발사 한 번(aim_motion:=true 필요). 임무 BT(bt:=true)의 발사대 모드는 이게 켜져 있어야 쏜다 — 끄면 aim_ready 로 실패"/>
   <arg name="aim_drive_verified" default="false" description="/limo_status.motion_mode 0·2(차동·메카넘)를 확인했을 때만 true — 아니면 조준 노드가 움직임을 거절"/>
   <arg name="camera_pitch" default="0.1250" description="깊이 카메라 숙임 (rad, robot.launch.xml 과 같은 기본값). depth_obstacles 바닥 점검이 0.5° 넘게 다르다고 하면 그 값으로"/>
   <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
@@ -102,7 +103,7 @@
     <include file="$(find-pkg-share limo_fire_hardware)/launch/approach_aim.launch.xml">
       <arg name="config" value="$(var aim_config)"/>
       <arg name="motion_enabled" value="$(var aim_motion)"/>
-      <arg name="auto_fire_enabled" value="false"/>
+      <arg name="auto_fire_enabled" value="$(var aim_auto_fire)"/>
       <arg name="yaw_rate_drive_mode_verified" value="$(var aim_drive_verified)"/>
     </include>
   </group>

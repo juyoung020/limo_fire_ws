@@ -33,6 +33,7 @@ add_library(${PROJECT_NAME}_nodes SHARED
   src/motion_nodes.cpp
   src/mission_nodes.cpp
   src/hardware_nodes.cpp
+  src/launcher_nodes.cpp
   src/status_overlay.cpp
 )
 target_include_directories(${PROJECT_NAME}_nodes PUBLIC
@@ -55,6 +56,14 @@ target_link_libraries(click_patrol yaml-cpp)
 ament_target_dependencies(click_patrol geometry_msgs nav_msgs nav2_msgs rclcpp rclcpp_action std_srvs visualization_msgs)
 
 install(TARGETS mission click_patrol RUNTIME DESTINATION lib/${PROJECT_NAME})
+
+if(BUILD_TESTING)
+  find_package(ament_cmake_gtest REQUIRED)
+  # 발사대 노드를 가짜 조준 노드로 (임무 트리 XML 은 mission 을 띄워 "임무 시작" 이 나오는지로 봄)
+  ament_add_gtest(test_launcher_nodes test/test_launcher_nodes.cpp TIMEOUT 120)
+  target_link_libraries(test_launcher_nodes ${PROJECT_NAME}_nodes)
+  ament_target_dependencies(test_launcher_nodes behaviortree_cpp rclcpp std_msgs std_srvs)
+endif()
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY behavior_trees config launch DESTINATION share/${PROJECT_NAME})
 

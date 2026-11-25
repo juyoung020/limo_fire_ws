@@ -14,6 +14,7 @@ void register_condition_nodes(BT::BehaviorTreeFactory & factory, const std::shar
 void register_motion_nodes(BT::BehaviorTreeFactory & factory, const std::shared_ptr<RosContext> & ctx);
 void register_mission_nodes(BT::BehaviorTreeFactory & factory, const std::shared_ptr<RosContext> & ctx);
 void register_hardware_nodes(BT::BehaviorTreeFactory & factory, const std::shared_ptr<RosContext> & ctx);
+void register_launcher_nodes(BT::BehaviorTreeFactory & factory, const std::shared_ptr<RosContext> & ctx);
 
 inline void register_all_nodes(BT::BehaviorTreeFactory & factory, const std::shared_ptr<RosContext> & ctx)
 {
@@ -21,6 +22,7 @@ inline void register_all_nodes(BT::BehaviorTreeFactory & factory, const std::sha
   register_motion_nodes(factory, ctx);
   register_mission_nodes(factory, ctx);
   register_hardware_nodes(factory, ctx);
+  register_launcher_nodes(factory, ctx);
 }
 
 // 포트 값 꺼내기: 없으면 BT::RuntimeError (트리 XML 잘못 = 개발자 실수라 바로 드러나게)

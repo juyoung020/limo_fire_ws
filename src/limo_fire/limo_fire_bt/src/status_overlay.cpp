@@ -22,7 +22,7 @@ const std::map<std::string, std::string> kStageNames{
   {"AdvancedModes", "고급 모드"},
   {"SelectAdvancedMode", "고급 모드 고르기"},
   {"SmokeMode", "연기 모드 (대피 안내·훑기)"},
-  {"WaterMode", "물 모드 (조준·분사)"},
+  {"LauncherMode", "발사대 모드 (다가가 조준·한 발)"},
   {"FrontierMode", "탐사 모드 (요구조자 수색)"},
   {"BasicFallback", "베이직 복귀 (안전거리 감시)"},
 };
@@ -32,7 +32,7 @@ struct ModeStyle {const char * ko; const char * color;};
 ModeStyle mode_style(const std::string & m)
 {
   if (m == "SMOKE") {return {"연기", "#b0b4bc"};}
-  if (m == "WATER") {return {"물", "#4aa3ff"};}
+  if (m == "LAUNCHER") {return {"발사", "#ff8c42"};}
   if (m == "FRONTIER") {return {"탐사", "#c08cff"};}
   return {"베이직", "#5fd38d"};
 }

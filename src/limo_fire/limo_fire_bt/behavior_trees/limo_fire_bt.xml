@@ -42,7 +42,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence name="Boot">
       <Script name="InitBlackboard"
-              code="incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; water_failed:=false; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
+              code="incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
       <!-- 순찰점 파일은 mission 노드 설정 patrol_file (블랙보드 patrol_file) -->
       <LoadPatrolRoute file="{patrol_file}" route="{patrol_route}"/>
       <SubTree ID="CheckDepthAlignment" _autoremap="true"/>
@@ -218,7 +218,7 @@
         <Sequence name="NewIncident">
           <CreateIncident incident="{incident_id}" location="{fire_location}"/>
           <Script name="ResetIncidentFlags"
-                  code="fail_history:=''; reported_119:=false; water_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
+                  code="fail_history:=''; reported_119:=false; launcher_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
         </Sequence>
       </Fallback>
       <MarkIncidentHandled incident="{incident_id}"/>
@@ -260,9 +260,9 @@
   <BehaviorTree ID="AdvancedModes">
     <Sequence>
       <SubTree ID="SelectAdvancedMode" _autoremap="true"/>
-      <Switch3 variable="{active_mode}" case_1="SMOKE" case_2="WATER" case_3="FRONTIER">
+      <Switch3 variable="{active_mode}" case_1="SMOKE" case_2="LAUNCHER" case_3="FRONTIER">
         <SubTree ID="SmokeMode" _autoremap="true"/>
-        <SubTree ID="WaterMode" _autoremap="true"/>
+        <SubTree ID="LauncherMode" _autoremap="true"/>
         <SubTree ID="FrontierMode" _autoremap="true"/>
         <AlwaysFailure/>
       </Switch3>
@@ -282,18 +282,17 @@
         <IsTopicAlive topic="/ultrasonic/front_left" min_hz="5" window_s="1.0"/>
         <Script code="active_mode:='SMOKE'"/>
       </Sequence>
-      <!-- 우선순위 2: 작은 불 진압. 펌프 서비스와 노즐 서보 상태가 있어야 한다 -->
-      <Sequence name="WaterEntry">
+      <!-- 우선순위 2: 작은 불 진압 = 탁구공 발사대. 조준 노드(/launcher/approach_aim)가 떠 있어야 한다 -->
+      <Sequence name="LauncherEntry">
         <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
                         objects_topic="/perception/objects" use_depth="{depth_aligned}"
                         location="{fire_location}" measured="{location_measured}" size="{fire_size}"/>
         <IsSmallFire size="{fire_size}" max_size="0.3"/>
         <!-- 깊이가 정렬돼야 불 위치(조준점)를 믿을 수 있다 -->
         <ScriptCondition code="depth_aligned == true"/>
-        <ScriptCondition code="water_failed == false"/>
-        <IsServiceAvailable service="/pump/set"/>
-        <IsTopicAlive topic="/joint_states" min_hz="5" window_s="1.0"/>
-        <Script code="active_mode:='WATER'"/>
+        <ScriptCondition code="launcher_failed == false"/>
+        <IsServiceAvailable service="/launcher/approach_aim/start"/>
+        <Script code="active_mode:='LAUNCHER'"/>
       </Sequence>
       <!-- 우선순위 3: 미지 영역 / 요구조자 탐색. 카메라(person) 만으로도 가능 -->
       <Sequence name="FrontierEntry">
@@ -309,43 +308,49 @@
   </BehaviorTree>
 
   <!-- ================================================================ -->
-  <!-- 물 발사 모드. 실패 조건: PUMP_ERROR / SPRAY_RETRY_EXCEEDED / FIRE_NOT_SUPPRESSED -->
-  <!-- 진압 확인: 열화상이 있으면 온도 하강, 없으면 YOLO 로 fire 가 hold_s 동안 안 보이는지 -->
+  <!-- 발사대 모드 (작은 불 = 불꽃 과녁). 실패 조건: RELOAD_TIMEOUT / AIM_<조준 끝 상태> / FIRE_NOT_SUPPRESSED -->
+  <!-- 순찰은 BasicPatrol 끝 StopRobot 에서 이미 멈췄다. 조준 노드(limo_fire_hardware approach_aim, /launcher/approach_aim)가
+       다가갈 자리를 골라 가고, 회전축–표적 거리·좌우를 맞춘 뒤 auto_fire_enabled 면 장전+발사 한 번(/launcher/launch SHOT).
+       실물: real.launch bt:=true aim_motion:=true aim_drive_verified:=true aim_auto_fire:=true (자동 발사를 안 켜면 aim_ready 로 실패).
+       공은 사람이 넣는다: 부팅 때는 넣어 둔 것으로 보고(launcher_loaded=true), 쏘면 false — 다음 발 전에
+       /launcher/reloaded(std_msgs/Empty)를 기다린다. 조준만 실패하면(자리 없음 등) 공은 그대로라 바로 다시 조준.
+       맞혔는지: 과녁이 넘어지면 불이 안 보인다 → IsFireGone. 끝나면 MainTree 가 순찰로 돌아가 다음 순찰점으로 가고,
+       같은 자리 불은 IsKnownHazard 로 300 s 동안 다시 멈추지 않는다 -->
   <!-- ================================================================ -->
-  <BehaviorTree ID="WaterMode">
-    <Fallback name="WaterMode_OrFail">
-      <Sequence name="WaterMode_Body">
-        <ReactiveSequence name="SprayWithPumpMonitor">
-          <IsServiceAvailable service="/pump/set" _onFailure="fail_reason:='PUMP_ERROR'"/>
-          <RetryUntilSuccessful num_attempts="3" _onFailure="fail_reason:='SPRAY_RETRY_EXCEEDED'">
-            <Sequence name="AimAndSpray">
-              <!-- 불 위치(map) -> 노즐 frame 으로 TF 변환해 서보 각도 계산, /joint_states 로 도달 확인 -->
-              <AimNozzle target="{fire_location}" joint_states_topic="/joint_states" nozzle_frame="nozzle_link"/>
-              <SprayWater pump_service="/pump/set" duration_ms="3000"/>
-            </Sequence>
-          </RetryUntilSuccessful>
-        </ReactiveSequence>
-        <Sleep msec="5000"/>
-        <Fallback name="VerifySuppressed" _onFailure="fail_reason:='FIRE_NOT_SUPPRESSED'">
-          <Sequence>
-            <IsTopicAlive topic="/thermal/image_raw" min_hz="2" window_s="2.0"/>
-            <IsTemperatureDropped target="{fire_location}" thermal_topic="/thermal/image_raw" min_drop_c="10"/>
+  <BehaviorTree ID="LauncherMode">
+    <Fallback name="LauncherMode_OrFail">
+      <Sequence name="LauncherMode_Body">
+        <RetryUntilSuccessful num_attempts="3">
+          <Sequence name="ReloadAimShootCheck">
+            <Fallback name="BallLoaded">
+              <ScriptCondition code="launcher_loaded == true"/>
+              <Sequence name="WaitForBall">
+                <ForceSuccess>
+                  <NotifyAdmin event="LAUNCHER_RELOAD_NEEDED" incident="{incident_id}" location="{fire_location}"/>
+                </ForceSuccess>
+                <WaitForReload topic="/launcher/reloaded" timeout_s="90" _onFailure="fail_reason:='RELOAD_TIMEOUT'"/>
+                <Script code="launcher_loaded:=true"/>
+              </Sequence>
+            </Fallback>
+            <ApproachAimAndShoot aim_node="/launcher/approach_aim" timeout_s="180" ball_loaded="{launcher_loaded}"
+                                 result="{aim_result}" reason="{aim_reason}"
+                                 _onFailure="fail_reason:='AIM_' .. aim_result"/>
+            <!-- 과녁이 넘어지는 시간 + IsFireGone 의 hold_s -->
+            <Sleep msec="6000"/>
+            <IsFireGone detections_topic="/perception/detections" target="{fire_location}"
+                        min_score="0.35" hold_s="5.0" _onFailure="fail_reason:='FIRE_NOT_SUPPRESSED'"/>
           </Sequence>
-          <IsFireGone detections_topic="/perception/detections" target="{fire_location}"
-                      min_score="0.35" hold_s="5.0"/>
-        </Fallback>
+        </RetryUntilSuccessful>
         <ForceSuccess>
           <NotifyAdmin event="FIRE_SUPPRESSED" incident="{incident_id}" location="{fire_location}"/>
         </ForceSuccess>
       </Sequence>
-      <Sequence name="WaterMode_OnFailure">
-        <StopPump pump_service="/pump/set"/>
-        <Script code="water_failed:=true; failed_mode:='WATER'; fail_history:=fail_history .. 'WATER:' .. fail_reason .. ' '"/>
+      <Sequence name="LauncherMode_OnFailure">
+        <Script code="launcher_failed:=true; failed_mode:='LAUNCHER'; fail_history:=fail_history .. 'LAUNCHER:' .. fail_reason .. ' '"/>
         <AlwaysFailure/>
       </Sequence>
     </Fallback>
   </BehaviorTree>
-
   <!-- ================================================================ -->
   <!-- 연기 모드. 실패 조건: ULTRASONIC_FAULT / SPEAKER_FAULT / NAVIGATION_FAILED -->
   <!-- 연기 속에서는 라이다·카메라가 끊기는 것이 전제라(smoke_mode_plan.md) /scan 생존은 검사하지 않는다. -->
