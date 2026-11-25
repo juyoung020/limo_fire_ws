@@ -4,6 +4,8 @@
 //  - 감: LowCmd{목표 칸, follow 1}. 목표에서 arrive_m 안이면 닿음 → 바라보기: LowCmd{−1, 1, face = 바라볼 칸} (아래층 hier_path.h path_idle_w 가 돎),
 //    남은 각 < face_tol 이거나 face_timeout_s 넘으면 kArrived. 바라보기를 안 하면 바로 kArrived.
 //  - 실패 (kFailed): stall_s 동안 목표에 stall_m 더 못 다가감 (막힘 · 돌기만 함) · 경로 없음이 nopath_s 이어짐. 뒤로 물러나지 않음.
+//    경로 없음 시계는 경로가 생겨야만 0 으로 — 목표 칸 없이 쉬는 걸음(아래층이 포기한 뒤 다시 짜기 · 목표 쪽 바라보기, hold = true)은 세지도 되돌리지도 않음
+//    (2026-11-26: 아래층이 4 s 마다 포기하고 노드가 다시 짜는 사이 시계가 늘 0 으로 돌아가, 경로 없는 목표에서 서서 15 s(진척 없음)를 기다렸음 — goto_check)
 #pragma once
 #include <algorithm>
 #include <cmath>
@@ -39,7 +41,7 @@ class Goto {
   void start(float gx, float gy, bool face, float fx, float fy, double t) {
     on_ = true; facing_ = false;
     gx_ = gx; gy_ = gy; face_ = face; fx_ = fx; fy_ = fy;
-    best_ = 1e9f; t_best_ = t; t_nopath_ = -1;
+    best_ = 1e9f; t_best_ = t; t_nopath_ = -1; nopath_acc_ = 0.0;
     band_ = false; band_best_ = 1e9f; t_band_ = t;
   }
   void cancel() { on_ = false; facing_ = false; }
@@ -48,12 +50,14 @@ class Goto {
   float gx() const { return gx_; }
   float gy() const { return gy_; }
   const char* why() const { return why_; }
+  // 경로 없음으로 센 시간 (s — 진행 알림)
+  double nopath_for(double t) const { return t_nopath_ >= 0 ? t - t_nopath_ : nopath_acc_; }
   // no_path: 아래층이 목표 칸은 받았는데 경로 점이 0 (못 짬) · at_end: 아래층 경로 끝에 닿음 (계획기가 고른 마지막 점 — path_end() )
-  Ev step(double t, float rx, float ry, float rth, bool no_path, bool at_end = false) {
+  Ev step(double t, float rx, float ry, float rth, bool no_path, bool at_end = false, bool hold = false) {
     if (!on_) return kNone;
     if (facing_) {
       const float err = std::remainder(std::atan2(fy_ - ry, fx_ - rx) - rth, 6.2831853f);
-      if (std::fabs(err) < p_.face_tol || t - t_face_ > p_.face_timeout_s) { on_ = facing_ = false; why_ = "arrived"; return kArrived; }
+      if (std::fabs(err) < p_.face_tol || t - t_face_ > p_.face_timeout_s) { on_ = facing_ = false; why_ = "도착"; return kArrived; }
       return kNone;
     }
     const float d = std::hypot(gx_ - rx, gy_ - ry);
@@ -63,17 +67,22 @@ class Goto {
       if (!(d <= p_.reach_m || at_end || t - t_band_ > p_.band_s)) return kNone;
     }
     if (band_ || d <= p_.arrive_m || (at_end && d <= p_.arrive_far_m)) {
-      if (!face_) { on_ = false; why_ = "arrived"; return kArrived; }
+      if (!face_) { on_ = false; why_ = "도착"; return kArrived; }
       facing_ = true;
       t_face_ = t;
       return kNone;
     }
     if (d < best_ - p_.stall_m) { best_ = d; t_best_ = t; }
-    if (t - t_best_ > p_.stall_s) { on_ = false; why_ = "no progress"; return kFailed; }
+    if (t - t_best_ > p_.stall_s) { on_ = false; why_ = "목표에 더 못 다가감"; return kFailed; }
     if (no_path) {
-      if (t_nopath_ < 0) t_nopath_ = t;
-      if (t - t_nopath_ > p_.nopath_s) { on_ = false; why_ = "no path"; return kFailed; }
-    } else t_nopath_ = -1;
+      if (t_nopath_ < 0) t_nopath_ = t - nopath_acc_;   // 쉬기 전까지 쌓인 몫을 이어 셈
+      if (t - t_nopath_ > p_.nopath_s) { on_ = false; why_ = "지도에서 목표까지 경로 없음"; return kFailed; }
+    } else if (hold) {
+      if (t_nopath_ >= 0) { nopath_acc_ = t - t_nopath_; t_nopath_ = -1; }   // 쉬는 동안: 쌓인 몫은 남김
+    } else {
+      t_nopath_ = -1;
+      nopath_acc_ = 0.0;
+    }
     return kNone;
   }
   // 아래층 명령 (cell(x, y) = 탐사 지도 칸, 창 밖 −1)
@@ -90,7 +99,7 @@ class Goto {
   Params p_;
   bool on_ = false, facing_ = false, face_ = false;
   float gx_ = 0, gy_ = 0, fx_ = 0, fy_ = 0, best_ = 1e9f, band_best_ = 1e9f;
-  double t_best_ = 0, t_nopath_ = -1, t_face_ = 0, t_band_ = 0;
+  double t_best_ = 0, t_nopath_ = -1, t_face_ = 0, t_band_ = 0, nopath_acc_ = 0.0;
   bool band_ = false;
   const char* why_ = "";
 };

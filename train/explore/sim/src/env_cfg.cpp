@@ -137,6 +137,16 @@ EnvHostCfg load_env_cfg(const std::string& path) {
     c.path_cs_gain = ap["cost_scaling_gain"].as<float>();
     c.path_r_mid = ap["weight_mid_dist"].as<float>();
     if (const char* g = std::getenv("SIM_WEIGHT_MID")) c.path_r_mid = std::stof(g);   // 앞뒤 비교
+    // 곧은 구간 (hier_path.h path_simplify): 절이 없으면 끔 (옛 규칙)
+    c.path_seg_far = c.path_seg_max = c.path_seg_w = 0;
+    if (const YAML::Node sg = ap["straight"]) {
+      if (sg["enabled"].as<bool>()) {
+        c.path_seg_far = 1;
+        c.path_seg_max = (int)std::lround(sg["max_segment"].as<float>() / c.res);
+        c.path_seg_w = sg["max_weight"].as<int>();
+        if (c.path_seg_max < 2 || c.path_seg_w < 1 || c.path_seg_w > 3) throw std::runtime_error(path + ": action.path.straight (max_segment ≥ 2 칸, max_weight 1 ~ 3)");
+      }
+    }
     c.path_backup_v = ap["backup_speed"].as<float>();
     c.path_fp_pad += ap["extra_padding"].as<float>();   // nav2 footprint_padding 위에 더 (잠정)
     // 사람·움직이는 장애물 피하기 (hier_path.h "지금 스캔"): 지금 스캔 막힘 · collision_monitor approach. SIM_HIER_AVOID=0 이면 둘 다 끔 (앞뒤 비교)

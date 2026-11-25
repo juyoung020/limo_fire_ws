@@ -281,6 +281,16 @@ class ExplorerNode : public rclcpp::Node {
       np.reach_m = (float)declare_parameter<double>("nav_reach_m", 0.05);
       nav_ = tsk::Goto(np);
       nav_face_ = declare_parameter<bool>("nav_face_goal", true);
+      // 곧은 구간 (2026-11-26 — 사용자: 실물은 돌 때 바퀴가 헛돌아 "직진 → 꺾기 → 직진" 이 빠름, hier_path.h path_simplify): 주행 목표 동안 웨이포인트 구간마다
+      // 직선으로 닿는 가장 먼 경로 칸까지 (구간 상한 nav_straight_m, 0 = env.yaml action.path.straight 그대로) · 직선이 지나도 되는 무게 하한 nav_straight_weight
+      nav_straight_m_ = declare_parameter<double>("nav_straight_m", 0.0);
+      nav_straight_w_ = (int)declare_parameter<int>("nav_straight_weight", 1);
+      // 주행 목표 동안 경로 따라가기 궤적이 제자리에서 도는 방향 차 (rad, 0 = env.yaml local_planner.track.rotate_angle 그대로)
+      nav_rotate_rad_ = declare_parameter<double>("nav_rotate_angle", 0.0);
+      // "○○ 로 가" 를 같은 물체로 다시 받았을 때 설 자리가 지금 목표에서 이 안이면 그대로 감 (m)
+      rule_same_m_ = declare_parameter<double>("goal_same_m", 0.3);
+      // 목표가 탐사 지도 창(env.yaml size × 칸) 가장자리에서 이만큼 안쪽에 없으면 로봇과 목표 가운데로 창을 옮겨 새 판 (둘 다 들어갈 때만, 아니면 못 감 까닭)
+      nav_win_margin_m_ = declare_parameter<double>("nav_window_margin_m", 1.0);
       nav_dump_dir_ = declare_parameter<std::string>("nav_dump_dir", "");   // 진단: 못 간 목표마다 둘레 로봇 지도 PGM (비면 안 씀)
       nav_prime_ = declare_parameter<bool>("nav_prime_map", true);
       // 저장 지도 벽 둘레 이 거리(m) 안의 깊이 카메라 층 표시는 지움 — 벽은 라이다·저장 지도가 알고, 깊이 표시는 자세 흔들림(AMCL 수 cm)만큼 문틈으로 번져
@@ -382,7 +392,7 @@ class ExplorerNode : public rclcpp::Node {
       if (!nav_name.empty())
         nav_srv_ = rclcpp_action::create_server<Nav>(
             this, nav_name, [this](const rclcpp_action::GoalUUID&, std::shared_ptr<const Nav::Goal> g) { return on_nav_goal(*g); },
-            [](const std::shared_ptr<NavGH>) { return rclcpp_action::CancelResponse::ACCEPT; },
+            [this](const std::shared_ptr<NavGH> gh) { return on_nav_cancel(gh); },
             [this](const std::shared_ptr<NavGH> gh) { on_nav_accepted(gh); });
       if (!nav_name.empty()) self_nav_ = rclcpp_action::create_client<Nav>(this, nav_name);   // "○○ 로 가"(rule_goto)가 자기 서버에 목표를 냄
     }
@@ -456,9 +466,22 @@ class ExplorerNode : public rclcpp::Node {
     }
     return rclcpp_action::GoalResponse::ACCEPT_AND_EXECUTE;
   }
+  // 취소 요청: 운용 화면 "물체로 가기"(rule_goto) 목표는 이 노드가 낸 취소(빈 지시 · 새 지시)만 받음 — 다른 노드의 '모두 취소'(임무 BT 순찰 끝 StopRobot 이
+  // 순찰 액션 /explore/navigate_to_pose 에 cancel_all)가 운용 화면이 순찰을 끄며 막 낸 가기 목표를 지워 "눌렀는데 안 감"이 될 수 있었음. 가기를 멈추는 길은
+  // 빈 지시(/explore/goal "") · 탐사 끄기(/explore/enable false) · 리모컨이 따로 있음
+  rclcpp_action::CancelResponse on_nav_cancel(const std::shared_ptr<NavGH>& gh) {
+    if (nav_is_rule_ && gh == nav_gh_ && !rule_cancel_ok_) {
+      RCLCPP_WARN(get_logger(), "물체로 가기 목표의 다른 노드 취소 요청을 거절 (멈추려면 빈 지시 · 탐사 끄기)");
+      return rclcpp_action::CancelResponse::REJECT;
+    }
+    return rclcpp_action::CancelResponse::ACCEPT;
+  }
   void on_nav_accepted(const std::shared_ptr<NavGH>& gh) {
     if (nav_gh_) nav_result(false, "새 주행 목표가 들어옴");
     nav_gh_ = gh;
+    nav_is_rule_ = rule_stamp_set_ && gh->get_goal()->pose.header.stamp == rule_stamp_;   // "○○ 로 가" 가 낸 목표 (낸 시각 도장으로 가림)
+    rule_cancel_ok_ = false;
+    nav_recentered_ = false;
     nav_contacts_ = 0;
     nav_cphase_ = 0;
     nav_pending_ = true;   // 다음 장에서 (판이 없으면 그 장으로 판을 시작한 뒤) 지도 채우기 · 목표 칸
@@ -479,8 +502,12 @@ class ExplorerNode : public rclcpp::Node {
     static_mask_on_ = false;
     if (nav_prime_ && map_) {
       const auto& mi = map_->info;
+      // 빈 칸 = 설 자리(stand_spot)가 빈 칸으로 보는 값(< occupied_threshold)과 같게. 2026-11-26 까지 25 였음: Cartographer 가 몇 번만 본 먼 칸(26 ~ 49)이 모름으로 남아
+      // 설 자리(저장 지도 BFS)는 있는데 경로가 없었다 — 실물 1123 · 1124 녹화 끝 지도에서 시작점에서 닿는 넓이 59 → 80 · 60 → 71 m² (reports goto_object_1126.md).
+      // 막힘은 그대로 65 (nav2 map_server occupied_thresh) — 50 ~ 64 는 모름 (막힘으로 채우면 좁은 틈이 닫힘)
       const int n = env_->prime_map(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x,
-                                    (float)mi.origin.position.y, 65, 25, (int16_t)(mdp::kOccL + env_->cfg().l_hit), (int16_t)(2 * env_->cfg().l_miss));
+                                    (float)mi.origin.position.y, 65, stand_.occupied - 1, (int16_t)(mdp::kOccL + env_->cfg().l_hit),
+                                    (int16_t)(2 * env_->cfg().l_miss));
       if (n > 0) RCLCPP_INFO(get_logger(), "저장 지도(/map)로 모르는 칸 %d 개를 채움", n);
       env_->set_wall_ring(map_->data.data(), (int)mi.width, (int)mi.height, (float)mi.resolution, (float)mi.origin.position.x, (float)mi.origin.position.y, 65,
                           (float)nav_wall_ring_m_);
@@ -491,9 +518,29 @@ class ExplorerNode : public rclcpp::Node {
       RCLCPP_WARN(get_logger(), "/map 이 아직 없음 — 본 곳만으로 경로를 짬 (안 본 곳 목표는 못 갈 수 있음)");
     }
     const float gx = (float)q.position.x, gy = (float)q.position.y;
-    if (xy_cell(gx, gy) < 0) {
-      nav_end(false, "목표가 탐사 지도 창 밖");
-      return;
+    {   // 지도 창 (env.yaml size 칸 — 판 시작 자리 가운데): 목표가 가장자리 nav_window_margin_m 안쪽에 없으면 로봇 · 목표 가운데로 창을 옮겨 새 판 (지도는 /map 으로 다시 채움)
+      const RobotEnv::Window w = env_->window();
+      const double res = env_->cfg().res, m = nav_win_margin_m_, W = w.gw * res, H = w.gh * res;
+      const bool inside = gx - w.ox >= m && gy - w.oy >= m && w.ox + W - gx >= m && w.oy + H - gy >= m;
+      if (!inside) {
+        const sim::EnvState& e = env_->state();
+        const double rx = e.x + e.ex, ry = e.y + e.ey;
+        char b[200];
+        if (nav_recentered_ || std::fabs(gx - rx) > W - 2 * m || std::fabs(gy - ry) > H - 2 * m) {
+          std::snprintf(b, sizeof b, "목표가 로봇에서 %.1f m — 한 번에 짜는 지도 창(%.1f m, env.yaml size) 밖", std::hypot(gx - rx, gy - ry), W);
+          nav_end(false, b);
+          return;
+        }
+        nav_center_x_ = 0.5 * (gx + rx);
+        nav_center_y_ = 0.5 * (gy + ry);
+        nav_recentered_ = true;
+        started_ = false;      // 다음 장에서 그 창으로 새 판 (start_episode) → 다시 nav_begin
+        nav_pending_ = true;
+        std::snprintf(b, sizeof b, "지도 창을 로봇 · 목표 가운데 (%.1f, %.1f) 로 옮김", nav_center_x_, nav_center_y_);
+        RCLCPP_INFO(get_logger(), "주행 목표: %s", b);
+        goto_note(b);
+        return;
+      }
     }
     const double yaw = yaw_of(q.orientation);
     nav_.start(gx, gy, nav_face_, gx + (float)std::cos(yaw), gy + (float)std::sin(yaw), now().seconds());
@@ -508,6 +555,8 @@ class ExplorerNode : public rclcpp::Node {
     env_->set_people_escape(nav_ppl_escape_, (float)nav_ppl_esc_m_);
     env_->set_inside_anchor(nav_inside_anchor_);
     env_->set_turn_first(nav_turn_first_);
+    if (nav_straight_m_ > 0.0) env_->set_straight(true, (int)std::lround(nav_straight_m_ / env_->cfg().res), nav_straight_w_);
+    if (nav_rotate_rad_ > 0.0) env_->set_trk_rotate((float)nav_rotate_rad_);
     {
       const sim::LpCfg& L0 = hc_.cfg.lp;
       env_->set_lp_speed(nav_lp_w_v_ >= 0.0 ? (float)nav_lp_w_v_ : L0.w_v, nav_lp_w_clr_ >= 0.0 ? (float)nav_lp_w_clr_ : L0.w_clr,
@@ -550,6 +599,8 @@ class ExplorerNode : public rclcpp::Node {
     env_->set_people_escape(hc_.cfg.lp.ppl_escape != 0, hc_.cfg.lp.ppl_esc);
     env_->set_inside_anchor(hc_.cfg.lp.inside_anchor != 0);
     env_->set_turn_first(hc_.cfg.lp.turn_first != 0);
+    env_->set_straight(hc_.cfg.path_seg_far != 0, hc_.cfg.path_seg_max, hc_.cfg.path_seg_w);
+    env_->set_trk_rotate(hc_.cfg.lp_trk_rot);
     env_->set_track_mask(nullptr, 0, 0, 0.f, 0.f, 0.f, 0, 0, 0.f, false);
     env_->set_lp_speed(hc_.cfg.lp.w_v, hc_.cfg.lp.w_clr, hc_.cfg.lp.slow_dist);
     auto res = std::make_shared<Nav::Result>();
@@ -566,6 +617,7 @@ class ExplorerNode : public rclcpp::Node {
     RCLCPP_INFO(get_logger(), "주행 목표 %s (%.1f s) — %s", how, (now() - nav_t0_).seconds(), why.c_str());
     nav_last_why_ = why;
     nav_gh_.reset();
+    nav_is_rule_ = false;
     nav_pending_ = false;
     nav_.cancel();
     env_->set_cmd(sim::LowCmd{-1, 0});
@@ -754,7 +806,10 @@ class ExplorerNode : public rclcpp::Node {
   // 주행 목표와 같은 길(A* + 지역 계획기 · 도착 판정 · 못 감)이고 탐사가 꺼져 있거나 끝났어도 감. 빈 글 = 하던 가기 취소. 못 알아보면 "못 감: …" 을 알림
   void rule_goto(const std::string& text) {
     if (text.empty()) {
-      if (rule_gh_) self_nav_->async_cancel_goal(rule_gh_);
+      if (rule_gh_) {
+        rule_cancel_ok_ = true;   // 이 노드가 낸 취소 (on_nav_cancel 이 받음)
+        self_nav_->async_cancel_goal(rule_gh_);
+      }
       ++rule_seq_;   // 취소한 지시의 끝("멈춤: …")은 로그에만 — 마지막 글은 "지시 지움"
       say_goto("지시 지움");
       return;
@@ -785,12 +840,23 @@ class ExplorerNode : public rclcpp::Node {
     const auto spot = limo_fire_explore::stand_spot(map_->data.data(), (int)mi.width, (int)mi.height, mi.resolution, mi.origin.position.x, mi.origin.position.y,
                                                     robot->first, robot->second, o.x, o.y, stand_);
     if (!spot) { say_goto("못 감: " + o.id + " 둘레에 설 자리가 없음 (지도에서 이어진 빈 칸 없음)"); return; }
+    // 같은 물체로 이미 가는 중이면 다시 내지 않음 (다시 내면 앞 목표를 끝내고 새로 짜느라 한 번 섰다 감 — 화면에서 두 번 누른 것)
+    if (nav_gh_ && nav_is_rule_ && nav_.active() && rule_label_ == o.id && std::hypot(nav_.gx() - spot->first, nav_.gy() - spot->second) < rule_same_m_) {
+      char b[200];
+      std::snprintf(b, sizeof b, "가는 중: %s 앞 (%.2f, %.2f) — 이미 가는 중이라 그대로 감", o.id.c_str(), nav_.gx(), nav_.gy());
+      say_goto(b);
+      return;
+    }
     // 주행 목표 서버(on_nav_goal)가 거절할 까닭은 미리 그 까닭 그대로 알림 (거절 답에는 까닭이 없음)
     if (dry_run_) { say_goto("못 감: dry run (/cmd_vel 안 냄) — " + o.id); return; }
     if (require_rc_ && !rc_auto_now()) { say_goto("못 감: 리모컨이 오토(SWB 위)가 아님 — " + o.id + " · " + rc_info()); return; }
+    if (!self_nav_->action_server_is_ready()) { say_goto("못 감: 주행 목표 서버가 아직 준비 안 됨 (잠시 뒤 다시) — " + o.id); return; }   // 보내도 답이 안 와 '가는 중' 에 멈춰 있게 됨
     Nav::Goal g;
     g.pose.header.frame_id = map_frame_;
     g.pose.header.stamp = now();
+    rule_stamp_ = g.pose.header.stamp;   // on_nav_accepted 가 이 도장으로 "○○ 로 가" 목표를 가림
+    rule_stamp_set_ = true;
+    rule_label_ = o.id;
     g.pose.pose.position.x = spot->first;
     g.pose.pose.position.y = spot->second;
     const double yaw = std::atan2(o.y - spot->second, o.x - spot->first);   // 물체를 봄
@@ -925,12 +991,16 @@ class ExplorerNode : public rclcpp::Node {
                        (last_tf_t_.nanoseconds() == 0 || (t - last_tf_t_).seconds() > input_timeout_) ||
                        (odom_t_.nanoseconds() == 0 || (t - odom_t_).seconds() > input_timeout_);
     if (running() && stale) {
-      if (!stale_) RCLCPP_WARN(get_logger(), "입력 끊김 (라이다·TF·오도메트리 %.2f s 넘게) — 명령 0", input_timeout_);
+      if (!stale_) {
+        RCLCPP_WARN(get_logger(), "입력 끊김 (라이다·TF·오도메트리 %.2f s 넘게) — 명령 0", input_timeout_);
+        goto_note("라이다·TF·오도메트리가 안 와 멈춤 (돌아오면 이어 감)");   // 가기 중이면 화면에 서 있는 까닭
+      }
       stale_ = true;
       send_zero("입력 끊김");
     } else if (stale_ && !stale) {
       stale_ = false;
       RCLCPP_INFO(get_logger(), "입력 돌아옴");
+      goto_note("입력이 돌아와 이어 감");
     }
     if (!enabled_ && contact_t_ >= 0.0 && contact_resume_s_ > 0.0 && t.seconds() - contact_t_ >= contact_resume_s_ && !finished_ && (!require_rc_ || rc_auto_now())) {
       enabled_ = true;
@@ -1443,13 +1513,20 @@ class ExplorerNode : public rclcpp::Node {
     // 비우고 /map 으로만 채우면 앞 판이 '가까이서 봤는데 모름' 으로 닫아 둔 칸(유리 · 가구 밑 · 검은 물체)이 다시 프론티어가 되어 다 돈 집을 또 돌았음
     // (Webots limo_fire_world 2026-11-24: 닫힘 성공 뒤 다시 켜자 후보 4 개 · 넓이 16 m² — reports/explore_spin.md 4 절). 창 밖이면 예전처럼 새 창 + /map 채움
     bool keep = false;
-    if (rerun_ && rerun_keep_margin_ >= 0.0) {
+    if (rerun_ && rerun_keep_margin_ >= 0.0 && !(nav_recentered_ && nav_pending_)) {   // 주행 목표가 창을 옮기는 판은 이어 쓰지 않음
       const RobotEnv::Window w = env_->window();
       const double res = env_->cfg().res, mx = s.x - w.ox, my = s.y - w.oy;
       keep = mx >= rerun_keep_margin_ && my >= rerun_keep_margin_ && mx <= w.gw * res - rerun_keep_margin_ && my <= w.gh * res - rerun_keep_margin_;
       if (keep) env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, &w, true);
     }
-    if (!keep) env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min);
+    if (!keep && nav_recentered_ && nav_pending_) {   // 주행 목표가 창을 옮김 (nav_begin): 로봇 · 목표 가운데 창
+      const int sz = env_->cfg().size;
+      const float half = 0.5f * (float)sz * env_->cfg().res;
+      const RobotEnv::Window w{(float)nav_center_x_ - half, (float)nav_center_y_ - half, sz, sz};
+      env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min, &w);
+    } else if (!keep) {
+      env_->reset(s.x, s.y, s.th, p, -2.f * s.angle_min);
+    }
     // 걸음 수로 잰 표시는 판마다 0 부터 (RobotEnv::reset 이 걸음 수를 0 으로) — 안 되돌리면 앞 판 걸음 수만큼 계획 지도 발행 · 경로 미리 보기 · 다시 계획 차례가 꺼졌음
     // (8 차, 실물 bag 1103_M_drive3: 탐사가 56.6 s 에 끝나 다시 켠 뒤 79 s 까지 /explore/plan_map 이 안 나옴)
     viz_at_ = -1000000;
@@ -1535,10 +1612,12 @@ class ExplorerNode : public rclcpp::Node {
     if (nav_.active() && running()) {   // 주행 목표: 닿으면 목표 방향으로 돈 뒤 끝, 못 가면(막힘 · 경로 없음) 못 감
       const tsk::Ev ev = nav_.step(now().seconds(), e.x + e.ex, e.y + e.ey, e.th + e.eth, e.goal_cell >= 0 && e.p_n <= 0,
                                    tsk::path_end(e, world_.ox, world_.oy, env_->cfg().res,
-                                                 nav_.params().band_s > 0.f ? nav_.params().reach_m + 0.02f : env_->cfg().goal_tol));
+                                                 nav_.params().band_s > 0.f ? nav_.params().reach_m + 0.02f : env_->cfg().goal_tol),
+                                   e.goal_cell < 0 && e.p_n <= 0);   // 목표 칸 없이 쉼(아래층 포기 뒤 · 바라보기) — 경로 없음 시계를 되돌리지 않음
       const double tn = now().seconds();
       if (std::hypot(e.x - nav_ax_, e.y - nav_ay_) > nav_prog_m_) { nav_ax_ = e.x; nav_ay_ = e.y; nav_at_ = tn; }
       if (ev == tsk::kArrived) nav_end(true, "도착");
+      else if (ev == tsk::kFailed) nav_end(false, nav_.why());   // 한 번만 나오는 사건 — 아래 다시 짜기 가지보다 먼저 (같은 걸음에 겹치면 잃었음)
       else if (e.p_gaveup > nav_gave0_ && nav_retries_ >= nav_retry_max_) nav_end(false, "아래층이 막힘 복구(다시 계획 · 회전)를 다 쓰고 포기");
       else if (e.p_gaveup > nav_gave0_) {   // 아래층은 포기했지만 다시 짤 수가 남음 — 포기 목록을 비우고 다시
         env_->clear_gaveup();
@@ -1546,10 +1625,10 @@ class ExplorerNode : public rclcpp::Node {
         env_->force_replan();
         ++nav_retries_;
         RCLCPP_INFO(get_logger(), "주행 목표: 아래층 포기 — 다시 계획 (%d/%d)", nav_retries_, nav_retry_max_);
+        goto_note("길이 막혀 다시 계획 (" + std::to_string(nav_retries_) + "/" + std::to_string(nav_retry_max_) + ")");
       }
       else if (tn - nav_at_ > nav_prog_s_) nav_end(false, "진척 없음 (움직인 거리)");
       else if (nav_timeout_s_ > 0.0 && tn - nav_t0_.seconds() > nav_timeout_s_) nav_end(false, "시간 한도");
-      else if (ev == tsk::kFailed) nav_end(false, nav_.why());
     }
     if (nav_on) {
       // 아래층 결정이 끝나 쉬는데(경로 끝 · 막힘 신호) 목표에 못 닿았으면 다시 결정하게 함 — 탐사에서는 위층이 새 목표로 이 일을 함
@@ -1566,6 +1645,7 @@ class ExplorerNode : public rclcpp::Node {
             nav_look_until_ = e.step + (int)std::lround(nav_look_s_ / dt());
             ++nav_looks_;
             RCLCPP_INFO(get_logger(), "주행 목표: 경로 없음 %.1f s — 목표 쪽 바라보기 (%d/%d)", nav_stuck_replan_s_, nav_looks_, nav_look_max_);
+            goto_note("지도에서 경로를 못 찾아 목표 쪽을 봄 (" + std::to_string(nav_looks_) + "/" + std::to_string(nav_look_max_) + ")");
           } else {
             env_->force_replan();
             RCLCPP_INFO(get_logger(), "주행 목표: 막힘(아래층 분류 %d) %.1f s — 다시 계획", lk, nav_stuck_replan_s_);
@@ -1879,6 +1959,10 @@ class ExplorerNode : public rclcpp::Node {
     pub_goal_status_->publish(m);
     RCLCPP_INFO(get_logger(), "%s", s.c_str());
   }
+  // "○○ 로 가" 목표가 가는 동안 생긴 일 (다시 계획 · 바라보기 · 창 옮김) — "가는 중: 물체 — 일" 로 알려 화면에 서 있는 까닭이 보이게
+  void goto_note(const std::string& what) {
+    if (nav_is_rule_ && nav_gh_) say_goto("가는 중: " + rule_label_ + " — " + what);
+  }
   void publish_goal(int cell) {
     if (!debug_) return;
     visualization_msgs::msg::MarkerArray ma;
@@ -1957,6 +2041,12 @@ class ExplorerNode : public rclcpp::Node {
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr self_nav_;
   rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr rule_gh_;
   uint64_t rule_seq_ = 0;   // "○○ 로 가" 지시 번호 (가장 최근 지시의 답만 goal_status 에)
+  builtin_interfaces::msg::Time rule_stamp_;   // 마지막 "○○ 로 가" 목표의 도장 (on_nav_accepted 가 그 목표를 가림)
+  bool rule_stamp_set_ = false, nav_is_rule_ = false, rule_cancel_ok_ = false;
+  std::string rule_label_;   // 마지막 "○○ 로 가" 물체 이름
+  bool nav_recentered_ = false;
+  int nav_straight_w_ = 1;
+  double rule_same_m_ = 0.3, nav_straight_m_ = 0.0, nav_rotate_rad_ = 0.0, nav_win_margin_m_ = 1.0, nav_center_x_ = 0.0, nav_center_y_ = 0.0;
   bool debug_ = false;
   fu::Work fwork_;        // Ctl::decide 자리 (후보 모드에선 안 씀)
   double pitch_check_deg_ = 1.0, pitch_check_s_ = 5.0;   // 깊이 카메라 숙임 점검 (check_pitch)

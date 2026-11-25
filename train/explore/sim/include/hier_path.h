@@ -458,9 +458,13 @@ DEV bool path_los(int x0, int y0, int x1, int y1, int worst, const W& wfn) {
 }
 
 // 칸 경로 cells[0..n) (y · gw + x, 시작 → 목표) → 웨이포인트 wp[2i] = x, wp[2i+1] = y (시작 칸 포함, 목표 칸으로 끝). 반환 = 웨이포인트 수.
-// *trunc = 1 이면 max_wp 를 넘어 앞 부분만 담음(마지막 점 ≠ 목표)
+// *trunc = 1 이면 max_wp 를 넘어 앞 부분만 담음(마지막 점 ≠ 목표).
+// 곧은 구간 (2026-11-26, EnvCfg::path_seg_far · env.yaml action.path.straight): 0 이면 옛 규칙 — 앞에서부터 직선이 이어지는 데까지 늘리다 처음 끊기면 꺾음
+// (구간 상한 kSegMax 칸). 1 이면 구간마다 상한(path_seg_max 칸) 안에서 직선으로 닿는 **가장 먼** 경로 칸까지 — 처음 끊긴 뒤에도 더 먼 칸이 보이면 그리로
+// (칸 경로의 계단 · 무게 띠 잔 꺾임이 한 직선이 됨: 직진 → 꺾기 → 직진, 사용자 2026-11-26 "실물은 돌 때 바퀴가 헛돌아 직진이 훨씬 빠르다").
+// 직선이 지나도 되는 무게 = 건너뛴 경로 칸의 가장 큰 무게와 path_seg_w 중 큰 것 (path_seg_w 1 = 경로보다 벽에 더 붙지 않음 — 옛 규칙과 같은 조건)
 template <class W>
-DEV int path_simplify(const int32_t* cells, int n, int gw, const W& wfn, int16_t* wp, int max_wp, int* trunc) {
+DEV int path_simplify(const EnvCfg& c, const int32_t* cells, int n, int gw, const W& wfn, int16_t* wp, int max_wp, int* trunc) {
   *trunc = 0;
   if (n <= 0) return 0;
   int nw = 0;
@@ -470,6 +474,25 @@ DEV int path_simplify(const int32_t* cells, int n, int gw, const W& wfn, int16_t
     ++nw;
   };
   put(cells[0]);
+  if (c.path_seg_far) {
+    const int cap = c.path_seg_max > 0 ? c.path_seg_max : kSegMax;
+    int a = 0;
+    while (a < n - 1) {
+      int best = a + 1, worst = wfn(cells[a] % gw, cells[a] / gw);
+      const int jmax = a + cap < n - 1 ? a + cap : n - 1;
+      for (int j = a + 1; j <= jmax; ++j) {
+        const int wj = wfn(cells[j] % gw, cells[j] / gw);
+        worst = wj > worst ? wj : worst;
+        const int lim = worst > c.path_seg_w ? worst : c.path_seg_w;
+        if (j == a + 1 || path_los(cells[a] % gw, cells[a] / gw, cells[j] % gw, cells[j] / gw, lim, wfn)) best = j;
+      }
+      if (best < n - 1 && nw >= max_wp - 1) { *trunc = 1; put(cells[best]); return nw; }
+      put(cells[best]);
+      a = best;
+    }
+    if (n == 1) put(cells[0]);   // 옛 규칙과 같게 (시작 = 목표면 같은 점 둘)
+    return nw;
+  }
   int a = 0, worst = wfn(cells[0] % gw, cells[0] / gw);
   int i = 1;
   while (i < n) {

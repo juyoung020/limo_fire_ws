@@ -218,7 +218,7 @@ inline void plan_ref(const EnvBatch& b, EnvState& e, int env, int k) {
   }
   std::reverse(list.begin(), list.end());
   int trunc = 0;
-  e.p_n = path_simplify(list.data(), (int)list.size(), m.gw, wfn, e.wp, mdp::hier::kPathMax, &trunc);
+  e.p_n = path_simplify(c, list.data(), (int)list.size(), m.gw, wfn, e.wp, mdp::hier::kPathMax, &trunc);
   e.p_i = 0;
   e.p_trunc = trunc;
   e.p_mode = mode;

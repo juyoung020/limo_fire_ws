@@ -189,6 +189,10 @@ struct EnvCfg {
   float lp_trk_off[kLpOff];
   float cam_slope;                   // 깊이 층: 센서에서 수평 거리 d 의 점은 높이 ≥ cam_min_h + cam_slope · d 일 때만 표시 (env.yaml camera_obstacles.min_height_slope —
                                      //   숙임 · 깊이 오차로 먼 바닥이 떠 보여 장애물로 찍히던 것. 0 = 옛 동작)
+  // 곧은 구간 (2026-11-26, hier_path.h path_simplify · env.yaml action.path.straight) — 모두 0 = 옛 동작 (녹화 판 13 이하). 끝에 붙여 앞 칸 자리는 그대로 (low_node_rec.h 판 14)
+  int32_t path_seg_far;              // 1 = 웨이포인트 구간마다 직선으로 닿는 가장 먼 경로 칸까지 (0 = 처음 끊기는 데서 꺾음)
+  int32_t path_seg_max;              // 구간 상한 (칸, 0 = kSegMax 40)
+  int32_t path_seg_w;                // 직선이 지나도 되는 무게 하한 (건너뛴 경로 칸 최대 무게와 이 값 중 큰 것 — 1 = 경로보다 벽에 안 붙음)
 };
 
 // 칸 격자 비트 (MapDev::grid, World::grid — env_host.cpp build_world)

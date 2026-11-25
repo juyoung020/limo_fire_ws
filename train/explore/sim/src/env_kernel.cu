@@ -1320,7 +1320,7 @@ __global__ void __launch_bounds__(kRT) env_plan_kernel(EnvBatch b, const float* 
   }
   for (int i = 0; i < n / 2; ++i) { const int t = list[i]; list[i] = list[n - 1 - i]; list[n - 1 - i] = t; }
   int trunc = 0;
-  e.p_n = path_simplify(list, n, m.gw, wfn, e.wp, mdp::hier::kPathMax, &trunc);
+  e.p_n = path_simplify(c, list, n, m.gw, wfn, e.wp, mdp::hier::kPathMax, &trunc);
   e.p_i = 0;
   e.p_trunc = trunc;
   e.p_mode = mode;

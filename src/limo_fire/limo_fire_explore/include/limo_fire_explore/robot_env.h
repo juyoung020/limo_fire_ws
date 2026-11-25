@@ -153,6 +153,11 @@ class RobotEnv {
   void set_inside_anchor(bool on) { b_.cfg.lp.inside_anchor = on ? 1 : 0; e_.lp_in = 0; }
   // 지역 계획기 "먼저 돌기" (EnvCfg::lp.turn_first — 당근이 90° 넘게 벗어나면 제자리 회전 먼저). 주행 목표 동안만 켬 (탐사는 env.yaml 값)
   void set_turn_first(bool on) { b_.cfg.lp.turn_first = on ? 1 : 0; }
+  // 곧은 구간 (EnvCfg::path_seg_* — hier_path.h path_simplify: 웨이포인트 구간마다 직선으로 닿는 가장 먼 경로 칸까지, 상한 seg_cells 칸 · 무게 하한 w).
+  // 주행 목표 동안만 바꿈 (탐사는 env.yaml action.path.straight)
+  void set_straight(bool on, int seg_cells, int w) { b_.cfg.path_seg_far = on ? 1 : 0; b_.cfg.path_seg_max = seg_cells; b_.cfg.path_seg_w = w; }
+  // 경로 따라가기 궤적이 제자리에서 도는 방향 차 (rad, EnvCfg::lp_trk_rot — 돌다가 출발하는 lp_trk_go 아래로는 안 내림). 주행 목표 동안만 바꿈
+  void set_trk_rotate(float rad) { b_.cfg.lp_trk_rot = rad > b_.cfg.lp_trk_go ? rad : b_.cfg.lp_trk_go; }
   // 사람 추적 점 거름을 저장 지도로 (/map 값 0 ~ 100, −1 모름): 빈 칸(≤ free_thresh)이고 margin m 안에 막힘(≥ occ_thresh)이 없는 칸만 (EnvBatch::trk_mask).
   // on false 면 끔 (로봇 지도로 거름 — 탐사와 같음)
   void set_track_mask(const int8_t* occ, int w, int h, float res, float ox, float oy, int occ_thresh, int free_thresh, float margin, bool on);
