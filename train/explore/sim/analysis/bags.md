@@ -33,6 +33,7 @@ ros2 launch limo_fire_bringup record.launch.xml name:=MMDD_상황 [depth:=false]
 | `app_1120_1839` | 11-20 | 실험실, 합친 탐사 노드(`app.launch.xml`, 위층 규칙) — 라이다가 오른쪽 앞 회로 전선을 봐 47 s 동안 제자리에 섬, 발사대 단 첫날. 노드 녹화만(bag 없음, 판 9) | 47.6 s | 노드 녹화 (관측 깊이 64 × 40 · 라이다 · 오도메트리 · 명령) | 깊이 카메라 숙임 맞춤(fit, `low_explore_replay --floor-fit`) |
 | `app_1120_1831` · `app_1120_1842` | 11-20 | 같은 날 같은 방, 라이다 자기 거름(전선) 고친 뒤. 1842 는 제자리 회전 → '대충 다 앎' 끝 판 2 개 (README "깊이 카메라 숙임") | 1.1 · 12.6 s | 노드 녹화만 | 숙임 확인(validate) · 제자리 회전 원인 분석 (reports real_spin) |
 | `1124_real/1124_explore_spin3` · `spin3x` | 11-24 | 실험실(바닥 전선), 합친 탐사 노드 빌드 d6e4321f — 지역 계획기가 ω 3.1 rad/s 까지 낸 첫 bag. 주행 45.2 ~ 110.6 s (깊이 닿음 헛멈춤으로 끝), 배터리 전압 안 담김 | 162 s · 134 s | spin3: 라이다 · `/cmd_vel` · `/odom` · IMU · TF · `/map` · 컬러 압축 (깊이 원본 없음). spin3x: `/explore/*` (상태 · 후보 · 경로 · cmd_debug · lp_traj) | 구동 돌 때 맞춤(fit — 바퀴 한도 · 미끄러짐), 헛멈춤 · 주행 꼴 분석 (reports explore_real_1124 · explore_fable_1125) |
+| `1125_2103_smoke` · `2106` · `2110` · `2114` · `2117` | 11-25 | 장소 안 적음. `real.launch.xml slam:=true` 에서 연기 모드 켬(지도는 launch 뒤 약 3 분 만든 작은 판), 배터리 11.0 V(21:05). 2103 은 서 있음, 나머지 주행 12.9 · 16.1 · 1.8 · 4.7 m. 연기 모드 쉼("지도와 안 맞음") 57~100 %, 초음파 메아리 왼쪽 34~85 % · 오른쪽 2~77 % | 160 · 142 · 120 · 96 · 65 s | 녹화 노드 기본 50 토픽(깊이 원본 뺌 · 컬러 압축 · 초음파 · 연기 모드 상태) — 릴리스 `bags-1125` | 연기 모드 위치 추정 다시 돌리기(`smoke_replay`) 후보, 초음파 놓침 원인 분석 |
 
 지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도).
 

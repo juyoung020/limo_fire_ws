@@ -187,9 +187,22 @@ Cartographer 는 `/imu` 를 직접 받고(`use_imu_data = true`, `tracking_frame
 - 카메라 토픽은 전부 **구독자가 있을 때만** 렌더링해서 낸다(0.5 초마다 구독자 수를 확인). `ros2 topic hz` 로 재도 나온다.
 - 근거: `src/external/webots_ros2_limo/webots_ros2_limo/limo_sensors.py:40-89, 139-190, 220-237`, `resource/limo.urdf`.
 
-## 아직 없는 센서 (ESP32 쪽)
+## ESP32 센서 (열화상 · 레이더 · 초음파)
 
-열화상·레이더·초음파·노즐 서보·펌프는 부품을 기다리는 중이라 토픽이 없다. 계획은 [hardware.md](hardware.md#한눈에) 와 [CLAUDE.md](../CLAUDE.md#urdftf센서) 의 규칙(초음파 `sensor_msgs/Range`, 서보 `/joint_states`, 펌프 `std_srvs/SetBool`)을 따른다. 만들면 이 문서의 표에 더한다.
+ESP32-S3 하나([firmware/limo_fire_esp32](../firmware/limo_fire_esp32/README.md))가 921600 baud 한 줄씩 내고, [limo_fire_esp32_bridge](../src/limo_fire/limo_fire_esp32_bridge/README.md) 노드 `/esp32_bridge` 가 `/dev/esp32` 를 혼자 열어 토픽으로 낸다.
+주기는 2026-11-25 실물(`real.launch.xml`, 펌웨어 8bfb2d48)에서 15 초 구독해 잼. 펌웨어 줄 빈도는 다리 `/diagnostics` 의 `rate_*_hz`.
+
+| 센서 | 토픽 | 타입 | 주기 (실측) | frame_id | 읽는 노드 |
+|---|---|---|---|---|---|
+| 초음파 앞 왼쪽 · 오른쪽 | `/ultrasonic/front_left` · `/ultrasonic/front_right` | `sensor_msgs/Range` (메아리 없음 = `+inf`) | 각 14.3 Hz (펌웨어 `US` 28~29 Hz = 둘 합) | `ultrasonic_<이름>_link` | `smoke_mode`, Nav2 초음파 층, 뷰어, 녹화 |
+| 열화상 | `/thermal/image` · `/thermal/max` | `sensor_msgs/Image` (`32FC1` 32×24 °C) · `sensor_msgs/Temperature` | 3.9 Hz | `thermal_link` | 뷰어, 녹화 |
+| 레이더 | `/radar/targets` · `/radar/velocities` | `geometry_msgs/PoseArray` · `std_msgs/Float32MultiArray` | 11.3 Hz (펌웨어 `RD` 11~12 Hz) | `radar_link` | 뷰어, 녹화 |
+| 살아 있음 · 발사대 | `/diagnostics` · `/launcher/state` | `diagnostic_msgs/DiagnosticArray` · `std_msgs/String` | 1 Hz (`HB`) | — | 뷰어, 조준 |
+
+- 포트는 한 프로그램만 열어야 한다. 11-25 `lever_jog.py`(레버 각 찾기)와 다리가 같이 열자 둘이 바이트를 나눠 읽어 초음파 3 Hz · 열화상 0 · `HB` 0 으로 보였다 — `fuser /dev/esp32` 로 먼저 본다.
+- 11-25 Jetson 을 다시 켠 뒤 두 번 모두 ESP32(CH343, `1a86:55d3`)가 USB 에 안 잡혀(`lsusb` 에 없음) 다시 꽂아야 했다. 까닭은 아직 모름.
+- 초음파는 그날 메아리 비율이 낮다(연기 모드 녹화 5 개에서 왼쪽 34~85 % · 오른쪽 2~77 %). 녹화는 GitHub Release [bags-1125](https://github.com/juyoung020/limo_fire_ws/releases/tag/bags-1125).
+- 노즐 서보·펌프는 아직 없다. 규칙은 [CLAUDE.md](../CLAUDE.md#urdftf센서)(서보 `/joint_states`, 펌프 `std_srvs/SetBool`).
 
 ## 다시 확인하는 법
 
