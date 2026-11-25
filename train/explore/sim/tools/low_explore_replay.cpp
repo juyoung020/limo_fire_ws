@@ -141,7 +141,7 @@ int main(int argc, char** argv) {
   float floor_track = 0.f;
   float cam_slope = -1.f;   // --cam-slope: 깊이 층 '멀수록 높은 것만' 기울기를 바꿔 다시 돌림 (env.yaml camera_obstacles.min_height_slope — 음수 = 녹화 값 그대로)
   std::vector<float> ft_pitch;
-  long ls_con_cam = 0, ls_con_any = 0, ls_con_ev = 0, ls_run = 0, ls_near5 = 0, ls_cells = 0, ls_lidar_free = 0, ls_low = 0, ls_far_low = 0, ls_frames = 0;
+  long ls_con_cam = 0, ls_con_any = 0, ls_con_ev = 0, ls_run = 0, ls_near5 = 0, ls_cells = 0, ls_lidar_free = 0, ls_low = 0, ls_far_low = 0, ls_frames = 0, ls_lidar_occ = 0;
   fu::Opt fo;   // 실물 노드 기본 (config/explorer.yaml)
   fo.time = fo.global = fo.vp = true;
   fo.v_eff = 0.981f;
@@ -397,6 +397,7 @@ int main(int argc, char** argv) {
               const int16_t L = robot.lmap()[(size_t)y * c.size + x];
               const bool lfree = mdp::cell_class(L) != mdp::kUnk && mdp::cell_class(L) != mdp::kOcc;
               if (lfree && (bits & lb)) ++ls_lidar_free;
+              if (mdp::cell_class(L) == mdp::kOcc && (bits & lb)) ++ls_lidar_occ;   // 라이다도 막힘으로 아는 칸의 라이다 면 높이 표시 (둘 다 본 진짜 막힘 어림)
               if ((bits & ~below) == 0) ++ls_low;
             }
           const int R2 = (int)std::ceil(2.5f / c.res);   // 1.5 ~ 2.5 m 고리: 라이다 빈 칸 위 라이다 면 아래만 표시 (먼 바닥 헛표시 어림 — 숙임 1° 가 2.5 m 에서 4.4 cm)
@@ -489,9 +490,9 @@ int main(int argc, char** argv) {
     }
     if (layer_stat)
       std::printf("깊이 층 (--layer-stat): 띠 [%.3f, %.3f] — 걸음 %ld 중 깊이 닿음 신호 %ld (이어진 덩어리 %ld) · 닿음(마스크) %ld · "
-                  "몸통 5 cm 안 깊이 칸 %ld · 둘레 1.5 m 층 칸 평균 %.1f (라이다 빈 칸에 라이다 면 높이 %.1f · 라이다 면 아래만 %.1f) · 1.5 ~ 2.5 m 라이다 빈 칸 위 낮은 표시 %.1f\n",
+                  "몸통 5 cm 안 깊이 칸 %ld · 둘레 1.5 m 층 칸 평균 %.1f (라이다 빈 칸에 라이다 면 높이 %.1f · 라이다 막힘 칸에 라이다 면 높이 %.1f · 라이다 면 아래만 %.1f) · 1.5 ~ 2.5 m 라이다 빈 칸 위 낮은 표시 %.1f\n",
                   c.cam_min_h, c.cam_max_h, n_steps, ls_con_cam, ls_con_ev, ls_con_any, ls_near5, ls_frames ? (double)ls_cells / ls_frames : 0.0,
-                  ls_frames ? (double)ls_lidar_free / ls_frames : 0.0, ls_frames ? (double)ls_low / ls_frames : 0.0, ls_frames ? (double)ls_far_low / ls_frames : 0.0);
+                  ls_frames ? (double)ls_lidar_free / ls_frames : 0.0, ls_frames ? (double)ls_lidar_occ / ls_frames : 0.0, ls_frames ? (double)ls_low / ls_frames : 0.0, ls_frames ? (double)ls_far_low / ls_frames : 0.0);
     std::printf("녹화 명령과 다른 명령 %ld / %ld (녹화 판 %d — 같은 위층 설정이면 0 이어야 함)\n", d_cmd, n_act, rd.version);
     return 0;
   } catch (const std::exception& ex) {

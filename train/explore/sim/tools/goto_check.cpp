@@ -10,8 +10,12 @@
 //   goto_check <장면.scene> [--env env.yaml] [--model sensor_model.yaml] [--seed 1] [--goals 6] [--min-d 3] [--max-d 12] [--max-s 90]
 //              [--dump 못 간 목표 둘레 지도 PGM 폴더] [--nav nav.yaml (explorer.yaml 꼴 /explore/** ros__parameters 의 nav_* — 없으면 노드 기본값)] [--log 목표마다.tsv] [--step-log 걸음마다.tsv]
 //              [--start x y θ --goal x y (정한 자리에서 정한 목표 하나 — 좁은 틈 장면)]
+//              [--start x y θ --object x y [--known x0 y0 x1 y1]] — "○○ 로 가" 규칙째 (노드 rule_goto 와 같은 object_pick.h plan_goto): 물체 자리에서 설 자리를 지금 지도
+//                (로봇 지도 — 노드 /map 자리)로 고르고, 없으면 다가가기로 가서 지도를 넓히고 다시 고름. --known: 저장 지도를 이 상자 안만 줌 (나머지 모름 — 문 너머 방을
+//                아직 안 본 꼴). 설 자리 · 다가가기 값은 nav.yaml /explore/** 의 stand_* · goal_approach_* (없으면 노드 기본). 끝 줄 OBJ … (성공 · 걸린 시간 · 다가가기 번 · 까닭)
 //   nav.yaml 에서 읽는 곧은 구간 · 돌기: nav_straight_m · nav_straight_weight · nav_rotate_angle (노드 nav_begin 과 같게)
 // 표준 출력 끝 줄: 목표마다 한 줄 GOAL … 과 합 SUM …
+#include <algorithm>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -25,6 +29,7 @@
 #include "env_api.h"
 #include "limo_fire_explore/robot_env.h"
 #include "task_sup.h"
+#include "limo_fire_explore/object_pick.h"
 
 namespace {
 struct Tap : sim::CpuTap {
@@ -67,6 +72,10 @@ struct NavP {
   int floor_min_pts = 1;
   int retries = 3, looks = 3;
   double look_s = 3.0;
+  limo_fire_explore::StandCfg stand;         // /explore/** stand_* (노드와 같은 기본)
+  limo_fire_explore::ApproachCfg approach;   // goal_approach_*
+  std::vector<std::string> side_classes;     // stand_robot_side_classes
+  double side_weight = 1.0;
   bool turn_first = true, inside_anchor = true, face = true;
   double straight_m = -1.0;   // 주행 목표 동안 곧은 구간 상한 (m, 0 = 끔 · 음수 = env.yaml 그대로) — explorer.yaml nav_straight_m
   int straight_w = 1;         //   직선이 지나도 되는 무게 하한 — nav_straight_weight
@@ -92,6 +101,11 @@ void load_nav(const std::string& f, NavP& n) {
     if (p["nav_turn_first"]) n.turn_first = p["nav_turn_first"].as<bool>();
     if (p["nav_inside_anchor"]) n.inside_anchor = p["nav_inside_anchor"].as<bool>();
     if (p["nav_face_goal"]) n.face = p["nav_face_goal"].as<bool>();
+    d("stand_dist", n.stand.stand_dist); d("stand_band", n.stand.stand_band); d("robot_radius", n.stand.robot_radius); d("stand_clear_radius", n.stand.clear_radius);
+    if (p["occupied_threshold"]) n.stand.occupied = p["occupied_threshold"].as<int>();
+    if (p["goal_approach_hops"]) n.approach.max_hops = p["goal_approach_hops"].as<int>();
+    d("goal_approach_min_gain_m", n.approach.min_gain); d("goal_approach_pass_radius", n.approach.pass_radius); d("stand_side_weight", n.side_weight);
+    if (p["stand_robot_side_classes"]) n.side_classes = p["stand_robot_side_classes"].as<std::vector<std::string>>();
   }
 }
 }  // namespace
@@ -103,7 +117,10 @@ int main(int argc, char** argv) {
   int n_goals = 6;
   double min_d = 3.0, max_d = 12.0, max_s = 90.0, goal_clear = 0.45;
   bool have_start = false, have_goal = false;
-  float start_p[3] = {0.f, 0.f, 0.f}, goal_p[2] = {0.f, 0.f};   // --start x y θ · --goal x y (좁은 틈 장면 — 정한 자리에서 정한 목표 하나)
+  float start_p[3] = {0.f, 0.f, 0.f}, goal_p[2] = {0.f, 0.f}, obj_p[2] = {0.f, 0.f}, known_p[4] = {0.f, 0.f, 0.f, 0.f};
+  bool have_obj = false, have_known = false, obj_pick = false;   // --object-pick: 물체 자리를 목표 고르기 규칙(시작에서 --min-d ~ --max-d)으로 하나
+  float known_r = 0.f;   // --known-r: 저장 지도를 시작 자리 둘레 이 반경 안만 (m, 0 = 끔)
+  std::string obj_cls = "door";   // --object-class: 로봇 쪽 우선 클래스인지 (stand_robot_side_classes)   // --start x y θ · --goal x y (좁은 틈 장면 — 정한 자리에서 정한 목표 하나)
   try {
     for (int i = 1; i < argc; ++i) {
       const std::string a = argv[i];
@@ -122,6 +139,11 @@ int main(int argc, char** argv) {
       else if (a == "--goal-clear") goal_clear = std::stod(nx());
       else if (a == "--start") { for (float& q : start_p) q = std::stof(nx()); have_start = true; }
       else if (a == "--goal") { goal_p[0] = std::stof(nx()); goal_p[1] = std::stof(nx()); have_goal = true; n_goals = 1; }
+      else if (a == "--object") { obj_p[0] = std::stof(nx()); obj_p[1] = std::stof(nx()); have_obj = true; }
+      else if (a == "--object-class") obj_cls = nx();
+      else if (a == "--known") { for (float& q : known_p) q = std::stof(nx()); have_known = true; }
+      else if (a == "--known-r") known_r = std::stof(nx());
+      else if (a == "--object-pick") { have_obj = true; obj_pick = true; }
       else if (a[0] == '-') throw std::runtime_error("모르는 인자 " + a);
       else scene = a;
     }
@@ -158,6 +180,24 @@ int main(int argc, char** argv) {
     // 저장 지도 (정답 격자 — 노드가 받는 Cartographer /map 자리): 막힘 100 · 갈 수 있는 바닥 0 · 나머지 −1
     std::vector<int8_t> occ((size_t)W.gw * W.gh, -1);
     for (size_t i = 0; i < occ.size(); ++i) occ[i] = (W.grid[i] & sim::kCellBlocked) ? 100 : ((W.grid[i] & sim::kCellFloor) ? 0 : -1);
+    if (have_known || known_r > 0.f) {   // 저장 지도는 상자 안 · 시작 둘레만 (문 너머 방은 아직 모름)
+      const double sx = have_start ? start_p[0] : st[0].x, sy = have_start ? start_p[1] : st[0].y;   // 시작 자리 (없으면 리셋 자리 — 아래 restart 와 같음)
+      for (size_t i = 0; i < occ.size(); ++i) {
+        const double x = W.ox + ((int)(i % W.gw) + 0.5) * hc.cfg.res, y = W.oy + ((int)(i / W.gw) + 0.5) * hc.cfg.res;
+        if (have_known && (x < known_p[0] || x > known_p[2] || y < known_p[1] || y > known_p[3])) occ[i] = -1;
+        if (known_r > 0.f && std::hypot(x - sx, y - sy) > known_r) occ[i] = -1;
+      }
+    }
+    if (have_obj) {
+      n_goals = std::max(1, np.approach.max_hops + 1);   // 다리(설 자리 하나 + 다가가기 max_hops 번)
+      if (std::find(np.side_classes.begin(), np.side_classes.end(), obj_cls) != np.side_classes.end()) np.stand.side_weight = np.side_weight;
+    }
+    int obj_hops = 0;
+    double obj_t = 0.0;
+    bool obj_done = false, obj_ok = false;
+    std::string obj_why = "시간";
+    std::vector<int8_t> cur_map;   // 지금 지도 (로봇 지도 칸 종류 — 노드 /map 자리)
+    std::optional<std::pair<double, double>> obj_keep;
     std::mt19937_64 rng(seed * 7919ULL + 17ULL), rng2(seed * 104729ULL + 3ULL);   // 목표 차례 · 충돌 뒤 새 시작 (따로 — 조건이 달라도 목표 차례가 같게)
     const double dt = (double)hw.cfg.substeps * hw.cfg.dt;
     Tap tap;
@@ -166,7 +206,9 @@ int main(int argc, char** argv) {
     if (lf) std::fprintf(lf, "scene\tseed\tgoal\tok\twhy\tt_s\tstraight_m\tdriven_m\tv_avg\tv_eff\trot_frac\tstraight_frac\tgt_hits\tstuck10\tturns\tn_wp\n");
     FILE* sf = step_path.empty() ? nullptr : std::fopen(step_path.c_str(), "w");
     if (sf) std::fprintf(sf, "goal\tt\tx\ty\tth\tv\tw\tcmd_v\tcmd_w\tp_n\tp_i\tlk\tgoal_cell\ttarget\tgaveup\tp_mode\n");
+    bool stale_depth = false;   // 자세를 바꾼 뒤 첫 걸음: 시뮬 깊이 관측은 아직 바꾸기 전 자세에서 그린 것 (다음 걸음에 새로 그림) — 층에 안 넣음
     const auto restart = [&](float x, float y, float th) {   // 시뮬 상태를 (x, y, θ) 에 놓고 RobotEnv 판을 새로 (저장 지도 채움)
+      stale_depth = true;
       cpu.reset();
       cpu.get_state(st);
       sim::EnvState e = st[0];
@@ -217,12 +259,36 @@ int main(int argc, char** argv) {
         if (d >= min_d && d <= max_d) { gc = c; break; }
         if (d <= max_d && d > best_far) { best_far = d; gc = c; }
       }
-      if (gc < 0 && !have_goal) break;
-      const float gx = have_goal ? goal_p[0] : (float)(W.ox + (gc % W.gw + 0.5) * hc.cfg.res), gy = have_goal ? goal_p[1] : (float)(W.oy + (gc / W.gw + 0.5) * hc.cfg.res);
+      if (gc < 0 && !have_goal && !have_obj) break;
+      bool leg_approach = false;
+      float ogx = 0.f, ogy = 0.f;
+      if (have_obj) {   // 노드 rule_goto: 지금 지도로 설 자리 · 다가가기
+        if (obj_done) break;
+        if (obj_pick && g == 0) {
+          if (gc < 0) break;
+          obj_p[0] = (float)(W.ox + (gc % W.gw + 0.5) * hc.cfg.res);
+          obj_p[1] = (float)(W.oy + (gc / W.gw + 0.5) * hc.cfg.res);
+        }
+        cur_map.assign((size_t)W.gw * W.gh, -1);
+        for (int y = 0; y < W.gh; ++y)
+          for (int x = 0; x < W.gw; ++x) {
+            const int16_t l = robot.lmap()[(size_t)y * hc.cfg.size + x];
+            const int k = mdp::cell_class(l);
+            cur_map[(size_t)y * W.gw + x] = k == mdp::kUnk ? -1 : (k == mdp::kOcc ? 100 : 0);
+          }
+        const auto pl = limo_fire_explore::plan_goto(cur_map.data(), W.gw, W.gh, hc.cfg.res, W.ox, W.oy, e0.x, e0.y, obj_p[0], obj_p[1], np.stand, np.approach, obj_hops, obj_keep);
+        if (pl.kind == limo_fire_explore::GotoPlan::kNone) { obj_done = true; obj_why = pl.why; break; }
+        leg_approach = pl.kind == limo_fire_explore::GotoPlan::kApproach;
+        if (!leg_approach) obj_keep = std::make_pair(pl.x, pl.y);
+        ogx = (float)pl.x;
+        ogy = (float)pl.y;
+      }
+      const float gx = have_obj ? ogx : have_goal ? goal_p[0] : (float)(W.ox + (gc % W.gw + 0.5) * hc.cfg.res),
+                  gy = have_obj ? ogy : have_goal ? goal_p[1] : (float)(W.oy + (gc / W.gw + 0.5) * hc.cfg.res);
       const double px0 = ref_x, py0 = ref_y;
       ref_x = gx;
       ref_y = gy;
-      const float yaw = std::atan2(gy - (float)py0, gx - (float)px0);
+      const float yaw = have_obj ? std::atan2(obj_p[1] - gy, obj_p[0] - gx) : std::atan2(gy - (float)py0, gx - (float)px0);   // 물체 모드: 물체를 봄 (노드와 같음)
       if (std::getenv("GOTO_DEBUG")) {
         const int c0 = cell_of(gx, gy);
         std::fprintf(stderr, "goal (%.2f, %.2f) cell %d grid %d occ %d lmap %d\n", gx, gy, c0, (int)W.grid[(size_t)c0], (int)occ[(size_t)c0],
@@ -263,6 +329,7 @@ int main(int argc, char** argv) {
         if (c.target != cur.target || c.follow != cur.follow || c.face != cur.face || c.goal_tol != cur.goal_tol) { robot.set_cmd(c); cur = c; }
         std::vector<uint8_t> img;
         cpu.get_depth(img);
+        if (stale_depth) { std::fill(img.begin(), img.end(), (uint8_t)0); stale_depth = false; }   // 옛 자세 영상 → 모두 구멍 (점 없음)
         robot.set_depth(img.data());
         robot.set_slot(0);
         // 노드 주행 목표의 깊이 층 걷어내기 (explorer_node.cpp on_scan_tf — 저장 지도 벽 둘레 · 라이다 막힘 둘레 · 라이다 빔이 지나간 칸 · 바닥이 보인 칸).
@@ -404,6 +471,12 @@ int main(int argc, char** argv) {
                   T > 0 ? driven / T : 0.0, T > 0 ? str / T : 0.0, fr, fs, hit, stuck, turns, max_wp);
       if (lf) std::fprintf(lf, "%s\t%llu\t%d\t%d\t%s\t%.1f\t%.2f\t%.2f\t%.3f\t%.3f\t%.3f\t%.3f\t%d\t%d\t%d\t%d\n", W.name.c_str(), (unsigned long long)seed, g, ok, why, T, str, driven,
                            T > 0 ? driven / T : 0.0, T > 0 ? str / T : 0.0, fr, fs, hit, stuck, turns, max_wp);
+      if (have_obj) {
+        obj_t += T;
+        if (!ok) { obj_done = true; obj_why = why; }
+        else if (!leg_approach) { obj_done = true; obj_ok = true; obj_why = "도착"; }
+        else ++obj_hops;
+      }
       if (ok) { ++n_ok; s_t_ok += T; s_drv_ok += driven; s_str_ok += str; }
       else ++n_fail;
       n_hit += hit;
@@ -417,6 +490,11 @@ int main(int argc, char** argv) {
       }
     }
     sim::set_cpu_tap(nullptr);
+    if (have_obj) {
+      if (!obj_done) obj_why = "다가가기 다 씀";
+      std::printf("OBJ\t%s\t%llu\t%d\t%.1f\t%d\t%s\t%.2f\t%.2f\n", W.name.c_str(), (unsigned long long)seed, obj_ok, obj_t, obj_hops, obj_why.c_str(), obj_p[0], obj_p[1]);
+      if (lf) std::fprintf(lf, "#OBJ\t%s\t%llu\t%d\t%.1f\t%d\t%s\n", W.name.c_str(), (unsigned long long)seed, obj_ok, obj_t, obj_hops, obj_why.c_str());
+    }
     std::printf("SUM\t%s\t%llu\tok %d\tfail %d\thit %d\tstuck %d\tt_ok %.1f\tv_ok %.3f\tveff_ok %.3f\trot %.3f\tstraight %.3f\n", W.name.c_str(), (unsigned long long)seed, n_ok, n_fail,
                 n_hit, n_stuck, s_t_ok, s_t_ok > 0 ? s_drv_ok / s_t_ok : 0.0, s_t_ok > 0 ? s_str_ok / s_t_ok : 0.0, s_steps > 0 ? s_rot / s_steps : 0.0,
                 s_steps > 0 ? s_strt / s_steps : 0.0);

@@ -117,7 +117,15 @@ class ExplorerNode : public rclcpp::Node {
       stand_.stand_dist = declare_parameter<double>("stand_dist", stand_.stand_dist);
       stand_.stand_band = declare_parameter<double>("stand_band", stand_.stand_band);
       stand_.robot_radius = declare_parameter<double>("robot_radius", stand_.robot_radius);
+      stand_.clear_radius = declare_parameter<double>("stand_clear_radius", stand_.clear_radius);
       stand_.occupied = (int)declare_parameter<int>("occupied_threshold", stand_.occupied);
+      // 로봇 쪽에 서는 클래스 (문 · 비상구 — 벽에 붙어 위치가 문틈 너머 · 벽 속에 찍혀도 로봇이 있는 쪽 고리 칸) · 그 무게 (object_pick.h StandCfg::side_weight)
+      side_classes_ = declare_parameter<std::vector<std::string>>("stand_robot_side_classes", std::vector<std::string>{});
+      side_weight_ = declare_parameter<double>("stand_side_weight", 1.0);
+      // 설 자리가 없으면(물체가 모르는 곳 · 문 너머) 물체에 가장 가까운 이어진 빈 칸으로 다가가 지도를 넓히고 다시 고름 (object_pick.h plan_goto)
+      approach_.max_hops = (int)declare_parameter<int>("goal_approach_hops", approach_.max_hops);
+      approach_.min_gain = declare_parameter<double>("goal_approach_min_gain_m", approach_.min_gain);
+      approach_.pass_radius = declare_parameter<double>("goal_approach_pass_radius", approach_.pass_radius);
     }
     const bool camera_layer = declare_parameter<bool>("camera_layer", true);
     {   // 라이다 자기 몸 점 거르기 (include/limo_fire_explore/scan_self.h — 몸 안 점은 늘, 켤 때 몸 곁 띠 점은 외워 판 끝까지). 값 근거는 config/explorer.yaml
@@ -804,7 +812,9 @@ class ExplorerNode : public rclcpp::Node {
 
   // 지시 "○○ 로 가" (/explore/goal): 규칙으로 물체를 골라(object_pick.h) 그 앞 설 자리를 이 노드의 주행 목표 서버에 목표로 냄 —
   // 주행 목표와 같은 길(A* + 지역 계획기 · 도착 판정 · 못 감)이고 탐사가 꺼져 있거나 끝났어도 감. 빈 글 = 하던 가기 취소. 못 알아보면 "못 감: …" 을 알림
-  void rule_goto(const std::string& text) {
+  // hops: 설 자리가 없어 다가가기로 간 번 (다가가기 목표에 닿으면 그 자리에서 다시 부름 — 지도가 넓어짐)
+  void rule_goto(const std::string& text, int hops = 0) {
+    if (hops == 0) rule_keep_.reset();   // 새 지시: 앞 설 자리 기억 지움 (같은 물체를 다시 누른 것은 아래 '이미 가는 중' 이 받음)
     if (text.empty()) {
       if (rule_gh_) {
         rule_cancel_ok_ = true;   // 이 노드가 낸 취소 (on_nav_cancel 이 받음)
@@ -837,11 +847,20 @@ class ExplorerNode : public rclcpp::Node {
     const auto& o = objs[(size_t)pk.index];
     if (!map_ || !robot) { say_goto("못 감: 아직 지도·로봇 자리가 없음 — " + o.id); return; }
     const auto& mi = map_->info;
-    const auto spot = limo_fire_explore::stand_spot(map_->data.data(), (int)mi.width, (int)mi.height, mi.resolution, mi.origin.position.x, mi.origin.position.y,
-                                                    robot->first, robot->second, o.x, o.y, stand_);
-    if (!spot) { say_goto("못 감: " + o.id + " 둘레에 설 자리가 없음 (지도에서 이어진 빈 칸 없음)"); return; }
+    limo_fire_explore::StandCfg sc = stand_;
+    if (std::find(side_classes_.begin(), side_classes_.end(), o.cls) != side_classes_.end()) sc.side_weight = side_weight_;
+    // 앞 설 자리 기억: 같은 물체로 다시 고를 때(다가간 뒤 · 다시 누름) 아직 설 수 있으면 그 자리 — 반대편 고리 칸으로 바뀌어 왔다 갔다 하지 않게
+    std::optional<std::pair<double, double>> keep;
+    if (rule_keep_ && rule_keep_id_ == o.id) keep = rule_keep_;
+    else if (nav_gh_ && nav_is_rule_ && nav_.active() && rule_label_ == o.id && !rule_approach_) keep = std::make_pair(nav_.gx(), nav_.gy());
+    const auto plan = limo_fire_explore::plan_goto(map_->data.data(), (int)mi.width, (int)mi.height, mi.resolution, mi.origin.position.x, mi.origin.position.y,
+                                                   robot->first, robot->second, o.x, o.y, sc, approach_, hops, keep);
+    if (plan.kind == limo_fire_explore::GotoPlan::kNone) { say_goto("못 감: " + o.id + " " + plan.why); return; }
+    const bool approach = plan.kind == limo_fire_explore::GotoPlan::kApproach;
+    const auto spot = std::make_optional(std::make_pair(plan.x, plan.y));
+    if (!approach) { rule_keep_ = spot; rule_keep_id_ = o.id; }
     // 같은 물체로 이미 가는 중이면 다시 내지 않음 (다시 내면 앞 목표를 끝내고 새로 짜느라 한 번 섰다 감 — 화면에서 두 번 누른 것)
-    if (nav_gh_ && nav_is_rule_ && nav_.active() && rule_label_ == o.id && std::hypot(nav_.gx() - spot->first, nav_.gy() - spot->second) < rule_same_m_) {
+    if (hops == 0 && nav_gh_ && nav_is_rule_ && nav_.active() && rule_label_ == o.id && std::hypot(nav_.gx() - spot->first, nav_.gy() - spot->second) < rule_same_m_) {
       char b[200];
       std::snprintf(b, sizeof b, "가는 중: %s 앞 (%.2f, %.2f) — 이미 가는 중이라 그대로 감", o.id.c_str(), nav_.gx(), nav_.gy());
       say_goto(b);
@@ -857,6 +876,7 @@ class ExplorerNode : public rclcpp::Node {
     rule_stamp_ = g.pose.header.stamp;   // on_nav_accepted 가 이 도장으로 "○○ 로 가" 목표를 가림
     rule_stamp_set_ = true;
     rule_label_ = o.id;
+    rule_approach_ = approach;
     g.pose.pose.position.x = spot->first;
     g.pose.pose.position.y = spot->second;
     const double yaw = std::atan2(o.y - spot->second, o.x - spot->first);   // 물체를 봄
@@ -871,18 +891,26 @@ class ExplorerNode : public rclcpp::Node {
       if (!gh) say_goto("못 감: 주행 목표를 거절함 — " + label + " (" + nav_last_why_ + ")");
       rule_gh_ = gh;
     };
-    so.result_callback = [this, label, seq](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
+    so.result_callback = [this, label, seq, approach, text, hops](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
       if (rule_gh_ && rule_gh_->get_goal_id() == r.goal_id) rule_gh_.reset();
       if (seq != rule_seq_) {   // 새 지시로 바뀐 앞 지시: 로그에만
         RCLCPP_INFO(get_logger(), "앞 지시 %s 끝 (새 지시로 바뀜)", label.c_str());
+        return;
+      }
+      if (r.code == rclcpp_action::ResultCode::SUCCEEDED && approach) {   // 다가가기 끝 → 넓어진 지도로 다시 고름 (다음 실행기 차례 — 이 콜백 안에서 새 목표를 내지 않음)
+        hop_timer_ = create_wall_timer(std::chrono::milliseconds(1), [this, text, hops]() { hop_timer_->cancel(); rule_goto(text, hops + 1); });
         return;
       }
       if (r.code == rclcpp_action::ResultCode::SUCCEEDED) say_goto("도착: " + label + " 앞");
       else if (r.code == rclcpp_action::ResultCode::CANCELED) say_goto("멈춤: " + label + " 로 가기 취소");
       else say_goto("못 감: " + label + " — " + nav_last_why_);
     };
-    char b[200];
-    std::snprintf(b, sizeof b, "가는 중: %s (%s) 앞 (%.2f, %.2f)", o.id.c_str(), pk.how.c_str(), spot->first, spot->second);
+    char b[260];
+    if (approach)
+      std::snprintf(b, sizeof b, "가는 중: %s (%s) — 둘레가 아직 모르는 곳이라 가까운 (%.2f, %.2f) 까지 가서 지도를 넓힘 (%d/%d, 거기서 %.1f m)", o.id.c_str(), pk.how.c_str(),
+                    spot->first, spot->second, hops + 1, approach_.max_hops, plan.gap);
+    else
+      std::snprintf(b, sizeof b, "가는 중: %s (%s) 앞 (%.2f, %.2f)", o.id.c_str(), pk.how.c_str(), spot->first, spot->second);
     say_goto(b);
     self_nav_->async_send_goal(g, so);
   }
@@ -2037,6 +2065,13 @@ class ExplorerNode : public rclcpp::Node {
   std::vector<std::string> goal_classes_;   // "○○ 로 가": 탐지기 클래스 목록 (class_files)
   std::vector<std::pair<std::string, std::string>> goal_words_;   // "○○ 로 가": 클래스 낱말 (goal_class_words)
   limo_fire_explore::StandCfg stand_;
+  limo_fire_explore::ApproachCfg approach_;
+  std::vector<std::string> side_classes_;
+  double side_weight_ = 1.0;
+  std::optional<std::pair<double, double>> rule_keep_;   // 마지막으로 고른 설 자리 (rule_keep_id_ 물체) — 다시 고를 때 그대로
+  std::string rule_keep_id_;
+  bool rule_approach_ = false;   // 지금 "○○ 로 가" 목표가 다가가기인가
+  rclcpp::TimerBase::SharedPtr hop_timer_;
   std::string nav_last_why_;   // 마지막 주행 목표가 끝나거나 거절된 까닭 (goal_status 글)
   rclcpp_action::Client<nav2_msgs::action::NavigateToPose>::SharedPtr self_nav_;
   rclcpp_action::ClientGoalHandle<nav2_msgs::action::NavigateToPose>::SharedPtr rule_gh_;

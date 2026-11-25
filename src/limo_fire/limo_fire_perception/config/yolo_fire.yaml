@@ -21,11 +21,27 @@
     mask_topic: /perception/mask   # 분할 모델의 물체 번호 영상. 없으면 상자로 잰다
     map_frame: map
     min_score: 0.5       # 이보다 낮은 탐지는 지도에 안 넣음
+    class_min_scores: ["door=0.35"]   # 클래스별 하한 "이름=값" (안 적은 클래스는 min_score). 문은 다가가며 볼 때 점수가 낮아(실물 1116 주행 중 대부분 0.3 ~ 0.45,
+                                      #   1104 · 1123 서서 보면 0.8 ~ 0.9) 0.5 면 지도에 안 오름 — 탐지기 conf_threshold 0.35 와 같게, 잘못 탐지는 min_hits 가 거름 (잠정)
     min_depth: 0.2       # m
     max_depth: 5.0       # m, 멀면 깊이가 부정확
     box_shrink: 0.5      # 상자 가운데 50% 만 봄 (배경 섞임 방지)
     depth_percentile: 0.3  # 그 안 깊이의 하위 30% 값 = 물체 앞면 (얇은 물체 뒤 벽 무시)
     mask_depth_percentile: 0.5  # 마스크가 있으면 물체 픽셀 깊이의 가운데 값
+    # 클래스별 거리 재는 법 "이름=방법" (include/limo_fire_perception/object_depth.hpp). 안 적은 클래스는 default (위 방법 그대로 — 불 등)
+    #   floor_or_frame: 바닥 광선(밑동 → 바닥면) 먼저, 없으면 문틀(상자 좌우 띠 픽셀에서 문틈 너머를 버린 깊이). 열린 문의 가운데는 문 너머 다른 방이라
+    #   plane: 마스크 깊이가 충분하면 그 가운데 값, 빛나는 판이라 구멍이 많으면 상자 둘레(붙은 벽)에 평면을 맞춰 판 가운데의 깊이
+    class_depth_modes: ["door=floor_or_frame", "exit_sign=plane"]
+    frame_band_frac: 0.15    # 문틀 띠: 상자 너비의 좌우 15 % 씩 (잠정 — 0.9 m 문 + 문틀 0.06 m 면 띠의 약 40 % 가 문틀)
+    frame_percentile: 0.2    # 띠 픽셀 깊이의 하위 20 % 를 기준으로
+    frame_gap_m: 0.3         # m, 그보다 이만큼 넘게 먼 픽셀(문틈 너머)을 버리고 남은 것의 가운데 값 (잠정)
+    frame_max_width_m: 1.2   # m, 두 기둥 사이 3D 거리가 이보다 크면 가까운 쪽은 가린 것(의자 다리 등) — 먼 쪽 기둥
+                             #   (실물 녹화 1116·1104: 문 0.1~0.91 m, 탁자 다리에 가린 문 1.47~2.24 m)
+    plane_min_valid: 0.5     # 판 픽셀 중 깊이 있는 비율이 이 미만이면 둘레 평면으로 (잠정)
+    plane_ring_frac: 0.5     # 둘레 띠: 상자를 너비·높이의 50 % 씩 넓힌 곳 (상자 안 · 다른 물체 픽셀 뺌)
+    plane_inlier_m: 0.05     # m, 평면에 들어맞는 점의 깊이 차 한도 (Orbbec 3 m 에서 깊이 잡음 수 cm, 잠정)
+    plane_iters: 50          # 평면 맞추기 뽑기 수
+    plane_min_inliers: 30    # 들어맞는 점이 이보다 적으면 평면 대신 둘레 깊이 가운데 값
     max_sync_dt: 0.05    # s, 탐지와 깊이 영상 시각 차이 한도
     # 짝은 받기 콜백에서 작업 줄에 넣기만 하고, 처리는 process_period 타이머가 (그 시각 TF 가 있는 장부터)
     process_period: 0.02 # s, 작업 줄 처리 주기 (노드 시계)

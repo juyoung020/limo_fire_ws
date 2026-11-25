@@ -93,6 +93,9 @@ if(BUILD_TESTING)
   # 결과 영상 주기 제한 (object_detector image_max_hz — TensorRT 없는 PC 에서도 돎)
   ament_add_gtest(test_vis_rate test/test_vis_rate.cpp TIMEOUT 60)
   target_include_directories(test_vis_rate PRIVATE include)
+  # 클래스별 거리 재기 (object_map class_depth_modes — 열린 문·비상구 유도등 합성 깊이 영상, 옛 방법과 오차 견줌)
+  ament_add_gtest(test_object_depth test/test_object_depth.cpp TIMEOUT 60)
+  target_include_directories(test_object_depth PRIVATE include)
 endif()
 
 install(TARGETS ${PERCEPTION_TARGETS}

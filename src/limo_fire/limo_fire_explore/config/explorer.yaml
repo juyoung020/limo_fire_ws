@@ -14,7 +14,18 @@
     stand_dist: 0.6        # m, 물체 가운데에서 설 자리까지 최소 거리 (로봇 반 길이 0.16 + 물체 반 너비 여유) — 잠정
     stand_band: 0.6        # m, 설 자리 고리 폭
     robot_radius: 0.25     # m, 설 자리 둘레 빈 칸 반경 (LIMO 외접 반경 0.21 + 여유) — 잠정
+    stand_clear_radius: 0.35  # m, 먼저 이 반경으로 둘레가 빈 설 자리를 찾고 없으면 robot_radius 로. 탐사 경로 계획 반경(발자국 외접 0.264 + 칸 대각 0.071)보다 좁은
+                              #   문틀 곁 자리는 계획기가 그 앞에서 멈춰 '도착' 이 안 나고 제자리에서 돌다 진척 없음으로 끝났음 (goto_check 문 장면). 0 = 옛 동작
     occupied_threshold: 50 # 지도 값이 이 이상이면 막힘 (nav2 map_server occupied_thresh 0.65 → 65 보다 낮게, 모름(-1)은 막힘)
+    # 로봇 쪽에 서는 클래스: 벽에 붙은 문 · 비상구는 위치가 문틈 너머 · 벽 속에 찍혀도 로봇이 있는 쪽 고리 칸에 섬 — 고리 칸 값 = 로봇에서 길 칸 수 + stand_side_weight × 고리 안쪽에서 벗어난 칸
+    # (나머지 클래스는 물체에 가까운 0.1 m 띠부터). 2.0 = 잠정 (explorer 만 읽음 — 저장 지도 object_goto 는 옛 규칙)
+    stand_robot_side_classes: [door, exit_sign]
+    stand_side_weight: 1.0
+    # 설 자리가 없으면(물체가 아직 모르는 곳 · 문 너머 방) 물체에 가장 가까운 이어진 빈 칸까지 가서 지도를 넓히고 다시 고름 — 이 번까지 (0 = 옛 동작: 바로 못 감).
+    # 한 번에 물체까지 거리를 goal_approach_min_gain_m 넘게 못 줄이면 못 감 (까닭을 goal_status 에). 시뮬 근거: train/explore/sim/tools/goto_check --object (문 너머 방 · 문 자리 어긋남 장면)
+    goal_approach_hops: 4
+    goal_approach_min_gain_m: 0.3
+    goal_approach_pass_radius: 0.2   # m, 다가갈 칸까지 이어짐을 볼 몸통 반경 (좁은 문도 지남 — 탐사 경로 계획의 좁은 통로 반경과 같게). 고를 칸 둘레는 stand_clear_radius
 
 /explore/explorer:          # 노드 /explore/explorer (app.launch.xml 이 컨테이너 /app 에 이름공간 explore 로 올림)
   ros__parameters:

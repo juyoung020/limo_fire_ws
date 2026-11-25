@@ -41,6 +41,7 @@
 #include <vision_msgs/msg/detection3_d_array.hpp>
 #include <visualization_msgs/msg/marker_array.hpp>
 
+#include "limo_fire_perception/object_depth.hpp"
 #include "limo_fire_perception/shared_image.hpp"
 
 namespace limo_fire_perception
@@ -280,6 +281,39 @@ public:
     fuse_tol_m_ = declare_parameter<double>("fuse_tol_m", 0.3);
     fuse_tol_frac_ = declare_parameter<double>("fuse_tol_frac", 0.15);
     prefer_floor_ = declare_parameter<std::vector<std::string>>("prefer_floor_classes", std::vector<std::string>{"fire", "smoke"});
+    // 클래스별 지도에 넣는 점수 하한 "이름=값" (안 적은 클래스는 min_score). 문은 다가가며 보면 점수가 낮게 나와 (실물 1116 주행 중 0.3 ~ 0.45, 서서 보면 0.8 ~ 0.9) 지도에 안 올랐음
+    min_scores_.assign(class_names_.size(), min_score_);
+    for (const auto & e : declare_parameter<std::vector<std::string>>("class_min_scores", std::vector<std::string>{})) {
+      const auto eq = e.find('=');
+      const int c = eq == std::string::npos ? -1 : class_index(e.substr(0, eq));
+      if (c < 0) {RCLCPP_WARN(get_logger(), "class_min_scores '%s' 를 모름 (클래스=점수) — 무시", e.c_str()); continue;}
+      try {
+        min_scores_[static_cast<size_t>(c)] = std::stod(e.substr(eq + 1));
+      } catch (const std::exception &) {
+        RCLCPP_WARN(get_logger(), "class_min_scores '%s' 의 점수를 못 읽음 — 무시", e.c_str());
+      }
+    }
+    // 클래스별 거리 재는 법 "이름=방법" (object_depth.hpp: default · floor_or_frame · plane). 안 적은 클래스는 default (지금까지 방법)
+    depth_modes_.assign(class_names_.size(), DepthMode::kDefault);
+    for (const auto & e : declare_parameter<std::vector<std::string>>("class_depth_modes", std::vector<std::string>{})) {
+      const auto eq = e.find('=');
+      const int c = eq == std::string::npos ? -1 : class_index(e.substr(0, eq));
+      DepthMode dm;
+      if (c < 0 || !parse_depth_mode(e.substr(eq + 1), dm)) {
+        RCLCPP_WARN(get_logger(), "class_depth_modes '%s' 를 모름 (클래스=default|floor_or_frame|plane) — 무시", e.c_str());
+        continue;
+      }
+      depth_modes_[static_cast<size_t>(c)] = dm;
+    }
+    frame_band_frac_ = declare_parameter<double>("frame_band_frac", 0.15);
+    frame_percentile_ = declare_parameter<double>("frame_percentile", 0.2);
+    frame_gap_m_ = declare_parameter<double>("frame_gap_m", 0.3);
+    frame_max_width_m_ = declare_parameter<double>("frame_max_width_m", 1.2);
+    plane_min_valid_ = declare_parameter<double>("plane_min_valid", 0.5);
+    plane_ring_frac_ = declare_parameter<double>("plane_ring_frac", 0.5);
+    plane_inlier_m_ = declare_parameter<double>("plane_inlier_m", 0.05);
+    plane_iters_ = declare_parameter<int>("plane_iters", 50);
+    plane_min_inliers_ = declare_parameter<int>("plane_min_inliers", 30);
     footprint_stride_ = declare_parameter<int>("footprint_stride", 3);
     footprint_min_count_ = declare_parameter<int>("footprint_min_count", 2);
     footprint_alpha_ = static_cast<float>(declare_parameter<double>("footprint_alpha", 0.25));   // 발자국 칠 진하기 (아이콘 밑에 옅게)
@@ -429,8 +463,9 @@ private:
     int ymin = -1, ymax = -1;
     // vals_ = 물체 픽셀의 유효 깊이 전부, pts_ = 그중 footprint_stride 칸마다의 (x, y, 깊이)
   };
+  // keep_px 면 유효 깊이 픽셀 전부를 (x, y, 깊이) 로 px_ 에도 (문틀처럼 픽셀 자리가 필요한 거리 재기 — class_depth_modes)
   void scan_mask(const sensor_msgs::msg::Image & depth, const sensor_msgs::msg::Image & mask, uint8_t id,
-    const vision_msgs::msg::BoundingBox2D & box, double sx, double sy, MaskScan & sc)
+    const vision_msgs::msg::BoundingBox2D & box, double sx, double sy, MaskScan & sc, bool keep_px)
   {
     sc = MaskScan{};
     sc.x0 = std::max(0, static_cast<int>(box.center.position.x - box.size_x / 2));
@@ -443,6 +478,7 @@ private:
     const int * dxs = depth_cols(static_cast<int>(mask.width), sx, static_cast<int>(depth.width));
     vals_.clear();
     pts_.clear();
+    px_.clear();
     for (int y = sc.y0; y <= sc.y1; ++y) {
       const uint8_t * mrow = mask.data.data() + static_cast<size_t>(y) * mask.step;
       if (!row_has(mrow, x0, x1, id)) {continue;}
@@ -459,6 +495,7 @@ private:
         const float d = depth_px(drow, dxs[x], u16);
         if (!(std::isfinite(d) && d >= min_depth_ && d <= max_depth_)) {continue;}
         vals_.push_back(d);
+        if (keep_px) {px_.push_back({static_cast<float>(x), static_cast<float>(y), d});}
         if (grid_row && (x - x0) % st == 0) {pts_.push_back({static_cast<float>(x), static_cast<float>(y), d});}
       }
     }
@@ -476,6 +513,31 @@ private:
     m.z = vals[k];
     m.area = sc.n * m.z * m.z / (fx * fy);   // 픽셀 하나 = (z/fx)·(z/fy) m²
     return true;
+  }
+
+  // 상자 둘레 띠(상자를 너비·높이의 plane_ring_frac 만큼 넓힌 곳에서 상자 안을 뺀 곳)의 배경 픽셀(마스크 0) 깊이 → ring_ (footprint_stride 칸마다).
+  // 벽에 붙은 판(plane 방법)이 붙은 벽을 재려고
+  void ring_pixels(const sensor_msgs::msg::Image & depth, const sensor_msgs::msg::Image & mask, const MaskScan & sc, double sx, double sy)
+  {
+    ring_.clear();
+    const int ex = static_cast<int>(plane_ring_frac_ * (sc.x1 - sc.x0 + 1)), ey = static_cast<int>(plane_ring_frac_ * (sc.y1 - sc.y0 + 1));
+    const int rx0 = std::max(0, sc.x0 - ex), rx1 = std::min(static_cast<int>(mask.width) - 1, sc.x1 + ex);
+    const int ry0 = std::max(0, sc.y0 - ey), ry1 = std::min(static_cast<int>(mask.height) - 1, sc.y1 + ey);
+    const int st = std::max(1, footprint_stride_);
+    const bool u16 = depth.encoding == "16UC1";
+    const int * dxs = depth_cols(static_cast<int>(mask.width), sx, static_cast<int>(depth.width));
+    for (int y = ry0; y <= ry1; y += st) {
+      const uint8_t * mrow = mask.data.data() + static_cast<size_t>(y) * mask.step;
+      const int dy = std::min(static_cast<int>(y * sy), static_cast<int>(depth.height) - 1);
+      const uint8_t * drow = depth.data.data() + static_cast<size_t>(dy) * depth.step;
+      const bool in_rows = y >= sc.y0 && y <= sc.y1;
+      for (int x = rx0; x <= rx1; x += st) {
+        if (in_rows && x >= sc.x0 && x <= sc.x1) {continue;}
+        if (mrow[x] != 0) {continue;}   // 다른 물체
+        const float d = depth_px(drow, dxs[x], u16);
+        if (std::isfinite(d) && d >= min_depth_ && d <= max_depth_) {ring_.push_back({static_cast<float>(x), static_cast<float>(y), d});}
+      }
+    }
   }
 
   // 탐지·깊이 짝: TF 를 기다리지 않고 작업 줄에 넣는다 (같은 시각 마스크·camera_info 는 지금 것으로 묶음)
@@ -576,25 +638,47 @@ private:
     seen_now.clear();
     for (size_t i = 0; i < dets->detections.size(); ++i) {
       const auto & d = dets->detections[i];
-      if (d.results.empty() || d.results[0].hypothesis.score < min_score_) {continue;}
+      if (d.results.empty()) {continue;}
       const int cls = class_index(d.results[0].hypothesis.class_id);
       if (cls < 0 || std::find(ignored_.begin(), ignored_.end(), class_names_[cls]) != ignored_.end()) {continue;}
+      if (d.results[0].hypothesis.score < min_scores_[static_cast<size_t>(cls)]) {continue;}
       Measure m{d.bbox.center.position.x, d.bbox.center.position.y, 0.0, 0.0};
       const bool scanned = mask && i < 255;
+      const DepthMode mode = depth_modes_[static_cast<size_t>(cls)];
       MaskScan sc;
-      if (scanned) {scan_mask(*depth, *mask, static_cast<uint8_t>(i + 1), d.bbox, sx, sy, sc);}
+      if (scanned) {scan_mask(*depth, *mask, static_cast<uint8_t>(i + 1), d.bbox, sx, sy, sc, mode == DepthMode::kFloorOrFrame);}
+      const size_t n_valid = vals_.size();   // mask_measure 가 vals_ 순서를 바꾸기 전 (plane: 깊이 있는 픽셀 비율)
       const bool mask_ok = scanned && mask_measure(sc, fx, fy, m);
-      if (!mask_ok) {
-        m.z = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);
-      }
       // 바닥 광선 거리 (가상 깊이): 마스크 밑동 픽셀을 지나는 카메라 광선이 바닥면과 만나는 곳까지의 광축 거리.
       // 불꽃처럼 깊이 카메라가 비거나 틀리는 물체를 위해 — 바닥에 선 물체에서만 맞음
       Base b;
       const bool base_ok = scanned && floor_ray(*mask, static_cast<uint8_t>(i + 1), sc, fx, fy, cx, cy, tf, b);
-      if (base_ok) {
-        const bool prefer_floor = std::find(prefer_floor_.begin(), prefer_floor_.end(), class_names_[cls]) != prefer_floor_.end();
-        const bool disagree = std::isfinite(m.z) && std::fabs(m.z - b.z) > fuse_tol_m_ + fuse_tol_frac_ * b.z;
-        if (!std::isfinite(m.z) || (disagree && prefer_floor)) {m.z = b.z;}
+      if (mode == DepthMode::kDefault) {
+        if (!mask_ok) {
+          m.z = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);
+        }
+        if (base_ok) {
+          const bool prefer_floor = std::find(prefer_floor_.begin(), prefer_floor_.end(), class_names_[cls]) != prefer_floor_.end();
+          const bool disagree = std::isfinite(m.z) && std::fabs(m.z - b.z) > fuse_tol_m_ + fuse_tol_frac_ * b.z;
+          if (!std::isfinite(m.z) || (disagree && prefer_floor)) {m.z = b.z;}
+        }
+      } else {
+        // 클래스별 방법 (object_depth.hpp). 방향은 마스크 무게중심 (깊이가 빈 픽셀도 셈)
+        if (scanned && sc.n > 0) {m.u = sc.su / sc.n; m.v = sc.sv / sc.n;}
+        const double mask_z = mask_ok ? m.z : std::nan("");
+        if (mode == DepthMode::kFloorOrFrame) {
+          FrameCfg fc{frame_band_frac_, frame_percentile_, frame_gap_m_, frame_max_width_m_, 10, fx, cx};
+          double frame = scanned ? frame_depth(px_, sc.x0, sc.x1, m.u, fc, zs_) : std::nan("");
+          if (!std::isfinite(frame)) {frame = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);}
+          m.z = door_depth(base_ok, b.z, frame, fuse_tol_m_, fuse_tol_frac_);
+        } else {
+          if (scanned) {ring_pixels(*depth, *mask, sc, sx, sy);} else {ring_.clear();}
+          const double valid_frac = sc.n > 0 ? static_cast<double>(n_valid) / sc.n : 0.0;
+          m.z = plane_depth(mask_z, valid_frac, plane_min_valid_, ring_, m.u, m.v, plane_iters_, plane_inlier_m_,
+              static_cast<size_t>(std::max(3, plane_min_inliers_)), zs_);
+          if (!std::isfinite(m.z)) {m.z = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);}
+        }
+        if (std::isfinite(m.z) && sc.n > 0) {m.area = sc.n * m.z * m.z / (fx * fy);}
       }
       if (!std::isfinite(m.z)) {continue;}
 
@@ -607,7 +691,8 @@ private:
           p_map.point.x - tf.transform.translation.x);
       const size_t idx = add_seen(seen_now, cls, p_map.point.x, p_map.point.y, p_map.point.z, view_yaw,
           d.results[0].hypothesis.score, m.area, d.bbox.size_x * m.z / fx);
-      if (scanned) {footprint(fx, fy, cx, cy, tf, landmarks_[idx]);}   // scan_mask 의 pts_ (그 뒤 box_depth 만 vals_ 를 씀)
+      // 클래스별 방법이면 발자국·밑점도 그 거리 둘레 점만 (열린 문: 문틈 너머 점의 가운데 값이 아니라 문틀 거리 기준)
+      if (scanned) {footprint(fx, fy, cx, cy, tf, landmarks_[idx], mode == DepthMode::kDefault ? std::nan("") : m.z);}   // scan_mask 의 pts_ (그 뒤 box_depth 만 vals_ 를 씀)
     }
     negative_evidence(*depth, info, tf, sx, sy, fx, fy, cx, cy, seen_now);
   }
@@ -746,7 +831,9 @@ private:
   }
 
   // 분할 마스크 픽셀(footprint_stride 칸마다)을 깊이로 3D 점 → map → 바닥 칸(cell_size)에 센다. 물체 깊이(가운데 값) ± 0.5 m 밖 점(배경)은 버림
-  void footprint(double fx, double fy, double cx, double cy, const geometry_msgs::msg::TransformStamped & tf, Landmark & l)
+  // ref_z 가 있으면(클래스별 거리 방법) 가운데 값 대신 그 거리를 기준으로 ± 0.5 m
+  void footprint(double fx, double fy, double cx, double cy, const geometry_msgs::msg::TransformStamped & tf, Landmark & l,
+    double ref_z)
   {
     const auto & pts = pts_;
     auto & zs = zs_;
@@ -754,7 +841,7 @@ private:
     for (const auto & p : pts) {zs.push_back(p[2]);}
     if (zs.size() < 5) {return;}
     std::nth_element(zs.begin(), zs.begin() + zs.size() / 2, zs.end());
-    const float zmed = zs[zs.size() / 2];
+    const float zmed = std::isfinite(ref_z) ? static_cast<float>(ref_z) : zs[zs.size() / 2];
     tf2::Transform T;
     tf2::fromMsg(tf.transform, T);
     auto & kept = kept_;
@@ -1170,6 +1257,7 @@ private:
   tf2_ros::Buffer tf_buffer_;
   tf2_ros::TransformListener tf_listener_;
   std::string map_frame_, robot_frame_;
+  std::vector<double> min_scores_;   // 클래스별 점수 하한 (class_min_scores, 없으면 min_score)
   double min_depth_, max_depth_, box_shrink_, depth_percentile_, mask_depth_percentile_, merge_radius_, min_score_,
     fire_zone_radius_;
   std::vector<double> merge_radii_;
@@ -1192,6 +1280,9 @@ private:
   std::vector<bool> dyn_cls_;   // 클래스 번호 → 움직이는 클래스
   double base_height_ = 0.145, base_rows_frac_ = 0.05, fuse_tol_m_ = 0.3, fuse_tol_frac_ = 0.15;
   std::vector<std::string> prefer_floor_;
+  std::vector<DepthMode> depth_modes_;   // 클래스 번호 → 거리 재는 법 (class_depth_modes)
+  double frame_band_frac_ = 0.15, frame_percentile_ = 0.2, frame_gap_m_ = 0.3, frame_max_width_m_ = 1.2, plane_min_valid_ = 0.5, plane_ring_frac_ = 0.5, plane_inlier_m_ = 0.05;
+  int plane_iters_ = 50, plane_min_inliers_ = 30;
   std::vector<std::string> ignored_;
   double cell_size_ = 0.05, footprint_max_z_ = 2.0;
   int footprint_stride_ = 3, footprint_min_count_ = 2;
@@ -1211,6 +1302,7 @@ private:
   std::vector<int> xs_;
   std::vector<size_t> seen_now_;
   std::vector<std::array<float, 3>> pts_;
+  std::vector<DepthPx> px_, ring_;   // 물체 픽셀 (x, y, 깊이) — keep_px 일 때 · 상자 둘레 배경 픽셀 (plane)
   std::vector<tf2::Vector3> kept_;
   std::vector<int> dxs_;   // 마스크 열 → 깊이 열 (depth_cols)
   double dxs_sx_ = 0;

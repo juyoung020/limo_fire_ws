@@ -225,6 +225,30 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 바닥 광선은 물체 앞 밑동, 마스크 깊이는 물체 픽셀 가운데 값이라 3 m 안에서는 약 0.2 m 짧게 나오는 것이 맞는 방향이다(의자·사람의 앞뒤 깊이). 3 m 넘으면 밑동이 바닥이 아니거나(가려짐) 각이 얕아 크게 틀린다 — 3 m 안에서만 믿는다.
 아직 불로는 재지 않았다 (불 녹화 없음).
 
+## 클래스별 거리 재는 법 (`class_depth_modes`, 2026-11-26)
+
+실물에서 "불 앞으로 가기" 는 되는데 "문 앞으로 가기" 가 잘 안 됐다. 열린 문은 마스크 가운데가 문틈 너머 다른 방이라 가운데 값 깊이가 문 너머로 가고,
+비상구 유도등은 빛나는 판이라 깊이에 구멍이 나 위치를 못 재거나 엉뚱한 반사 깊이를 쓴다. 그래서 거리 재는 법을 클래스마다 고른다 (`config/yolo_fire.yaml`, 코드는 `include/limo_fire_perception/object_depth.hpp`).
+
+| 값 | 무엇 | 쓰는 클래스 (기본 설정) |
+|---|---|---|
+| `default` | 지금까지 방법 (마스크 깊이 가운데 값 · 바닥 광선은 `prefer_floor_classes` 만 앞섬) | 적지 않은 클래스 전부 (불·연기·소화기·사람·계단) |
+| `floor_or_frame` | 바닥 광선 거리 먼저. 없으면 문틀: 마스크 픽셀 중 상자 좌우 `frame_band_frac`(0.15) 띠마다 하위 `frame_percentile`(0.2) 값보다 `frame_gap_m`(0.3 m) 넘게 먼 픽셀(문틈 너머)을 버린 가운데 값, 두 기둥 사이를 역깊이로 이어 마스크 가운데 열의 깊이(두 기둥 사이 3D 거리가 `frame_max_width_m` 1.2 m 넘으면 문 하나일 수 없으니 가까운 쪽은 가린 것으로 보고 먼 쪽). 바닥 광선이 문틀보다 `fuse_tol_m + fuse_tol_frac × 거리` 넘게 멀면(밑동 가려짐) 문틀 | `door` |
+| `plane` | 마스크 픽셀 중 깊이 있는 비율이 `plane_min_valid`(0.5) 이상이면 가운데 값. 아니면 상자를 `plane_ring_frac`(0.5)씩 넓힌 둘레의 배경 픽셀에 평면(1/z = a·u + b·v + c)을 RANSAC(`plane_iters` 50, 들어맞음 `plane_inlier_m` 0.05 m, 최소 `plane_min_inliers` 30)으로 맞춰 판 가운데의 깊이. 평면이 안 맞으면 둘레 깊이 가운데 값 | `exit_sign` |
+
+- 형식: `class_depth_modes: ["door=floor_or_frame", "exit_sign=plane"]`. 모르는 이름·방법은 켤 때 경고하고 무시(default).
+- default 가 아닌 클래스는 발자국·밑점도 가운데 값이 아니라 고른 거리 ± 0.5 m 점으로 만든다 (열린 문이면 문틀 점).
+- 근거: 마스크 깊이의 가운데 값·가운데 값 둘레만 남기기는 흔한 방법([OpenNav](https://arxiv.org/pdf/2408.13936), [ObjectCarver](https://arxiv.org/pdf/2407.19108))이지만 열린 문은 가운데가 배경이라 안 맞는다.
+  열린 문을 벽 평면의 틈으로 보고 문틀 위치를 쓰는 것은 [Quintana 2016](https://www.cyberbuild.eng.ed.ac.uk/sites/cyberbuild.eng.ed.ac.uk/files/publications/conference/Quintana-2016-IPIN.pdf) 이 정리한 방법들,
+  깊이가 비는 면(거울·반사)을 둘레 깊이로 평면을 맞춰 메우는 것은 [Mirror3D (CVPR 2021)](https://openaccess.thecvf.com/content/CVPR2021/papers/Tan_Mirror3D_Depth_Refinement_for_Mirror_Surfaces_CVPR_2021_paper.pdf)·표지판 평면 맞춤([US10859395](https://image-ppubs.uspto.gov/dirsearch-public/print/downloadPdf/10859395)) 과 같은 생각.
+- 확인 1 — 합성 시험 `test/test_object_depth.cpp` (전/후 거리 오차를 출력): 열린 문(문 너머 4.5 m 방) 옛 2.50 → 새 0.00 m, 비스듬한 열린 문 + 깊이 잡음 1.47 → 0.00 m,
+  유도등(깊이 90 % 빔 + 반사) 2.40 → 0.00 m, 유도등 깊이 전부 빔 못 잼 → 0.00 m, 닫힌 문·문 너머가 5 m 밖·기둥 하나 가림은 둘 다 같음.
+- 확인 2 — 실물 녹화 (깊이 정렬, 2026-11-26 PC 에서 로봇과 같은 ONNX 로 탐지, 라이다 같은 방향 거리와 비교): 문은 전부 닫힌 문, 비상구는 깊이 있는 녹화에 없음.
+  1104_R_static_aligned 문(점수 0.5 이상 88 번) 라이다와 차 가운데 0.17 → 0.17 m, 최대 0.28 → 0.23 m · 1116_fuel_rl_1 문 108 번 가운데 0.20 → 0.21 m.
+  닫힌 문에서는 옛 방법과 같다(새 − 옛 가운데 0.00 m)는 확인이고, 열린 문·유도등 실물 확인은 아직 못 함. 라이다와의 0.17~0.2 m 차는 두 방법 공통(깊이 카메라 ↔ 라이다 차).
+  1116 녹화(주행 중)는 문 점수가 대부분 0.3~0.45 라 `min_score` 0.5 에 걸려 지도에 안 올라갔다 (1104·1123 서서 본 것은 0.8~0.9) — 문 탐지 115 장 중 0.5 이상 9 · 0.35 이상 79.
+  그래서 클래스별 점수 하한 `class_min_scores: ["door=0.35"]` (탐지기 `conf_threshold` 와 같게, 안 적은 클래스는 `min_score`) — 잘못 탐지 한두 번은 `min_hits` 가 거름.
+
 ## 스레드·메모리 (2026-11-17)
 
 로봇에서 그때의 탐사 위층 언어 모델 서버(약 4.1 GB + 요청 버퍼 — 2026-11-23 지움)가 인식 + RViz 와 같이 돌 때 GPU 메모리 부족(NvMap error 12)으로 죽어 인식 쪽을 줄였다.
