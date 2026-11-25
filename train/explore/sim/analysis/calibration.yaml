@@ -38,6 +38,17 @@ turn:
   - {bag: 1104_M_cmd_mix, role: validate}      # v·ω 조합 계단 — 돌 때 미끄러짐 몫
   - {bag: 1103_M_cmd2, role: validate}         # 0.8 m/s + 2 rad/s 펄스
 
+# 방향 바뀜(와리가리) — 사건마다 잃는 시간 · 같은 명령열 → 궤적 (real_limo.md "와리가리", 2026-11-26). MOTION_CHECK_DUMP 로 시뮬 몸 v · ω 를 뽑아 실물 자이로 · 라이다(lo_*) · 지도(map_*)와 견줌.
+# 맞춤 녹화로 후보 모형(뒤집힘 지연 · 바퀴 멈칫 · 몸 회전 지연)을 맞추고 확인 녹화로 봄 — 모두 확인에서 나빠져 안 넣음
+transition:
+  - {bag: 1124_explore_spin3, role: fit, skip: [[0, 45.5]]}   # 지금 탐사 노드 65 s — 도는 쪽 뒤집힘 21 · 달리다 제자리 회전 8
+  - {bag: 1103_M_cmd2, role: fit, skip: [[0, 4.7]]}          # 급반전 ±3 rad/s
+  - {bag: 1116_fuel_rl_1, role: validate}                     # 뒤집힘 76 (명령 117 /분)
+  - {bag: 1116_decider_1, role: validate}                     # /cmd_vel 있는 42 s (167 ~ 209 s) — 뒤집힘 105
+  - {bag: 1104_M_cmd_mix, role: validate}
+  - {bag: 1104_M_cmd_mecanum, role: validate}
+  - {bag: 1103_M_cmd1, role: validate, skip: [[186.3, 188.2]]}
+
 # 몸 참값 — motion_check --set analysis/calibration.yaml fit|validate --body [--fit] [--table]. CSV 는 motion_export (라이다 스캔 맞추기 몸 자세 lo_* 열).
 # 명령 → 몸 움직임(라이다 몸 vx · 자이로 ω · 정지→정지 이동)과 멈춤 응답. 옆(vy) 명령 구간은 도구가 스스로 뺀다 (시뮬은 정상 메카넘 가정, real_limo.md 구동 절).
 # 맞춤은 앞뒤 단독 ±0.3·±0.6·±1.0 m/s 와 제자리 ±1·±2·±3 rad/s 가 다 든 mecanum (넓은 범위), 확인은 v·ω 조합만 든 mix

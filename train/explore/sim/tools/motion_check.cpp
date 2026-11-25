@@ -143,7 +143,7 @@ Sum replay(const Rec& rec, const Model& m, const sim::Floor& fl) {
   FILE* dump = nullptr;
   if (const char* dp = std::getenv("MOTION_CHECK_DUMP")) {
     dump = std::fopen((std::string(dp) + std::to_string(n_dump++) + ".csv").c_str(), "w");
-    if (dump) std::fprintf(dump, "t,skip,cmd_v,cmd_w,sim_wv,sim_ww,sim_bw,odom_v,odom_w,gyro\n");
+    if (dump) std::fprintf(dump, "t,skip,cmd_v,cmd_w,sim_wv,sim_ww,sim_bw,odom_v,odom_w,gyro,sim_bv\n");
   }
   for (size_t i = 0; i < rec.rows.size(); ++i) {
     const Row& r = rec.rows[i];
@@ -153,7 +153,8 @@ Sum replay(const Rec& rec, const Model& m, const sim::Floor& fl) {
     float bv, bw;
     const float prev_bv = st.bv;
     sim::drive_step(m, m.wl, st, cv, cw, dt, fl, &bv, &bw);
-    if (dump) std::fprintf(dump, "%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", r.t, (int)r.skip, cv, cw, st.wv, st.ww, bw, r.odom_v, r.odom_w, r.gyro);
+    if (dump) std::fprintf(dump, "%.4f,%d,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f,%.4f\n", r.t, (int)r.skip, cv, cw, st.wv, st.ww, bw, r.odom_v, r.odom_w, r.gyro,
+                           bv);
     if (r.skip) continue;
     if (!std::isnan(r.acc)) {
       const float a = (bv - prev_bv) / dt;
