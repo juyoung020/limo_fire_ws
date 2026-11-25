@@ -42,7 +42,7 @@
 | 처음 설치 | 자동 탐사(규칙으로 갈 곳을 고르고 A* 로 주행)로 건물을 빠르게 훑어 지도를 만들고, 소화기·문·비상구 위치를 등록 |
 | 매일 밤 | 지도 위를 순찰·점검하며 소방 시설 지도를 갱신 |
 | 순찰 중 불 발견, 또는 화재 감지기 신호 | 그 위치로 출동해 YOLO + 거리로 불의 실제 크기를 추정 |
-| 작은불 | 소방당국에 신고하고, 열화상으로 확인한 뒤 노즐을 조준해 물로 끔 |
+| 작은불 | 소방당국에 신고하고, 쏠 자리로 다가가 탁구공 발사대로 불(과녁)을 맞혀 넘어뜨림 — 불이 안 보이면 순찰로 돌아감 |
 | 큰불 | 접근하지 않고 위치와 크기를 소방당국에 신고 |
 | 연기가 짙을 때 | 저장된 지도 + 초음파로 주행하고, 레이더로 구역별 인원을 집계 |
 | 건물 안 사람 발견 | 가장 가까운 비상구·소화기를 음성으로 안내 |
@@ -54,17 +54,17 @@
 <div align="center">
 <img src="docs/assets/behavior_tree.png" width="680" alt="임무 행동 트리">
 
-<sub>임무 행동 트리 — 판단은 BT가, 탐사 전략만 따로 된 노드(규칙 위층 + A*)가 맡고, 실패하면 고전 방식으로 넘어간다</sub>
+<sub>임무 행동 트리 — 판단은 BT가, 탐사 전략만 따로 된 노드(규칙 위층 + A*)가 맡고, 실패하면 고전 방식으로 넘어간다. 그림은 처음 설계(RL 탐사·물 분사)라 지금 트리와 다르다 — 지금 트리는 <a href="src/limo_fire/limo_fire_bt/behavior_trees/limo_fire_bt.xml">limo_fire_bt.xml</a></sub>
 </div>
 
 <br>
 
 | 모듈 | 방법 |
 |---|---|
-| 임무·판단 | Nav2 BehaviorTree.CPP 플러그인 |
+| 임무·판단 | BehaviorTree.CPP v4 임무 노드 `mission` (Nav2 bt_navigator 와 따로 돌고, 주행은 Nav2 액션을 부름) |
 | 첫 지도 탐사 | 두 층: 위층 규칙이 프론티어 후보 가운데 점수 1 등으로 갈 곳을 고르고, 아래층이 로봇 지도 위 A* 경로를 따라감 (2026-11-16 실물 시험으로 정함, 위층은 2026-11-23 규칙으로 확정). 실패하면 프론티어 탐사로 Fallback |
 | 불 탐지·크기 | YOLO + 거리(depth → 라이다 → 바닥 평면 가정) |
-| 조준 | 방식 미정 (강화학습 또는 화면 오차 PID + 거리별 보정표) |
+| 조준·발사 | 조준 노드 `approach_aim`: 불 관측으로 쏠 자리 후보를 골라 Nav2 로 다가가고, 제자리 회전으로 좌우를(0.3° 에서 멈춤)·짧은 직진으로 거리를 맞춘 뒤 장전+발사 한 번. 공이 휘는 만큼은 보정 각 `aim_yaw_bias_deg` |
 | 연기 모드 | 라이다·카메라 없이 저장 지도 위를 오도메트리·IMU 로 주행, 초음파로 지도 벽에 맞춰 위치 보정·지도에 없는 장애물을 지도에 더함 |
 | 인원 집계 | 레이더 표적을 지도 좌표에서 칼만필터로 추적, 정지한 사람 유지 |
 | 보고·안내 | rosbridge 웹 앱, 오프라인 음성 안내 |
@@ -98,7 +98,7 @@
 
 실행 방법은 [limo_fire_explore](src/limo_fire/limo_fire_explore/README.md), 시뮬·확인 도구는 [train/explore](train/explore/README.md).
 
-실물 단발 임무의 `a` 명령은 최근 표적이 없으면 프론티어 탐사를 켜고, 표적을 발견하면 탐사를 멈춘 뒤 접근·조준·장전·발사로 이어진다. [실행 순서와 검증 범위](src/limo_fire/limo_fire_hardware/REAL_FIRE_TEST.md). 탐색 노드는 별도로 실행해야 하며 실물 전체 연속 발사는 아직 검증하지 않았다.
+실물에서 불을 보고 스스로 쏘는 길은 둘이다. 임무 BT(`bt:=true`)는 순찰 중 작은 불을 보면 발사대 모드로 조준 노드를 불러 한 발 쏘고, 쏜 뒤엔 사람이 공을 다시 넣을 때까지 기다리며, 불이 사라졌는지 본 뒤 순찰로 돌아간다 ([limo_fire_bt](src/limo_fire/limo_fire_bt/README.md)). 발사대 터미널의 단발 임무 `a` 명령은 BT 없이 시험하는 길로, 최근 표적이 없으면 프론티어 탐사를 켜고 표적을 발견하면 탐사를 멈춘 뒤 접근·조준·장전·발사로 이어진다 ([실행 순서와 검증 범위](src/limo_fire/limo_fire_hardware/REAL_FIRE_TEST.md)). 둘 다 순찰·탐사부터 발사·재개까지 실물에서 끝까지 이어 돈 판은 아직 없다.
 
 <br>
 
@@ -111,10 +111,9 @@ AgileX LIMO Pro(라이다, depth 카메라, IMU) 위에 ESP32로 제어하는 �
 | 열화상 MLX90640 (32×24) | 작은불 열원 확인 |
 | 24GHz 레이더 HLK-LD2450 | 연기 속 사람 감지 |
 | 초음파 HC-SR04 ×2 (앞 좌우 ±10°) | 연기 속 장애물, 위치 보정 |
-| 서보 DS3218 + MG996R | 노즐 팬·틸트 조준 |
-| 12V 다이어프램 펌프 + MOSFET | 물 분사 |
+| 서보 DS3218 | 탁구공 발사대 레버 (장전·발사) — 아래 |
 
-전체 목록과 전원 확인 사항은 [부품 목록](docs/parts.md)에 있다.
+전체 목록과 전원 확인 사항은 [부품 목록](docs/parts.md)에 있다. 처음 계획한 물 노즐(서보 팬·틸트)과 12V 펌프는 탁구공 발사대로 바꿔 쓰지 않는다.
 
 ### 탁구공 발사대
 
@@ -150,7 +149,7 @@ LIMO 지붕 나사 구멍에 고정하는 3D 출력(PLA) 발사대. 서보 두 �
 
 펌웨어 값: 장전 +67.3°, 장전 뒤 1.0 s 대기, 발사 -24°. 설계·검증 문서는 [`hardware/modeling/탁구공발사대/v5/설계_v5.md`](hardware/modeling/탁구공발사대/v5/설계_v5.md).
 
-발사대는 ESP32-S3 GPIO4 레버 서보 하나만 움직인다(각도 서보는 떼고 발사대 각을 기구로 15° 고정, 2026-11-20). 센서와 같은 펌웨어·같은 USB 포트이고, ROS 쪽은 [ESP32 다리](src/limo_fire/limo_fire_esp32_bridge/README.md)가 장전·발사 액션 `/launcher/launch`·레버 켜기 `/launcher/enable`·상태 `/launcher/state` 를 낸다. 탐지·접근·좌우 조준과 터미널은 [limo_fire_hardware](src/limo_fire/limo_fire_hardware/README.md), 실행 순서는 [REAL_FIRE_TEST.md](src/limo_fire/limo_fire_hardware/REAL_FIRE_TEST.md). 자동 발사는 기본으로 꺼져 있다. 펌웨어 원본을 PC 가상 시리얼로 돌린 시험은 통과했지만 실물 공 발사·명중은 아직 검증하지 않았다. 기존 물 노즐 행동 트리와는 별도 시험 경로다.
+발사대는 ESP32-S3 GPIO4 레버 서보 하나만 움직인다(각도 서보는 떼고 발사대 각을 기구로 15° 고정, 2026-11-20). 센서와 같은 펌웨어·같은 USB 포트이고, ROS 쪽은 [ESP32 다리](src/limo_fire/limo_fire_esp32_bridge/README.md)가 장전·발사 액션 `/launcher/launch`·레버 켜기 `/launcher/enable`·상태 `/launcher/state` 를 낸다. 탐지·접근·좌우 조준과 터미널은 [limo_fire_hardware](src/limo_fire/limo_fire_hardware/README.md), 실행 순서는 [REAL_FIRE_TEST.md](src/limo_fire/limo_fire_hardware/REAL_FIRE_TEST.md). 자동 발사는 기본으로 꺼져 있다(`aim_auto_fire:=true` 로 켬). 2026-11-23 실물에서 조준 임무가 끝까지 돌아 7 발을 쐈다 — 회전축은 표적에서 1 cm 안으로 섰지만 공이 왼쪽으로 휘고 흩어져 명중은 아직 불안정하다(기구 원인 찾는 중). 임무 BT 의 작은 불 대응이 이 발사대를 쓴다.
 
 ## 폴더
 
@@ -212,6 +211,13 @@ ros2 launch limo_fire_bringup real.launch.xml slam:=false [map:=<지도 yaml>]  
 인자 없이 한 줄이면 센서·섀시·ESP32 센서(열화상·초음파·레이더)·지도 만들기·Nav2·YOLO·프론티어 탐사·순찰·발사대 조준·연기 모드와
 통합 뷰어(로봇 화면, RViz 대신)가 모두 **멈춘 채** 뜬다. 바퀴는 뷰어에서 모드를 켜야 움직인다(리모컨 오토, SWB 위).
 처음부터 지도를 다시 그리려면 뷰어 지도 칸의 **🗑 지도 초기화**(두 번 누름). ESP32 가 안 꽂혀 있어도 launch 는 그대로 돌고 그 칸만 "안 옴"과 까닭이 뜬다.
+불을 보면 스스로 다가가 쏘게 하려면(임무 BT 발사대 모드 — 로봇이 움직이고 공이 나가니 주변을 비우고 리모컨 오토):
+
+```bash
+ros2 launch limo_fire_bringup real.launch.xml bt:=true aim_motion:=true aim_drive_verified:=true aim_auto_fire:=true
+ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty   # 쏜 뒤 공을 다시 넣었을 때
+```
+
 단계별로 따로 띄우는 법(`robot.launch.xml`·`mapping.launch.xml`·`navigation.launch.xml`, WeGo 대시보드 버튼과 같은 구성)과 인자 표는 [limo_fire_bringup](src/limo_fire/limo_fire_bringup/README.md).
 
 Isaac Sim USD(`WegoLimoUSD.zip`, 약 65MB)는 용량 때문에 저장소에 없다. [WeGo 가이드](https://goofy-pleasure-a84.notion.site/Limo-Isaac-Sim-1ff09b2ac4bf8086bdf5e94521f74946)에서 받아 푼다.
