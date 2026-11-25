@@ -12,6 +12,9 @@
 //   연기 모드 속도 한도 (Nav2 speed_limit), 연기 속 추정 자세 + 쌓인 불확실성.
 //   연기 속 위치 (smoke_localization, 기본 wall): 바퀴 + IMU(EKF) 위에 초음파 메아리를 저장 지도 벽에 맞춰 map → odom 을 조금씩 고친다.
 //     초음파가 끊기거나 지도와 안 맞으면 고치기를 쉬고(바퀴 + IMU 만) 괜찮아지면 다시 고친다 (wall_health.hpp).
+//   진입 전 자세 검사 (entry_check.hpp): 평상시 라이다가 저장 지도와 맞는지 주기마다 보고 통과한 자세를 기억한다.
+//     들어갈 때 지금 검사가 떨어지면 good_max_age 안에 통과한 자세로 시작하고, 그것도 없으면 그대로 들어가되
+//     시작 불확실성을 크게 잡고 상태(smoke_mode/status entry_uncertain)에 알린다 — 사람이 /initialpose 로 고칠 수 있다.
 //   갱신 지도: 초음파로 찾은 지도에 없는 장애물을 저장 지도에 더해(sonar_memory.hpp) smoke_mode/map 으로 낸다.
 //     연기 모드에서 나와도 유지, smoke_mode/clear_map 으로 지움, smoke_mode/save_map 으로 원본과 다른 파일에 저장(Nav2 map_saver).
 //     연기 모드 밖에서는 장애물 지도에 넣지 않는다(라이다가 본다).
@@ -23,6 +26,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdio>
 #include <ctime>
 #include <deque>
 #include <filesystem>
@@ -36,6 +40,7 @@
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
 #include "geometry_msgs/msg/transform_stamped.hpp"
 #include "limo_fire_msgs/msg/smoke_status.hpp"
+#include "limo_fire_navigation/entry_check.hpp"
 #include "limo_fire_navigation/map_raycast.hpp"
 #include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/sonar_wall.hpp"
@@ -150,6 +155,28 @@ class SmokeModeNode : public rclcpp::Node {
         hp.good_ticks < 1 || hp.jump_window <= 0.0 || hp.max_shift_xy <= 0.0 || hp.max_shift_yaw <= 0.0)
       throw std::invalid_argument("smoke_mode: wall.health.* 파라미터 확인 (min_inlier_ratio 는 [0, 1])");
     health_ = WallHealth(hp);
+    // 진입 전 자세 검사 (entry_check.hpp): 라이다 끝점이 저장 지도 벽에 맞는지 + AMCL σ
+    ep_.enabled = declare_parameter<bool>("entry_check.enabled", ep_.enabled);
+    ep_.rate = declare_parameter<double>("entry_check.rate", ep_.rate);
+    ep_.scan_max_age = declare_parameter<double>("entry_check.scan_max_age", ep_.scan_max_age);
+    ep_.range_max = declare_parameter<double>("entry_check.range_max", ep_.range_max);
+    ep_.max_points = declare_parameter<int>("entry_check.max_points", ep_.max_points);
+    ep_.min_points = declare_parameter<int>("entry_check.min_points", ep_.min_points);
+    ep_.inlier_dist = declare_parameter<double>("entry_check.inlier_dist", ep_.inlier_dist);
+    ep_.min_inlier_ratio = declare_parameter<double>("entry_check.min_inlier_ratio", ep_.min_inlier_ratio);
+    ep_.max_rms = declare_parameter<double>("entry_check.max_rms", ep_.max_rms);
+    ep_.max_sigma_xy = declare_parameter<double>("entry_check.max_sigma_xy", ep_.max_sigma_xy);
+    ep_.max_sigma_yaw = declare_parameter<double>("entry_check.max_sigma_yaw", ep_.max_sigma_yaw);
+    ep_.good_max_age = declare_parameter<double>("entry_check.good_max_age", ep_.good_max_age);
+    ep_.uncertain_init_xy = declare_parameter<double>("entry_check.uncertain_init_xy", ep_.uncertain_init_xy);
+    ep_.uncertain_init_yaw = declare_parameter<double>("entry_check.uncertain_init_yaw", ep_.uncertain_init_yaw);
+    if (ep_.rate <= 0.0 || ep_.scan_max_age <= 0.0 || ep_.range_max <= 0.0 || ep_.min_points < 1 ||
+        ep_.max_points < ep_.min_points || ep_.inlier_dist <= 0.0 || ep_.min_inlier_ratio < 0.0 || ep_.min_inlier_ratio > 1.0 ||
+        ep_.max_rms <= 0.0 || ep_.max_sigma_xy <= 0.0 || ep_.max_sigma_yaw <= 0.0 || ep_.good_max_age < 0.0 ||
+        ep_.uncertain_init_xy <= 0.0 || ep_.uncertain_init_yaw <= 0.0)
+      throw std::invalid_argument("smoke_mode: entry_check.* 파라미터 확인 (min_inlier_ratio 는 [0, 1], max_points ≥ min_points)");
+    entry_sxy_ = wall_init_xy_;
+    entry_syaw_ = wall_init_yaw_;
     // 지도에 없는 장애물 기억 → 갱신 지도 (sonar_memory.hpp). 초음파는 앞면만 봐서 두께 depth 만큼 덧그린다
     obs_enabled_ = declare_parameter<bool>("sonar_obstacles.enabled", true);
     MemoryParams mp;
@@ -234,6 +261,7 @@ class SmokeModeNode : public rclcpp::Node {
           }));
     }
     wall_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/wall_fix", 10);
+    entry_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/entry_check", 10);
     status_pub_ = create_publisher<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched);
     smoke_map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched);
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
@@ -275,6 +303,7 @@ class SmokeModeNode : public rclcpp::Node {
     map_timer_ = every(map_period_, [this] {
       if (map_dirty_) publish_smoke_map();
     });
+    if (ep_.enabled) entry_timer_ = every(1.0 / ep_.rate, [this] { on_entry_tick(); });
 
     publish_active();
     publish_status();
@@ -302,7 +331,8 @@ class SmokeModeNode : public rclcpp::Node {
       leave();
     }
     res->success = true;
-    res->message = smoke_ ? "연기 모드 켬" : "평상시로 돌아옴";
+    res->message = smoke_ ? (entry_note_.empty() ? std::string("연기 모드 켬") : "연기 모드 켬 — " + entry_note_)
+                          : "평상시로 돌아옴";
   }
 
   bool enter(std::string& why) {
@@ -323,6 +353,7 @@ class SmokeModeNode : public rclcpp::Node {
       why = odom_frame_ + " → " + base_frame_ + " TF 없음";
       return false;
     }
+    entry_start();   // 진입 전 자세 검사 — 떨어져도 들어간다(시작 불확실성을 키우고 알림)
     smoke_ = true;
     last_odom_base_ = *ob;
     dist_m_ = 0.0;
@@ -346,6 +377,127 @@ class SmokeModeNode : public rclcpp::Node {
     return true;
   }
 
+  // ---- 진입 전 자세 검사 (entry_check.hpp) ----------------------------------------------------------
+  struct EntryResult {
+    EntryReason reason = EntryReason::kNoScan;
+    ScanFit fit;
+    double sxy = 0.0, syaw = 0.0;
+  };
+
+  // 마지막 라이다 스캔 끝점을 map_odom 으로 지도에 놓고 벽에 맞는지 본다 (+ 마지막 평상시 자세 σ)
+  EntryResult entry_check(const tf2::Transform& map_odom) {
+    EntryResult r;
+    r.sxy = last_sxy_;
+    r.syaw = last_syaw_;
+    bool scan_ok = false;
+    if (last_scan_ && dist_ && (now() - last_scan_rx_).seconds() <= ep_.scan_max_age) {
+      const auto& s = *last_scan_;
+      const rclcpp::Time t(s.header.stamp, get_clock()->get_clock_type());
+      if (const auto ol = odom_frame_at(s.header.frame_id, t, "라이다", "진입 검사 못 함")) {
+        scan_ok = true;
+        const tf2::Transform ml = map_odom * *ol;
+        const double rmax = std::min(static_cast<double>(s.range_max), ep_.range_max);
+        std::vector<std::pair<double, double>> all;
+        all.reserve(s.ranges.size());
+        for (size_t i = 0; i < s.ranges.size(); ++i) {
+          const double d = s.ranges[i];
+          if (!std::isfinite(d) || d < s.range_min || d > rmax) continue;
+          const double a = s.angle_min + static_cast<double>(i) * s.angle_increment;
+          const tf2::Vector3 p = ml * tf2::Vector3(d * std::cos(a), d * std::sin(a), 0.0);
+          all.emplace_back(p.x(), p.y());
+        }
+        // max_points 보다 많으면 고르게 솎는다
+        const size_t n = all.size(), keep = std::min(n, static_cast<size_t>(ep_.max_points));
+        std::vector<std::pair<double, double>> pts;
+        pts.reserve(keep);
+        for (size_t i = 0; i < keep; ++i) pts.push_back(all[i * n / keep]);
+        r.fit = scan_fit(*dist_, pts, ep_.inlier_dist);
+      }
+    }
+    r.reason = judge_entry(scan_ok, r.fit, r.sxy, r.syaw, ep_);
+    return r;
+  }
+
+  // 기록용: [지도 안 끝점, 맞는 점, 맞는 비율, 맞는 점 rms, σxy, σyaw, 통과(1/0), 까닭 번호(EntryReason), 연기 진입 순간(1/0)]
+  void publish_entry(const EntryResult& r, bool at_enter) {
+    std_msgs::msg::Float64MultiArray m;
+    m.data = {static_cast<double>(r.fit.points), static_cast<double>(r.fit.inliers), r.fit.ratio, r.fit.rms, r.sxy, r.syaw,
+              r.reason == EntryReason::kOk ? 1.0 : 0.0, static_cast<double>(static_cast<int>(r.reason)), at_enter ? 1.0 : 0.0};
+    entry_pub_->publish(m);
+  }
+
+  std::string entry_detail(const EntryResult& r) const {
+    char buf[160];
+    switch (r.reason) {
+      case EntryReason::kMismatch:
+      case EntryReason::kFewPoints:
+        std::snprintf(buf, sizeof(buf), "%s — 점 %d 개 중 맞음 %.0f %%, rms %.3f m", entry_text(r.reason), r.fit.points,
+                      100.0 * r.fit.ratio, r.fit.rms);
+        return buf;
+      case EntryReason::kUncertain:
+        std::snprintf(buf, sizeof(buf), "%s — σ %.2f m · %.1f°", entry_text(r.reason), r.sxy, r.syaw * 180.0 / M_PI);
+        return buf;
+      case EntryReason::kOk:
+        std::snprintf(buf, sizeof(buf), "%s — 라이다 점 %.0f %% 맞음", entry_text(r.reason), 100.0 * r.fit.ratio);
+        return buf;
+      default:
+        return entry_text(r.reason);
+    }
+  }
+
+  // 평상시 주기 검사: 통과한 자세(map → odom)를 기억해 두고, 통과 ↔ 실패가 바뀌면 알린다.
+  // 빨리 돌 때는 매 틱 오갈 수 있어(2026-11-24 실물 녹화 재생) 로그는 10 s 에 한 번 넘지 않게 하고 그때의 상태를 적는다 — 매 틱 값은 entry_check 토픽에
+  void on_entry_tick() {
+    if (smoke_ || !map_odom_ || !dist_) return;
+    const EntryResult r = entry_check(*map_odom_);
+    publish_entry(r, false);
+    const bool ok = r.reason == EntryReason::kOk;
+    const rclcpp::Time t = now();
+    if (ok) last_good_ = GoodPose{t, *map_odom_, r.sxy, r.syaw};
+    if (last_entry_ok_ && *last_entry_ok_ == ok) return;
+    if (last_entry_log_ && (t - *last_entry_log_).seconds() < 10.0) return;
+    if (ok) RCLCPP_INFO(get_logger(), "진입 전 자세 검사 통과: %s", entry_detail(r).c_str());
+    else RCLCPP_WARN(get_logger(), "진입 전 자세 검사 실패: %s (지금 켜면 최근 통과 자세로, 없으면 '시작 자세 불확실'로 들어감)",
+                     entry_detail(r).c_str());
+    last_entry_ok_ = ok;
+    last_entry_log_ = t;
+  }
+
+  // 들어가는 순간: 지금 검사 → 실패면 good_max_age 안의 통과 자세 → 그것도 없으면 그대로 두고 시작 불확실성을 키운다.
+  // 시작 σ 는 벽 맞추기 사전(reset_wall_cov)과 추정 자세 공분산(estimate) 둘 다에 쓴다
+  void entry_start() {
+    entry_uncertain_ = false;
+    entry_note_.clear();
+    entry_sxy_ = wall_init_xy_;
+    entry_syaw_ = wall_init_yaw_;
+    if (!ep_.enabled) return;
+    const EntryResult r = entry_check(*map_odom_);
+    publish_entry(r, true);
+    if (r.reason == EntryReason::kOk) {
+      entry_sxy_ = std::max(wall_init_xy_, r.sxy);
+      entry_syaw_ = std::max(wall_init_yaw_, r.syaw);
+      entry_note_ = "시작 자세 확인 (" + entry_detail(r) + ")";
+      RCLCPP_INFO(get_logger(), "%s", entry_note_.c_str());
+      return;
+    }
+    const double age = last_good_ ? (now() - last_good_->t).seconds() : -1.0;
+    if (last_good_ && age <= ep_.good_max_age) {
+      map_odom_ = last_good_->map_odom;   // 그 뒤 움직임은 odom → base(바퀴 + IMU)가 이어 준다
+      entry_sxy_ = std::max(wall_init_xy_, last_good_->sxy);
+      entry_syaw_ = std::max(wall_init_yaw_, last_good_->syaw);
+      char buf[64];
+      std::snprintf(buf, sizeof(buf), "%.1f s 전 확인한 자세로 시작", age);
+      entry_note_ = std::string(buf) + " (지금은 " + entry_detail(r) + ")";
+      RCLCPP_WARN(get_logger(), "%s", entry_note_.c_str());
+      return;
+    }
+    entry_uncertain_ = true;
+    entry_sxy_ = ep_.uncertain_init_xy;
+    entry_syaw_ = ep_.uncertain_init_yaw;
+    entry_note_ = "시작 자세 불확실: " + entry_detail(r) + " — RViz 2D Pose Estimate 로 고쳐 주세요";
+    RCLCPP_WARN(get_logger(), "%s", entry_note_.c_str());
+  }
+
   void leave() {
     // 지금 추정 자세를 쌓인 불확실성과 함께 AMCL 에 넘긴다. AMCL 은 다시 들어오는 스캔으로 이 근처에서 맞춘다.
     // 상태를 먼저 내린다: 이 노드도 /initialpose 를 받으므로(연기 속 사람 보정용) 자기 메시지를 사람 보정으로 받지 않게
@@ -361,6 +513,9 @@ class SmokeModeNode : public rclcpp::Node {
     if (obs_enabled_)
       RCLCPP_INFO(get_logger(), "초음파로 저장 지도에 더한 칸 %d 개 (smoke_mode/map 에 남김, 지우기는 smoke_mode/clear_map)",
                   memory_.cells());
+    last_entry_ok_.reset();   // 평상시 검사 결과를 다시 알리게
+    last_entry_log_.reset();
+    last_good_.reset();       // 연기 전 통과 자세는 이제 안 씀
     clear_costmaps();
     publish_active();
     publish_speed_limit();
@@ -373,7 +528,11 @@ class SmokeModeNode : public rclcpp::Node {
   void on_amcl_pose(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg) {
     // 연기 속에서는 스캔을 끊어 AMCL 이 새 자세를 내지 않지만, 혹시 와도 쓰지 않는다
     if (smoke_) return;
-    set_map_pose(*msg, rclcpp::Time(msg->header.stamp));
+    if (set_map_pose(*msg, rclcpp::Time(msg->header.stamp))) {
+      const auto& c = msg->pose.covariance;
+      last_sxy_ = std::sqrt(std::max(0.0, 0.5 * (c[0] + c[7])));
+      last_syaw_ = std::sqrt(std::max(0.0, c[35]));
+    }
   }
 
   void on_initialpose(const geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr msg) {
@@ -381,7 +540,12 @@ class SmokeModeNode : public rclcpp::Node {
     if (set_map_pose(*msg, rclcpp::Time(0, 0, get_clock()->get_clock_type()))) {
       dist_m_ = 0.0;
       turn_rad_ = 0.0;
+      entry_sxy_ = wall_init_xy_;
+      entry_syaw_ = wall_init_yaw_;
+      if (entry_uncertain_) entry_note_ = "사람이 시작 자세를 고침";
+      entry_uncertain_ = false;
       reset_wall_cov();
+      publish_status();
       RCLCPP_INFO(get_logger(), "연기 모드: 사람이 준 자세로 옮김, 쌓인 불확실성 초기화");
     }
   }
@@ -440,22 +604,27 @@ class SmokeModeNode : public rclcpp::Node {
   // 가장 최근 TF 를, 둘의 차가 echo_tf_tolerance 안일 때만 쓴다 (2026-11-20 실물에서 메아리를 전부 버려 벽을 못 봤다)
   // on_fail: 못 구했을 때 부르는 쪽이 하는 일 (로그용 — 장애물 기억은 "버림", 감속은 "감속(안전 쪽)")
   std::optional<tf2::Transform> odom_sensor(const sensor_msgs::msg::Range& m, const char* on_fail) {
-    const rclcpp::Time t(m.header.stamp, get_clock()->get_clock_type());
+    return odom_frame_at(m.header.frame_id, rclcpp::Time(m.header.stamp, get_clock()->get_clock_type()), "초음파", on_fail);
+  }
+
+  // 시각 t 의 odom → frame. 그 시각 TF 가 아직 없으면 가장 최근 TF 를 echo_tf_tolerance 안일 때만 (what: 로그의 센서 이름)
+  std::optional<tf2::Transform> odom_frame_at(const std::string& frame, const rclcpp::Time& t, const char* what,
+                                              const char* on_fail) {
     geometry_msgs::msg::TransformStamped ts;
     try {
-      ts = tf_buffer_->lookupTransform(odom_frame_, m.header.frame_id, t, rclcpp::Duration::from_seconds(0.05));
+      ts = tf_buffer_->lookupTransform(odom_frame_, frame, t, rclcpp::Duration::from_seconds(0.05));
     } catch (const tf2::TransformException&) {
       try {
-        ts = tf_buffer_->lookupTransform(odom_frame_, m.header.frame_id, tf2::TimePointZero);
+        ts = tf_buffer_->lookupTransform(odom_frame_, frame, tf2::TimePointZero);
         const double lag = std::fabs((t - rclcpp::Time(ts.header.stamp, get_clock()->get_clock_type())).seconds());
         if (lag > echo_tf_tolerance_) {
-          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "초음파: odom → %s TF 가 메아리와 %.2f s 차, %s",
-                               m.header.frame_id.c_str(), lag, on_fail);
+          RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s: odom → %s TF 가 측정 시각과 %.2f s 차, %s", what,
+                               frame.c_str(), lag, on_fail);
           return std::nullopt;
         }
       } catch (const tf2::TransformException& e) {
-        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "초음파: odom → %s TF 없음, %s: %s",
-                             m.header.frame_id.c_str(), on_fail, e.what());
+        RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "%s: odom → %s TF 없음, %s: %s", what, frame.c_str(),
+                             on_fail, e.what());
         return std::nullopt;
       }
     }
@@ -578,7 +747,8 @@ class SmokeModeNode : public rclcpp::Node {
   }
 
   void reset_wall_cov() {
-    wall_cov_ = {wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_xy_ * wall_init_xy_, 0, 0, 0, wall_init_yaw_ * wall_init_yaw_};
+    // 시작 σ: 진입 검사 결과 (entry_start — 통과면 max(wall.init, AMCL σ), 불확실이면 entry_check.uncertain_init)
+    wall_cov_ = {entry_sxy_ * entry_sxy_, 0, 0, 0, entry_sxy_ * entry_sxy_, 0, 0, 0, entry_syaw_ * entry_syaw_};
   }
 
   std::optional<tf2::Transform> odom_base() {
@@ -623,8 +793,8 @@ class SmokeModeNode : public rclcpp::Node {
     p.header.stamp = stamp;
     p.header.frame_id = global_frame_;
     tf2::toMsg(map_base, p.pose.pose);
-    const double sxy = xy_sigma0_ + xy_per_m_ * dist_m_;
-    const double syaw = yaw_sigma0_ + yaw_per_rad_ * turn_rad_;
+    const double sxy = std::max(xy_sigma0_, entry_sxy_) + xy_per_m_ * dist_m_;
+    const double syaw = std::max(yaw_sigma0_, entry_syaw_) + yaw_per_rad_ * turn_rad_;
     p.pose.covariance[0] = sxy * sxy;     // x
     p.pose.covariance[7] = sxy * sxy;     // y
     p.pose.covariance[35] = syaw * syaw;  // yaw
@@ -634,6 +804,8 @@ class SmokeModeNode : public rclcpp::Node {
   // ---- 라이다 길목 ---------------------------------------------------------------------------------
   void on_scan(const sensor_msgs::msg::LaserScan::SharedPtr msg) {
     if (smoke_) return;  // 연기 속 라이다는 쓰지 않는다. 장애물 지도에는 on_scan_tick 의 가상 스캔이 간다
+    last_scan_ = msg;   // 진입 전 자세 검사용 (평상시 것만)
+    last_scan_rx_ = now();
     scan_loc_pub_->publish(*msg);
     scan_obs_pub_->publish(*msg);
   }
@@ -760,6 +932,8 @@ class SmokeModeNode : public rclcpp::Node {
     s.fallback = smoke_ && localization_ == "wall" && health_.fallback();
     s.reason = s.fallback ? health_text(health_.reason()) : "";
     s.added_cells = static_cast<uint32_t>(std::max(0, memory_.cells()));
+    s.entry_uncertain = smoke_ && entry_uncertain_;
+    s.entry_note = smoke_ ? entry_note_ : "";
     status_pub_->publish(s);
   }
 
@@ -898,6 +1072,24 @@ class SmokeModeNode : public rclcpp::Node {
   std::deque<Echo> echoes_;
   std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> range_subs_;
   rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr wall_pub_;
+  // 진입 전 자세 검사
+  struct GoodPose {
+    rclcpp::Time t;
+    tf2::Transform map_odom;
+    double sxy, syaw;
+  };
+  EntryCheckParams ep_;
+  sensor_msgs::msg::LaserScan::SharedPtr last_scan_;   // 평상시 마지막 스캔
+  rclcpp::Time last_scan_rx_;
+  double last_sxy_ = 0.0, last_syaw_ = 0.0;           // 마지막 평상시 자세의 σ (Cartographer 자세는 0)
+  std::optional<GoodPose> last_good_;                  // 마지막으로 검사를 통과한 map → odom
+  std::optional<bool> last_entry_ok_;                  // 마지막으로 로그에 적은 검사 상태
+  std::optional<rclcpp::Time> last_entry_log_;
+  double entry_sxy_ = 0.05, entry_syaw_ = 0.03;        // 이번 연기 모드의 시작 σ
+  bool entry_uncertain_ = false;
+  std::string entry_note_;
+  rclcpp::Publisher<std_msgs::msg::Float64MultiArray>::SharedPtr entry_pub_;
+  rclcpp::TimerBase::SharedPtr entry_timer_;
 };
 
 }  // namespace limo_fire_navigation

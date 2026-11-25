@@ -54,6 +54,7 @@ recorder:
       - /smoke_mode/active
       - /smoke_mode/pose        # 연기 속 추정 자세
       - /smoke_mode/wall_fix    # 벽 맞추기 틱마다 고침·잔차·쓴 메아리 수 (건강 검사 판정 근거)
+      - /smoke_mode/entry_check # 진입 전 자세 검사 (라이다–지도 맞는 비율·rms, 1 Hz + 들어가는 순간) — 기준값 정하기
       - /smoke_mode/map         # 초음파로 더한 갱신 지도 (바뀔 때 1 s 마다)
       - /amcl_pose              # 저장 지도 모드의 평상시 자세
       - /smoke_slam_handover/slam_pose   # 지도 만들기 모드의 평상시 자세 (Cartographer)

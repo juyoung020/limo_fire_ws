@@ -48,6 +48,25 @@ smoke_mode:
         max_shift_xy: 0.20     # m, jump_window 동안 고친 양의 합이 넘으면 그 고침을 막고 쉼. 한 틱 최대 0.03 m(max_step_xy × blend) × 10 틱 = 0.30 m 의 2/3,
                                # 바퀴 오차 3 %(시뮬 잠정) × 0.70 m/s × 5 s ≈ 0.10 m 의 두 배
         max_shift_yaw: 0.10    # rad (약 6°)
+    # 진입 전 자세 검사 (include/limo_fire_navigation/entry_check.hpp, 2026-11-25): 연기 속에선 들어갈 때 자세를 바퀴 + IMU 가 끝까지 이어 가므로
+    #   평상시 라이다 끝점이 저장 지도 벽에 맞는지 주기마다 보고 통과한 자세를 기억한다. 들어갈 때 지금 검사가 떨어지면 good_max_age 안에
+    #   통과한 자세로 시작, 그것도 없으면 그대로 들어가되 시작 불확실성을 uncertain_init 으로 키우고 smoke_mode/status 에 알린다(사용자 결정: 거부 안 함).
+    #   결과는 smoke_mode/entry_check 로 냄(녹화됨). 값은 모두 잠정 — 실물 녹화의 비율·rms 분포로 정할 것
+    entry_check:
+      enabled: true          # false 면 검사 없이 예전처럼 (시작 σ = wall.init)
+      rate: 1.0              # Hz, 평상시 검사 주기
+      scan_max_age: 0.5      # s, 이보다 오래된 스캔이면 검사 못 함 (라이다 10 Hz 의 5 번)
+      range_max: 8.0         # m, 이보다 먼 빔은 안 씀 (먼 점은 각도 오차가 크게 번짐)
+      max_points: 360        # 이보다 많으면 고르게 솎음
+      min_points: 60         # 지도 안에 떨어진 끝점이 이보다 적으면 판단 못 함 (떨어짐)
+      inlier_dist: 0.10      # m, 벽 면까지 이 안이면 맞는 점 (지도 칸 0.05 + 라이다 잡음 ±0.03 여유)
+      min_inlier_ratio: 0.6  # 맞는 점 비율 — 지도에 없는 사람·가구 몫을 봐 줌 (잠정)
+      max_rms: 0.05          # m, 맞는 점의 rms
+      max_sigma_xy: 0.15     # m, AMCL σ 가 이보다 크면 떨어짐 (Cartographer 자세는 σ 0)
+      max_sigma_yaw: 0.09    # rad (약 5°)
+      good_max_age: 10.0     # s, 지금 떨어질 때 이 안에 통과한 자세가 있으면 그것으로 시작 (연기가 먼저 껴 라이다가 흐려진 경우)
+      uncertain_init_xy: 0.3 # m, 둘 다 없을 때 시작 σ (wall 사전·추정 자세 공분산)
+      uncertain_init_yaw: 0.15 # rad (약 9°)
     # 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그려 가상 스캔(장애물 지도)이 보게 한다.
     # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm).
     # 기억은 저장 지도 + 더한 칸 = 갱신 지도(/smoke_mode/map). 연기 모드에서 나와도 남고(장애물 지도엔 연기 모드 동안만), 지우기는 /smoke_mode/clear_map.

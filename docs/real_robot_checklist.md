@@ -114,6 +114,7 @@ real_calib range cal_front_left.csv --validate calv_front_left.csv   # → ultra
 - [ ] Nav2 설정 `nav2_sim.yaml` 과 실물용 설정 분리. 실물 속도·가속도 한도는 낮게 시작 (`progress.md` 의 "Nav2 설정은 실물 확인 남음")
 - [ ] 센서 차단 노드: 실물에서도 라이다·카메라 토픽을 끊는 방식이 시뮬과 같은지
 - [ ] 시작 순서: 라이다로 AMCL 초기 자세 → 라이다·카메라 차단 → `smoke_mode` 시작 (시뮬 절차와 같게)
+- [ ] 연기 모드 켤 때 진입 전 자세 검사 결과 확인: `/smoke_mode/set` 답·`/smoke_mode/status` `entry_note`. "시작 자세 불확실"이면 RViz `2D Pose Estimate` 로 고침. 켜기는 연기가 끼기 전, 지도에 있는 벽이 잘 보이는 자리에서
 - [ ] 실물 `/odom`·`/imu` 의미 확인: 거리는 엔코더 평균, 헤딩은 IMU. 시뮬 `limo_sensors.py` 와 같은지
 - [ ] 비상정지: 리모컨 모드 스위치(SWB)가 하드웨어 우선(리모컨이 오토 모드 위여야 `/cmd_vel` 이 섀시에 가고, 내리면 ROS 명령이 끊김). 연기 모드 속도 한도(`speed_limit` 0.70 m/s, 시뮬 기준 — 실물은 낮게 시작)와 초음파 0.6 m 안 감속(`slow`)은 이미 있음. **별도 소프트웨어 비상정지 노드는 아직 없음**
 
