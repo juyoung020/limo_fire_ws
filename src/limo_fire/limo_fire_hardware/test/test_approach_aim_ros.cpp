@@ -333,7 +333,7 @@ class AimRos : public ::testing::Test {
                                      "-p", "yaw_rate_drive_mode_verified:=true",   // 가짜 로봇은 차동(motion_mode 0)
                                      "-p", "max_travel_m:=5.0",   // 시험 표적은 원점에서 2 m — 접근 0.8 m
                                      "-p", "plan_timeout_s:=2.0", "-p", "navigation_timeout_s:=6.0", "-p",
-                                     "reacquire_timeout_s:=3.0"};
+                                     "reacquire_timeout_s:=3.0", "-p", "aim_yaw_bias_store:=" + dir_ + "/bias.txt"};
     for (const auto& p : aim_params) argv.insert(argv.end(), {"-p", p});
     aim_pid_ = spawn(argv, dir_ + "/aim.log");
     ASSERT_TRUE(start_->wait_for_service(10s)) << slurp(dir_ + "/aim.log");
@@ -502,6 +502,21 @@ TEST_F(AimRos, AimYawBiasCanBeChangedWhileRunning) {
   EXPECT_FALSE(set(1.0).successful);   // 조준 중
   EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
   EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
+  EXPECT_NEAR(std::stod(slurp(dir_ + "/bias.txt")), 2.0, 1e-9);   // 다시 켜도 쓰게 남김
+}
+
+// 다시 켰을 때: 남겨 둔 보정 각을 설정 파일 값(0) 대신 쓴다
+TEST_F(AimRos, StoredAimYawBiasIsUsedAfterRestart) {
+  {
+    std::ofstream f(dir_ + "/bias.txt");
+    f << 2.0 << "\n";
+  }
+  aim_params = {"motion_enabled:=true"};
+  start_fixture();
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
+  EXPECT_NE(slurp(dir_ + "/aim.log").find("저장된 보정 각"), std::string::npos);
 }
 
 // 이동 한도: 후보까지 0.8 m 인데 한도 0.6 m 면 Nav2 목표를 보내지 않고 까닭을 알린다

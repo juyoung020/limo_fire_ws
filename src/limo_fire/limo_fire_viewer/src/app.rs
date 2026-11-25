@@ -960,7 +960,7 @@ impl App {
         }
         ui.label(
             RichText::new(match now {
-                Some(b) => format!("지금 조준 노드 {b:+.1}° · 적용은 다음 조준부터 · 끄고 다시 띄우면 설정 파일 값 — 맞으면 설정 파일에도 넣을 것"),
+                Some(b) => format!("지금 조준 노드 {b:+.1}° · 적용은 다음 조준부터 · 적용한 값은 남아서 다시 켜도 씀 (~/.ros/limo_fire_aim_yaw_bias_deg, 지우면 설정 파일 값)"),
                 None => "조준 노드 소식 없음 — 적용 못 함".into(),
             })
             .font(font(12.0, false))

@@ -945,7 +945,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                     req.parameters.push(p);
                     request(&sp, &cl.aim_params, &req, &scene, move |sc, r| match r {
                         Ok(r) if r.results.first().map_or(false, |x| x.successful) => {
-                            sc.launcher.message = format!("보정 각 {v:+.1}° 적용 — 다음 조준부터 (끄고 다시 띄우면 설정 파일 값)")
+                            sc.launcher.message = format!("보정 각 {v:+.1}° 적용 — 다음 조준부터, 다시 켜도 씀")
                         }
                         Ok(r) => sc.launcher.error = format!("보정 각 거절: {}", r.results.first().map(|x| x.reason.clone()).unwrap_or_default()),
                         Err(e) => sc.launcher.error = format!("보정 각 요청 실패: {e}"),

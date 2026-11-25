@@ -12,6 +12,9 @@
 #include <atomic>
 #include <chrono>
 #include <cmath>
+#include <cstdlib>
+#include <filesystem>
+#include <fstream>
 #include <functional>
 #include <map>
 #include <memory>
@@ -87,6 +90,24 @@ class ApproachAim : public rclcpp::Node {
     yaw_tol_ = rad(p<double>("yaw_tolerance_deg", 1.5));
     yaw_stop_ = rad(p<double>("yaw_rate_stop_deg", 0.3));
     aim_bias_ = rad(p<double>("aim_yaw_bias_deg", 0.0));
+    // 운용 화면에서 적용한 보정 각을 파일에 남겨 다시 켜도 쓴다 (빈 글 = 안 남김). 파일이 있으면 설정 파일 값 대신
+    {
+      const char* home = std::getenv("HOME");
+      bias_store_ = p<std::string>("aim_yaw_bias_store",
+                                   std::string(home ? home : "/tmp") + "/.ros/limo_fire_aim_yaw_bias_deg");
+    }
+    if (!bias_store_.empty()) {
+      std::ifstream f(bias_store_);
+      double v = NAN;
+      if (f >> v && std::isfinite(v) && std::fabs(v) <= 10.0) {
+        RCLCPP_INFO(get_logger(), "저장된 보정 각 %+.2f° 를 씀 (설정 파일 %+.2f° 대신) — %s, 지우면 설정 파일 값", v,
+                    deg(aim_bias_), bias_store_.c_str());
+        aim_bias_ = rad(v);
+        set_parameter(rclcpp::Parameter("aim_yaw_bias_deg", v));
+      } else if (f.is_open()) {
+        RCLCPP_WARN(get_logger(), "보정 각 파일 %s 를 못 읽음 — 설정 파일 값", bias_store_.c_str());
+      }
+    }
     max_travel_ = p<double>("max_travel_m", 10.0);
     require_auto_ = p<bool>("require_remote_auto", true);
     auto_mode_ = static_cast<int>(p<int64_t>("remote_auto_control_mode", 1));
@@ -169,6 +190,7 @@ class ApproachAim : public rclcpp::Node {
       if (res.successful && bias) {
         aim_bias_ = rad(*bias);
         RCLCPP_INFO(get_logger(), "보정 각 aim_yaw_bias_deg → %+.2f° (다음 조준부터)", *bias);
+        save_bias(*bias);
       }
       return res;
     });
@@ -341,6 +363,14 @@ class ApproachAim : public rclcpp::Node {
     require_finite({mount_.x, mount_.y, mount_.z, mount_yaw_}, "발사대 장착");
     // 조준에 쓰는 방향 = 장착 방향 + 공이 휘는 양. 휘는 만큼 축을 반대로 돌려 겨눈다 (장착값 TF 는 실측 그대로 둔다)
     aim_yaw_ = mount_yaw_ + aim_bias_;
+  }
+  // 적용한 보정 각을 파일로 (다시 켜도 씀). 못 쓰면 알리기만 — 이번 실행에는 이미 적용됨
+  void save_bias(double v) {
+    if (bias_store_.empty()) return;
+    std::error_code ec;
+    std::filesystem::create_directories(std::filesystem::path(bias_store_).parent_path(), ec);
+    std::ofstream f(bias_store_, std::ios::trunc);
+    if (!(f << v << "\n")) RCLCPP_WARN(get_logger(), "보정 각을 %s 에 못 남김 — 다시 켜면 설정 파일 값", bias_store_.c_str());
   }
   bool launcher_usable() const { return launcher_state_ == "ready" || launcher_state_ == "off"; }
 
@@ -897,6 +927,7 @@ class ApproachAim : public rclcpp::Node {
   rclcpp::Service<Trigger>::SharedPtr start_srv_, cancel_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
+  std::string bias_store_;
   // 상태
   std::string phase_ = "idle", terminal_ = "cancelled", terminal_reason_, launcher_state_ = "unknown";
   bool active_ = false, after_alignment_ = false, cmd_owned_ = false;
