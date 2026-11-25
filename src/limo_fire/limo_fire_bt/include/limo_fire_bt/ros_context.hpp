@@ -58,7 +58,7 @@ struct MapObject
   std::string id;
   double score = 0;
   MapPoint p;
-  double size = 0;   // 앞면 넓이의 제곱근 (m). 모르면 0
+  double size = 0;   // 폭 (m): 앞면 넓이의 제곱근, 마스크로 못 잰 물체는 상자 너비. 모르면 0
 };
 
 class RosContext

@@ -13,6 +13,7 @@
 #include <std_msgs/msg/empty.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
+#include <vision_msgs/msg/detection3_d_array.hpp>
 
 #include "limo_fire_bt/nodes.hpp"
 
@@ -226,6 +227,37 @@ TEST_F(LauncherNodes, WaitForReloadTimesOut)
 {
   auto t = tree(R"(<WaitForReload topic="/t_launcher/reloaded" timeout_s="0.5"/>)");
   EXPECT_EQ(run(t, 3.0), BT::NodeStatus::FAILURE);
+}
+
+// 발사대 모드 진입의 불 폭: 마스크 넓이가 없으면 상자 너비 (전에는 0 → 작은 불 아님 → 발사대 모드를 못 고름)
+TEST_F(LauncherNodes, ObjectSizeFallsBackToBoxWidth)
+{
+  auto pub = aim_->node_->create_publisher<vision_msgs::msg::Detection3DArray>(
+    "/t_objects", rclcpp::QoS(1).reliable().transient_local());
+  vision_msgs::msg::Detection3DArray m;
+  auto add = [&](const std::string & id, double area_root, double width) {
+      auto & d = m.detections.emplace_back();
+      d.id = id;
+      auto & h = d.results.emplace_back();
+      h.hypothesis.class_id = "fire";
+      h.hypothesis.score = 0.9;
+      d.bbox.size.y = area_root;
+      d.bbox.size.x = width;
+    };
+  add("fire-1", 0.0, 0.15);   // 마스크 없음
+  add("fire-2", 0.2, 0.5);    // 마스크 넓이가 있으면 그것
+  add("fire-3", 0.0, 0.0);    // 둘 다 모름
+  pub->publish(m);
+  ctx_->objects("/t_objects", "fire", 0.0);   // 첫 호출이 구독을 만든다
+  std::vector<limo_fire_bt::MapObject> got;
+  for (int i = 0; i < 100 && got.size() < 3; ++i) {
+    spin_for(0.02);
+    got = ctx_->objects("/t_objects", "fire", 0.0);
+  }
+  ASSERT_EQ(got.size(), 3u);
+  EXPECT_DOUBLE_EQ(got[0].size, 0.15);
+  EXPECT_DOUBLE_EQ(got[1].size, 0.2);
+  EXPECT_DOUBLE_EQ(got[2].size, 0.0);
 }
 
 }  // namespace

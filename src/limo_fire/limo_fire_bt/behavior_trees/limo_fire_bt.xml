@@ -42,7 +42,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence name="Boot">
       <Script name="InitBlackboard"
-              code="incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
+              code="incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
       <!-- 순찰점 파일은 mission 노드 설정 patrol_file (블랙보드 patrol_file) -->
       <LoadPatrolRoute file="{patrol_file}" route="{patrol_route}"/>
       <SubTree ID="CheckDepthAlignment" _autoremap="true"/>
@@ -272,7 +272,7 @@
   <!-- 진입 조건으로 고급 모드 하나를 골라 active_mode 에 기록. 해당 없음이면 FAILURE -->
   <!-- 진입 조건에 "그 모드가 쓰는 하드웨어 토픽/서비스가 있는가" 를 넣어, 부품이 없으면 아예 고르지 않는다 -->
   <BehaviorTree ID="SelectAdvancedMode">
-    <Fallback name="SelectMode" _onFailure="fail_reason:='NO_ELIGIBLE_ADVANCED_MODE'">
+    <Fallback name="SelectMode" _onFailure="fail_reason:='NO_ELIGIBLE_ADVANCED_MODE ' .. launcher_skip">
       <!-- 우선순위 1: 연기 (인명 대피가 최우선). 연기 속에서는 초음파로 장애물을 본다 -->
       <Sequence name="SmokeEntry">
         <IsSmokeDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
@@ -283,15 +283,20 @@
         <Script code="active_mode:='SMOKE'"/>
       </Sequence>
       <!-- 우선순위 2: 작은 불 진압 = 탁구공 발사대. 조준 노드(/launcher/approach_aim)가 떠 있어야 한다 -->
+      <!-- 못 고르면 어느 조건에서 막혔는지 launcher_skip 에 남겨 fail_reason 뒤에 붙인다 (실물에서 까닭을 바로 보게) -->
       <Sequence name="LauncherEntry">
+        <Script code="launcher_skip:=''"/>
         <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
                         objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                        location="{fire_location}" measured="{location_measured}" size="{fire_size}"/>
-        <IsSmallFire size="{fire_size}" max_size="0.3"/>
-        <!-- 깊이가 정렬돼야 불 위치(조준점)를 믿을 수 있다 -->
-        <ScriptCondition code="depth_aligned == true"/>
-        <ScriptCondition code="launcher_failed == false"/>
-        <IsServiceAvailable service="/launcher/approach_aim/start"/>
+                        location="{fire_location}" measured="{location_measured}" size="{fire_size}"
+                        _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SEEN'"/>
+        <!-- 폭: 물체 지도의 마스크 넓이 √(m²), 없으면 상자 너비(m). 둘 다 모르면 0 = 작다고 하지 않음 -->
+        <IsSmallFire size="{fire_size}" max_size="0.3" _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SMALL_OR_SIZE_UNKNOWN'"/>
+        <!-- 이번 불 위치를 깊이로 쟀어야 조준점을 믿는다. 부팅 때 한 번 정한 depth_aligned 로 막지 않음 —
+             카메라가 BT 보다 늦게 뜨면 depth_aligned 가 false 로 굳어 발사대 모드를 영영 못 고르던 것 -->
+        <ScriptCondition code="location_measured == true" _onFailure="launcher_skip:='LAUNCHER_LOCATION_NOT_MEASURED'"/>
+        <ScriptCondition code="launcher_failed == false" _onFailure="launcher_skip:='LAUNCHER_ALREADY_FAILED_THIS_INCIDENT'"/>
+        <IsServiceAvailable service="/launcher/approach_aim/start" _onFailure="launcher_skip:='LAUNCHER_AIM_NODE_MISSING'"/>
         <Script code="active_mode:='LAUNCHER'"/>
       </Sequence>
       <!-- 우선순위 3: 미지 영역 / 요구조자 탐색. 카메라(person) 만으로도 가능 -->
