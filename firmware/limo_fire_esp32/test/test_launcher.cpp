@@ -38,38 +38,38 @@ int main() {
   for (const char* c : {"c", "f", "s", "h", "l90"}) { L.line(c); CHECK(said.back().body == "LA,blocked,off"); }
   CHECK(lever_us.empty() && !L.busy());
   L.line("?");
-  CHECK(said.back().body == "LA,state,100.0,off,0");
+  CHECK(said.back().body == "LA,state,55.0,off,0");
 
-  // 켜면 쉼 자리 100°/180° → 1611 us 한 번
+  // 켜면 쉼 자리 55°/180° → 1111 us 한 번
   L.line("e");
-  CHECK(said.back().body == "LA,on" && attached && lever_us.size() == 1 && lever_us.back() == 1611);
+  CHECK(said.back().body == "LA,on" && attached && lever_us.size() == 1 && lever_us.back() == 1111);
 
-  // 장전: 바로 돌아오고(막지 않음) 약 2 s 뒤 cocked, 장전 각 30° = 833 us 까지, 한 걸음 ≤ 6° (300°/s × 20 ms)
+  // 장전: 바로 돌아오고(막지 않음) 약 2 s 뒤 cocked, 장전 각 125° = 1889 us 까지, 한 걸음 ≤ 6° (300°/s × 20 ms)
   said.clear();
   const uint32_t t0 = clock_ms;
   L.line("c");
   CHECK(L.busy() && said.empty());
   L.line("?");                        // 움직이는 중 상태 질문은 쌓였다가 끝난 뒤
   run(L, 3000);
-  CHECK(said.size() == 2 && said[0].body == "LA,cocked" && said[1].body == "LA,state,100.0,on,0");
+  CHECK(said.size() == 2 && said[0].body == "LA,cocked" && said[1].body == "LA,state,55.0,on,0");
   if (!said.empty()) { const uint32_t dt = said[0].t - t0; std::printf("c %u ms\n", dt); CHECK(dt > 1900 && dt < 2100); }
-  int min_us = 9999;
+  int cock_us = 0;
   for (size_t i = 1; i < lever_us.size(); ++i) {
-    min_us = std::min(min_us, lever_us[i]);
+    cock_us = std::max(cock_us, lever_us[i]);
     CHECK(std::abs(lever_us[i] - lever_us[i - 1]) <= 68);
   }
-  CHECK(min_us == 833 && lever_us.back() == 1611);
+  CHECK(cock_us == 1889 && lever_us.back() == 1111);
 
-  // 발사: 125° = 1889 us 까지, 약 0.5 s
+  // 발사: 25° = 778 us 까지, 약 0.5 s
   said.clear(); lever_us.clear();
   const uint32_t t1 = clock_ms;
   L.line("f");
   run(L, 1000);
   CHECK(find("LA,fired") == 0);
   if (!said.empty()) { const uint32_t dt = said[0].t - t1; std::printf("f %u ms\n", dt); CHECK(dt > 400 && dt < 600); }
-  int max_us = 0;
-  for (int us : lever_us) max_us = std::max(max_us, us);
-  CHECK(max_us == 1889);
+  int fire_us = 9999;
+  for (int us : lever_us) fire_us = std::min(fire_us, us);
+  CHECK(fire_us == 778);
 
   // 한 발: cocked 다음 fired
   said.clear();
@@ -81,7 +81,7 @@ int main() {
 
   // 레버 각 직접 · 범위 밖 · 모르는 명령
   said.clear();
-  L.line("l90"); run(L, 500);
+  L.line("l90"); run(L, 1000);   // 쉼 55° → 90° 는 35° · 60°/s ≈ 0.6 s
   CHECK(find("LA,lever,90.0") >= 0 && std::fabs(L.lever() - 90.0f) < 1e-3f);
   L.line("l181"); CHECK(said.back().body == "LA,error,bad");
   L.line("zz");   CHECK(said.back().body == "LA,error,bad");
