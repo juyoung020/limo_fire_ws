@@ -1,0 +1,88 @@
+{
+ "name": "sled_bumper",
+ "voxel_mm": 0.4,
+ "n_elem": 109935,
+ "dropped_voxels": 96,
+ "voxel_pieces": 16,
+ "vol_cm3": 7.04,
+ "stl_vol_cm3": 7.37,
+ "cg_iters": 75,
+ "rel_residual": 8.027328006932824e-09,
+ "fixed_nodes": 260,
+ "load_N": 108.58,
+ "max_disp_mm": 1.0997,
+ "vonmises": {
+  "p995": 16.41,
+  "max": 52.6,
+  "p995_away": 12.92,
+  "max_away": 25.91,
+  "at_away_max": [
+   -34.2,
+   -4.3,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -33.3,
+   -1.1,
+   -6.7
+  ],
+  "n_away": 107895
+ },
+ "interlayer_tension": {
+  "p995": 1.65,
+  "max": 14.61,
+  "p995_away": 1.39,
+  "max_away": 3.93,
+  "at_away_max": [
+   -34.6,
+   23.7,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -28.4,
+   0.3,
+   -4.5
+  ],
+  "n_away": 107895
+ },
+ "interlayer_shear": {
+  "p995": 2.16,
+  "max": 9.97,
+  "p995_away": 2.05,
+  "max_away": 6.17,
+  "at_away_max": [
+   -34.2,
+   -4.7,
+   -7.9
+  ],
+  "at_away_p995_centroid": [
+   -30.3,
+   -2.4,
+   -7.2
+  ],
+  "n_away": 107895
+ },
+ "inlayer_tension": {
+  "p995": 11.4,
+  "max": 38.89,
+  "p995_away": 9.46,
+  "max_away": 19.41,
+  "at_away_max": [
+   -30.2,
+   -4.3,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -32.8,
+   -1.7,
+   -7.6
+  ],
+  "n_away": 107895
+ },
+ "F_total_N": 113.73543058981467,
+ "x_mm": 9.13366973336485,
+ "F_static_side_N": 12.880208497278527,
+ "F_normal_side_N": 45.100952182386685,
+ "F_static_normal_side_N": 10.215104730732866,
+ "note": "F_total = 날개가 받는 힘(양쪽 합, 설계): 첫 충격 봉우리 포함. F_static = 완충 용수철 힘(눌림 x 강성)"
+}

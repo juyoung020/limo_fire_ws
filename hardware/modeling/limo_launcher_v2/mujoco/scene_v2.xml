@@ -1,0 +1,68 @@
+<mujoco model="launcher_v2_scene">
+  <!-- 탁구공 발사대 V2 (3d-modeling/limo_launcher_v2). 메시는 build_v2.py 가 낸 조립 자세 STL(지붕 좌표, mm).
+       공 처음 속도 = 몬테카를로 V2 '발마다 바뀌는 것만' 평균 총구 상태 (keyframe shot). 과녁 = 팀 scene_elastic_launcher.xml 과 같은 값.
+       회전축 높이는 실측 0.210 m 에 맞춰 발사대 전체를 7.5 mm 올렸다(CAD 0.2025 와 실측 차이, 원인 미확인 — URDF 주석과 같음). -->
+  <compiler angle="degree"/>
+  <option timestep="0.0005" gravity="0 0 -9.81" density="1.204" viscosity="1.8e-5" integrator="implicitfast"/>
+  <visual><global azimuth="120" elevation="-15"/></visual>
+  <asset>
+    <texture name="grid" type="2d" builtin="checker" width="512" height="512" rgb1="0.84 0.85 0.86" rgb2="0.67 0.70 0.74"/>
+    <material name="floor" texture="grid" texrepeat="6 6"/>
+    <mesh name="body" file="meshes/asm_body.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="mount" file="meshes/asm_mount.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="sear" file="meshes/asm_sear.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="plunger" file="meshes/asm_plunger.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="pin" file="meshes/asm_pin.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="rsP" file="meshes/asm_rsP.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="rsN" file="meshes/asm_rsN.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="rl" file="meshes/asm_rl.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="p8" file="meshes/asm_p8.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="p6" file="meshes/asm_p6.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="lever" file="meshes/asm_lever.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="servo" file="meshes/asm_servo.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="stub" file="meshes/asm_stub.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="spinP" file="meshes/asm_spinP.stl" scale="0.001 0.001 0.001"/>
+    <mesh name="spinN" file="meshes/asm_spinN.stl" scale="0.001 0.001 0.001"/>
+  </asset>
+  <worldbody>
+    <light pos="0 -2 3" dir="0 0 -1" diffuse="0.9 0.9 0.9"/>
+    <geom name="ground" type="plane" size="5 5 0.1" material="floor" friction="1.2 0.1 0.01"/>
+    <!-- LIMO 몸통 대신 상자(지붕 윗면 0.1405 m). 실제 메시는 AgileX limo_description -->
+    <geom name="limo_box" type="box" pos="0 0 0.07" size="0.161 0.095 0.0705" rgba="0.18 0.2 0.23 1" contype="0" conaffinity="0"/>
+    <body name="launcher_v2" pos="-0.01490 0 0.14800">
+      <geom type="mesh" mesh="body" rgba="0.80 0.82 0.85 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="mount" rgba="0.35 0.38 0.42 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="sear" rgba="0.20 0.45 0.85 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="plunger" rgba="0.95 0.55 0.15 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="pin" rgba="0.3 0.3 0.3 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="rsP" rgba="0.1 0.7 0.3 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="rsN" rgba="0.1 0.7 0.3 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="rl" rgba="0.1 0.7 0.3 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="p8" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="p6" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="lever" rgba="0.85 0.2 0.6 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="servo" rgba="0.12 0.12 0.14 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="stub" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="spinP" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0" density="0"/>
+      <geom type="mesh" mesh="spinN" rgba="0.9 0.2 0.2 1" contype="0" conaffinity="0" density="0"/>
+    </body>
+    <body name="ball" pos="0.03311 0.00007 0.27611">
+      <freejoint name="ball_free"/>
+      <geom name="ball_geom" type="sphere" size="0.020" mass="0.0027" rgba="0.96 0.97 0.98 1" friction="0.8 0.01 0.001" condim="1"
+            fluidshape="ellipsoid" fluidcoef="0.225 0.25 1.5 1.0 0.1"/>
+    </body>
+    <!-- 불꽃 과녁: 받침 축 높이 61 mm, 몸통 65~145 mm·폭 73, 위 갈래 145~165 mm·폭 47, 불꽃 20.4 g(잠정) + 복원 추 39.19 g -->
+    <body name="fire_target" pos="1.0101 0 0.061">
+      <joint name="target_hinge" type="hinge" axis="0 1 0" limited="true" range="-115 115" damping="0.00015" frictionloss="0.000001"/>
+      <geom name="target_hitbox" type="box" pos="0 0 0.044" size="0.003 0.0365 0.040" mass="0" rgba="0.91 0.20 0.12 1" friction="1 0.1 0.01" condim="1"/>
+      <geom name="target_hitbox_upper" type="box" pos="0 0 0.094" size="0.003 0.0237 0.010" mass="0" rgba="0.95 0.45 0.12 1" friction="1 0.1 0.01" condim="1"/>
+      <geom name="target_flame_mass" type="box" pos="0 0 0.0389" size="0.003 0.035 0.060" mass="0.0204" rgba="0 0 0 0" contype="0" conaffinity="0"/>
+      <geom name="target_counterweight" type="box" pos="0 0 -0.0339" size="0.020 0.025 0.014" mass="0.03919" rgba="0.26 0.29 0.33 1" contype="0" conaffinity="0"/>
+    </body>
+    <camera name="side" pos="0.485 -1.6 0.35" xyaxes="1 0 0 0 0.2 1"/>
+  </worldbody>
+  <keyframe>
+    <key name="shot" qpos="0.03311 0.00007 0.27611 1 0 0 0 0"
+         qvel="3.7323 0.0073 0.9115 0.096 -1.687 -0.493 0"/>
+  </keyframe>
+</mujoco>

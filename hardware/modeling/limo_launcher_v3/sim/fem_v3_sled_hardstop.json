@@ -1,0 +1,85 @@
+{
+ "name": "sled_hardstop",
+ "voxel_mm": 0.4,
+ "n_elem": 110368,
+ "dropped_voxels": 68,
+ "voxel_pieces": 12,
+ "vol_cm3": 7.06,
+ "stl_vol_cm3": 7.37,
+ "cg_iters": 79,
+ "rel_residual": 7.379642487181393e-09,
+ "fixed_nodes": 182,
+ "load_N": 867.77,
+ "max_disp_mm": 5.8843,
+ "vonmises": {
+  "p995": 83.09,
+  "max": 292.37,
+  "p995_away": 70.55,
+  "max_away": 133.46,
+  "at_away_max": [
+   -34.2,
+   -4.3,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -34.1,
+   -0.8,
+   -6.7
+  ],
+  "n_away": 108688
+ },
+ "interlayer_tension": {
+  "p995": 10.61,
+  "max": 67.14,
+  "p995_away": 10.14,
+  "max_away": 27.75,
+  "at_away_max": [
+   -34.6,
+   -23.5,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -28.4,
+   -1.0,
+   -2.9
+  ],
+  "n_away": 108688
+ },
+ "interlayer_shear": {
+  "p995": 16.27,
+  "max": 54.07,
+  "p995_away": 15.72,
+  "max_away": 31.42,
+  "at_away_max": [
+   -34.2,
+   -4.7,
+   -7.9
+  ],
+  "at_away_p995_centroid": [
+   -31.3,
+   -2.5,
+   -7.1
+  ],
+  "n_away": 108688
+ },
+ "inlayer_tension": {
+  "p995": 52.8,
+  "max": 203.56,
+  "p995_away": 48.05,
+  "max_away": 111.41,
+  "at_away_max": [
+   -39.4,
+   24.5,
+   -10.3
+  ],
+  "at_away_p995_centroid": [
+   -33.8,
+   -1.4,
+   -7.5
+  ],
+  "n_away": 108688
+ },
+ "F_total_N": 905.378395859819,
+ "k_N_per_mm": 3483.8709677419356,
+ "note": "완충이 없거나 부러졌을 때의 어림"
+}

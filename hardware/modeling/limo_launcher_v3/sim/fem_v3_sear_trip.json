@@ -1,0 +1,83 @@
+{
+ "name": "sear_trip",
+ "voxel_mm": 0.4,
+ "n_elem": 68745,
+ "dropped_voxels": 0,
+ "voxel_pieces": 1,
+ "vol_cm3": 4.4,
+ "stl_vol_cm3": 4.39,
+ "cg_iters": 26,
+ "rel_residual": 3.954202815684253e-09,
+ "fixed_nodes": 1360,
+ "load_N": 3.0,
+ "max_disp_mm": 2.1692,
+ "vonmises": {
+  "p995": 6.49,
+  "max": 9.23,
+  "p995_away": 6.51,
+  "max_away": 9.23,
+  "at_away_max": [
+   -93.6,
+   20.5,
+   2.0
+  ],
+  "at_away_p995_centroid": [
+   -89.5,
+   25.5,
+   -0.0
+  ],
+  "n_away": 63120
+ },
+ "interlayer_tension": {
+  "p995": 0.77,
+  "max": 3.78,
+  "p995_away": 0.79,
+  "max_away": 3.78,
+  "at_away_max": [
+   -94.0,
+   20.1,
+   0.0
+  ],
+  "at_away_p995_centroid": [
+   -88.3,
+   27.1,
+   0.0
+  ],
+  "n_away": 63120
+ },
+ "interlayer_shear": {
+  "p995": 0.24,
+  "max": 1.06,
+  "p995_away": 0.23,
+  "max_away": 1.06,
+  "at_away_max": [
+   -93.6,
+   19.7,
+   2.4
+  ],
+  "at_away_p995_centroid": [
+   -92.1,
+   21.9,
+   0.0
+  ],
+  "n_away": 63120
+ },
+ "inlayer_tension": {
+  "p995": 6.25,
+  "max": 10.91,
+  "p995_away": 6.34,
+  "max_away": 10.91,
+  "at_away_max": [
+   -94.0,
+   20.1,
+   0.0
+  ],
+  "at_away_p995_centroid": [
+   -87.9,
+   24.1,
+   0.0
+  ],
+  "n_away": 63120
+ },
+ "F_N": 3.0
+}

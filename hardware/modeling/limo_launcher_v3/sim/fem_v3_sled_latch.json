@@ -1,0 +1,84 @@
+{
+ "name": "sled_latch",
+ "voxel_mm": 0.35,
+ "n_elem": 165952,
+ "dropped_voxels": 0,
+ "voxel_pieces": 1,
+ "vol_cm3": 7.12,
+ "stl_vol_cm3": 7.37,
+ "cg_iters": 57,
+ "rel_residual": 6.842502594380573e-09,
+ "fixed_nodes": 917,
+ "load_N": 9.09,
+ "max_disp_mm": 0.5514,
+ "vonmises": {
+  "p995": 7.96,
+  "max": 18.23,
+  "p995_away": 8.05,
+  "max_away": 18.23,
+  "at_away_max": [
+   -34.2,
+   -4.2,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -32.3,
+   -0.2,
+   -6.8
+  ],
+  "n_away": 158669
+ },
+ "interlayer_tension": {
+  "p995": 0.66,
+  "max": 5.01,
+  "p995_away": 0.62,
+  "max_away": 5.01,
+  "at_away_max": [
+   -34.2,
+   -4.2,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -28.5,
+   0.4,
+   -7.0
+  ],
+  "n_away": 158669
+ },
+ "interlayer_shear": {
+  "p995": 1.8,
+  "max": 4.66,
+  "p995_away": 1.81,
+  "max_away": 4.66,
+  "at_away_max": [
+   -34.2,
+   -4.6,
+   -7.9
+  ],
+  "at_away_p995_centroid": [
+   -26.0,
+   -3.2,
+   -7.9
+  ],
+  "n_away": 158669
+ },
+ "inlayer_tension": {
+  "p995": 6.19,
+  "max": 22.02,
+  "p995_away": 6.2,
+  "max_away": 22.02,
+  "at_away_max": [
+   -34.2,
+   -4.2,
+   -7.5
+  ],
+  "at_away_p995_centroid": [
+   -32.9,
+   -0.0,
+   -7.1
+  ],
+  "n_away": 158669
+ },
+ "F_x_N": 8.658000000000001,
+ "F_z_N": 2.754818181818182
+}

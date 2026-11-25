@@ -1,0 +1,64 @@
+{
+ "meta": {
+  "v_ball_mean": 4.0322902447266245,
+  "v_sled_mean": 4.024236,
+  "v_sled_hi_all": 4.143028128593198,
+  "v_imp": 5.074152452525611,
+  "m_sled_g": 9.138421168279072,
+  "k_bumper_side_N_per_mm": 1.4101898659886676,
+  "U_sled_design_mJ": 117.64357051102164,
+  "bumper_x_design_mm": 9.13366973336485,
+  "U_sled_normal_mJ": 73.99596832777094,
+  "bumper_x_normal_mm": 7.243779704494739,
+  "U_dry_mJ": 160.17299999999997,
+  "bumper_x_dry_mm": 10.657512734310048,
+  "bumper_travel_mm": 14.0,
+  "cock_max": 0.956,
+  "cock_mean": 0.6223466666666667,
+  "T_cock15_Nmm": 2531.2924980000003,
+  "T_stall_Nmm": 1990.7499500000001,
+  "F_band_max_15_N": 7.745400000000001,
+  "trip_max_N": 1.85,
+  "trip_mean_N": 1.458,
+  "sim_bump_max_mm": 5.83,
+  "sim_hard_stop_max_N": 0.0
+ },
+ "normal_over_design": {
+  "band": 0.6666666666666666,
+  "bumper": 0.7930853551703281,
+  "lever": 0.5518344827586207,
+  "trip": 0.486
+ },
+ "sled_bumper": {
+  "F_total_N": 113.73543058981467,
+  "x_mm": 9.13366973336485,
+  "F_static_side_N": 12.880208497278527,
+  "F_normal_side_N": 45.100952182386685,
+  "F_static_normal_side_N": 10.215104730732866,
+  "note": "F_total = 날개가 받는 힘(양쪽 합, 설계): 첫 충격 봉우리 포함. F_static = 완충 용수철 힘(눌림 x 강성)"
+ },
+ "sled_hardstop": {
+  "F_total_N": 905.378395859819,
+  "k_N_per_mm": 3483.8709677419356,
+  "note": "완충이 없거나 부러졌을 때의 어림"
+ },
+ "sled_latch": {
+  "F_x_N": 8.658000000000001,
+  "F_z_N": 2.754818181818182
+ },
+ "sled_push": {
+  "F_band_each_N": 4.329000000000001,
+  "sled_inertia_frac": 0.7719290468196365
+ },
+ "lever": {
+  "F_N": 34.62173826086957,
+  "T_Nmm": 1990.7499500000001,
+  "r_mm": 57.5
+ },
+ "sear_hook": {
+  "F_N": 9.085702351215124
+ },
+ "sear_trip": {
+  "F_N": 3.0
+ }
+}

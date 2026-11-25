@@ -1,0 +1,929 @@
+{
+ "print_body_v3.stl": {
+  "island_n": 4,
+  "island_area": 106.4,
+  "bridge_area": 1402.2,
+  "bridge_longest": 25.3,
+  "overhang_area": 429.3,
+  "islands": [
+   {
+    "z": 52.5,
+    "area": 52.8,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -55.8,
+     -14.9
+    ]
+   },
+   {
+    "z": 52.5,
+    "area": 52.8,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -55.8,
+     14.9
+    ]
+   },
+   {
+    "z": 66.7,
+    "area": 0.39,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -66.0,
+     -50.8
+    ]
+   },
+   {
+    "z": 66.7,
+    "area": 0.39,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -66.0,
+     50.8
+    ]
+   }
+  ],
+  "overhangs": [
+   {
+    "z": 75.5,
+    "area": 27.57,
+    "island": false,
+    "bridge": false,
+    "short": 1.1,
+    "long": 24.2,
+    "at": [
+     -51.1,
+     -15.4
+    ]
+   },
+   {
+    "z": 75.5,
+    "area": 27.57,
+    "island": false,
+    "bridge": false,
+    "short": 1.1,
+    "long": 24.2,
+    "at": [
+     -51.1,
+     15.4
+    ]
+   },
+   {
+    "z": 48.9,
+    "area": 5.82,
+    "island": false,
+    "bridge": false,
+    "short": 1.9,
+    "long": 3.1,
+    "at": [
+     -5.8,
+     17.4
+    ]
+   },
+   {
+    "z": 75.3,
+    "area": 4.3,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 24.2,
+    "at": [
+     -50.2,
+     -15.4
+    ]
+   },
+   {
+    "z": 75.3,
+    "area": 4.3,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 24.2,
+    "at": [
+     -50.2,
+     15.4
+    ]
+   },
+   {
+    "z": 28.5,
+    "area": 2.67,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 13.7,
+    "at": [
+     -0.8,
+     21.6
+    ]
+   },
+   {
+    "z": 28.5,
+    "area": 2.67,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 13.7,
+    "at": [
+     -10.8,
+     21.6
+    ]
+   },
+   {
+    "z": 77.9,
+    "area": 2.67,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 13.7,
+    "at": [
+     -10.8,
+     21.6
+    ]
+   },
+   {
+    "z": 75.3,
+    "area": 2.65,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 13.5,
+    "at": [
+     -52.0,
+     -20.7
+    ]
+   },
+   {
+    "z": 75.3,
+    "area": 2.65,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 13.5,
+    "at": [
+     -52.0,
+     20.7
+    ]
+   }
+  ],
+  "bridges": [
+   {
+    "z": 73.3,
+    "area": 187.92,
+    "island": false,
+    "bridge": true,
+    "short": 9.2,
+    "long": 20.4,
+    "at": [
+     -5.8,
+     23.9
+    ]
+   },
+   {
+    "z": 83.1,
+    "area": 17.46,
+    "island": false,
+    "bridge": true,
+    "short": 0.7,
+    "long": 25.3,
+    "at": [
+     64.5,
+     -0.0
+    ]
+   },
+   {
+    "z": 69.7,
+    "area": 12.88,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 23.9,
+    "at": [
+     -66.6,
+     37.1
+    ]
+   },
+   {
+    "z": 69.7,
+    "area": 12.88,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 23.9,
+    "at": [
+     -66.6,
+     -37.1
+    ]
+   },
+   {
+    "z": 60.7,
+    "area": 12.03,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 25.3,
+    "at": [
+     -63.4,
+     -0.0
+    ]
+   },
+   {
+    "z": 60.9,
+    "area": 12.03,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 25.3,
+    "at": [
+     -62.7,
+     -0.0
+    ]
+   },
+   {
+    "z": 61.1,
+    "area": 12.03,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 25.3,
+    "at": [
+     -62.0,
+     -0.0
+    ]
+   },
+   {
+    "z": 61.3,
+    "area": 12.03,
+    "island": false,
+    "bridge": true,
+    "short": 0.5,
+    "long": 25.3,
+    "at": [
+     -61.2,
+     -0.0
+    ]
+   }
+  ]
+ },
+ "print_sled_v3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 81.9,
+  "bridge_longest": 14.3,
+  "overhang_area": 0,
+  "islands": [],
+  "overhangs": [],
+  "bridges": [
+   {
+    "z": 2.9,
+    "area": 36.46,
+    "island": false,
+    "bridge": true,
+    "short": 4.3,
+    "long": 8.5,
+    "at": [
+     -8.2,
+     -0.0
+    ]
+   },
+   {
+    "z": 27.9,
+    "area": 28.52,
+    "island": false,
+    "bridge": true,
+    "short": 2.0,
+    "long": 14.3,
+    "at": [
+     23.0,
+     0.0
+    ]
+   },
+   {
+    "z": 8.1,
+    "area": 16.92,
+    "island": false,
+    "bridge": true,
+    "short": 2.0,
+    "long": 8.5,
+    "at": [
+     23.0,
+     0.0
+    ]
+   }
+  ]
+ },
+ "print_lever_v3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 0,
+  "islands": [],
+  "overhangs": [],
+  "bridges": []
+ },
+ "print_sear_v3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 0,
+  "islands": [],
+  "overhangs": [],
+  "bridges": []
+ },
+ "print_sear_pin_v3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 3.1,
+  "islands": [],
+  "overhangs": [
+   {
+    "z": 0.9,
+    "area": 1.55,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 4.1,
+    "at": [
+     2.6,
+     28.0
+    ]
+   },
+   {
+    "z": 0.9,
+    "area": 1.55,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 4.1,
+    "at": [
+     -2.6,
+     28.0
+    ]
+   }
+  ],
+  "bridges": []
+ },
+ "print_bumper_v3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 14.0,
+  "islands": [],
+  "overhangs": [
+   {
+    "z": 3.1,
+    "area": 14.03,
+    "island": false,
+    "bridge": false,
+    "short": 2.3,
+    "long": 7.0,
+    "at": [
+     -22.4,
+     0.0
+    ]
+   }
+  ],
+  "bridges": []
+ },
+ "print_body.stl": {
+  "island_n": 4,
+  "island_area": 1.3,
+  "bridge_area": 6.9,
+  "bridge_longest": 71.2,
+  "overhang_area": 647.0,
+  "islands": [
+   {
+    "z": 32.9,
+    "area": 0.09,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -55.0,
+     23.9
+    ]
+   },
+   {
+    "z": 44.9,
+    "area": 0.38,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     12.0,
+     41.3
+    ]
+   },
+   {
+    "z": 44.9,
+    "area": 0.38,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     12.0,
+     -41.3
+    ]
+   },
+   {
+    "z": 60.3,
+    "area": 0.48,
+    "island": true,
+    "bridge": false,
+    "short": 0.0,
+    "long": 0.0,
+    "at": [
+     -99.8,
+     23.2
+    ]
+   }
+  ],
+  "overhangs": [
+   {
+    "z": 32.9,
+    "area": 136.83,
+    "island": false,
+    "bridge": false,
+    "short": 4.1,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     -0.0
+    ]
+   },
+   {
+    "z": 33.1,
+    "area": 45.36,
+    "island": false,
+    "bridge": false,
+    "short": 1.3,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     3.0
+    ]
+   },
+   {
+    "z": 33.1,
+    "area": 45.36,
+    "island": false,
+    "bridge": false,
+    "short": 1.3,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     -3.0
+    ]
+   },
+   {
+    "z": 33.3,
+    "area": 28.52,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     4.3
+    ]
+   },
+   {
+    "z": 33.3,
+    "area": 28.52,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     -4.3
+    ]
+   },
+   {
+    "z": 60.5,
+    "area": 21.29,
+    "island": false,
+    "bridge": false,
+    "short": 1.4,
+    "long": 15.1,
+    "at": [
+     -100.0,
+     42.4
+    ]
+   },
+   {
+    "z": 33.5,
+    "area": 19.82,
+    "island": false,
+    "bridge": false,
+    "short": 0.6,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     5.3
+    ]
+   },
+   {
+    "z": 33.5,
+    "area": 19.82,
+    "island": false,
+    "bridge": false,
+    "short": 0.6,
+    "long": 33.7,
+    "at": [
+     -87.1,
+     -5.3
+    ]
+   },
+   {
+    "z": 60.1,
+    "area": 16.63,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 81.5,
+    "at": [
+     -63.3,
+     -20.5
+    ]
+   },
+   {
+    "z": 60.1,
+    "area": 16.63,
+    "island": false,
+    "bridge": false,
+    "short": 0.2,
+    "long": 81.5,
+    "at": [
+     -63.3,
+     20.5
+    ]
+   }
+  ],
+  "bridges": [
+   {
+    "z": 60.9,
+    "area": 4.42,
+    "island": false,
+    "bridge": true,
+    "short": 0.1,
+    "long": 71.2,
+    "at": [
+     -60.2,
+     22.6
+    ]
+   },
+   {
+    "z": 34.9,
+    "area": 1.06,
+    "island": false,
+    "bridge": true,
+    "short": 0.2,
+    "long": 7.1,
+    "at": [
+     -55.0,
+     19.8
+    ]
+   },
+   {
+    "z": 93.3,
+    "area": 0.69,
+    "island": false,
+    "bridge": true,
+    "short": 0.1,
+    "long": 6.5,
+    "at": [
+     -15.5,
+     27.1
+    ]
+   },
+   {
+    "z": 93.5,
+    "area": 0.69,
+    "island": false,
+    "bridge": true,
+    "short": 0.1,
+    "long": 6.5,
+    "at": [
+     -15.9,
+     27.1
+    ]
+   }
+  ]
+ },
+ "print_cradle.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 6.6,
+  "islands": [],
+  "overhangs": [
+   {
+    "z": 58.1,
+    "area": 3.31,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 4.0,
+    "at": [
+     -10.5,
+     -29.4
+    ]
+   },
+   {
+    "z": 58.1,
+    "area": 3.31,
+    "island": false,
+    "bridge": false,
+    "short": 0.8,
+    "long": 4.0,
+    "at": [
+     -59.1,
+     -29.4
+    ]
+   }
+  ],
+  "bridges": []
+ },
+ "print_plunger.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 122.2,
+  "bridge_longest": 29.5,
+  "overhang_area": 129.9,
+  "islands": [],
+  "overhangs": [
+   {
+    "z": 33.3,
+    "area": 45.05,
+    "island": false,
+    "bridge": false,
+    "short": 1.0,
+    "long": 46.8,
+    "at": [
+     -0.0,
+     0.0
+    ]
+   },
+   {
+    "z": 20.7,
+    "area": 23.09,
+    "island": false,
+    "bridge": false,
+    "short": 3.9,
+    "long": 6.0,
+    "at": [
+     -0.0,
+     -16.9
+    ]
+   },
+   {
+    "z": 20.7,
+    "area": 23.09,
+    "island": false,
+    "bridge": false,
+    "short": 3.9,
+    "long": 6.0,
+    "at": [
+     0.0,
+     16.9
+    ]
+   },
+   {
+    "z": 33.1,
+    "area": 14.46,
+    "island": false,
+    "bridge": false,
+    "short": 0.3,
+    "long": 46.8,
+    "at": [
+     0.9,
+     0.0
+    ]
+   },
+   {
+    "z": 33.1,
+    "area": 14.46,
+    "island": false,
+    "bridge": false,
+    "short": 0.3,
+    "long": 46.8,
+    "at": [
+     -0.9,
+     -0.0
+    ]
+   },
+   {
+    "z": 32.9,
+    "area": 4.88,
+    "island": false,
+    "bridge": false,
+    "short": 0.1,
+    "long": 46.8,
+    "at": [
+     1.4,
+     -0.0
+    ]
+   },
+   {
+    "z": 32.9,
+    "area": 4.88,
+    "island": false,
+    "bridge": false,
+    "short": 0.1,
+    "long": 46.8,
+    "at": [
+     -1.4,
+     0.0
+    ]
+   }
+  ],
+  "bridges": [
+   {
+    "z": 24.7,
+    "area": 85.38,
+    "island": false,
+    "bridge": true,
+    "short": 2.9,
+    "long": 29.4,
+    "at": [
+     0.0,
+     -0.0
+    ]
+   },
+   {
+    "z": 24.9,
+    "area": 9.81,
+    "island": false,
+    "bridge": true,
+    "short": 0.3,
+    "long": 29.4,
+    "at": [
+     1.9,
+     0.0
+    ]
+   },
+   {
+    "z": 24.9,
+    "area": 9.81,
+    "island": false,
+    "bridge": true,
+    "short": 0.3,
+    "long": 29.4,
+    "at": [
+     -1.9,
+     -0.0
+    ]
+   },
+   {
+    "z": 25.1,
+    "area": 4.88,
+    "island": false,
+    "bridge": true,
+    "short": 0.2,
+    "long": 29.4,
+    "at": [
+     2.4,
+     0.0
+    ]
+   },
+   {
+    "z": 25.1,
+    "area": 4.88,
+    "island": false,
+    "bridge": true,
+    "short": 0.2,
+    "long": 29.4,
+    "at": [
+     -2.4,
+     -0.0
+    ]
+   },
+   {
+    "z": 25.3,
+    "area": 2.52,
+    "island": false,
+    "bridge": true,
+    "short": 0.1,
+    "long": 29.4,
+    "at": [
+     2.8,
+     0.0
+    ]
+   },
+   {
+    "z": 25.3,
+    "area": 2.52,
+    "island": false,
+    "bridge": true,
+    "short": 0.1,
+    "long": 29.4,
+    "at": [
+     -2.8,
+     -0.0
+    ]
+   },
+   {
+    "z": 25.5,
+    "area": 1.19,
+    "island": false,
+    "bridge": true,
+    "short": 0.0,
+    "long": 29.5,
+    "at": [
+     3.1,
+     0.0
+    ]
+   }
+  ]
+ },
+ "print_lever_M3.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 96.3,
+  "islands": [],
+  "overhangs": [
+   {
+    "z": 6.3,
+    "area": 24.08,
+    "island": false,
+    "bridge": false,
+    "short": 5.7,
+    "long": 9.2,
+    "at": [
+     5.6,
+     5.6
+    ]
+   },
+   {
+    "z": 6.3,
+    "area": 24.08,
+    "island": false,
+    "bridge": false,
+    "short": 5.7,
+    "long": 9.2,
+    "at": [
+     5.6,
+     -5.6
+    ]
+   },
+   {
+    "z": 6.3,
+    "area": 24.08,
+    "island": false,
+    "bridge": false,
+    "short": 5.7,
+    "long": 9.2,
+    "at": [
+     -5.6,
+     -5.6
+    ]
+   },
+   {
+    "z": 6.3,
+    "area": 24.08,
+    "island": false,
+    "bridge": false,
+    "short": 5.7,
+    "long": 9.2,
+    "at": [
+     -5.6,
+     5.6
+    ]
+   }
+  ],
+  "bridges": []
+ },
+ "print_sear.stl": {
+  "island_n": 0,
+  "island_area": 0,
+  "bridge_area": 0,
+  "bridge_longest": 0,
+  "overhang_area": 0,
+  "islands": [],
+  "overhangs": [],
+  "bridges": []
+ }
+}

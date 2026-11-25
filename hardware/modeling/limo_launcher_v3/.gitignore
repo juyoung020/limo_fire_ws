@@ -1,0 +1,5 @@
+cad/asm/
+sim/bumper_fem2d.npz
+sim/__pycache__/
+cad/__pycache__/
+*.blend1

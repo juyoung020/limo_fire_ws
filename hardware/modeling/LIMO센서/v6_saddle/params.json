@@ -1,0 +1,57 @@
+{
+ "_설명": "LIMO 센서 고정대 v6(안장) 치수. 좌표 = 받침대 좌표(원점: 양쪽 나사 줄 가운데 나사 축의 한가운데, x 앞, y 왼, z 위), mm. src: official=공식 도면·데이터시트, std=규격, photo=사진 비례 추정(실측 필요), assume=가정(실측 필요), design=설계값",
+ "bracket": {
+  "W_OUT":       {"v": 81.0,  "src": "photo",  "tol": 3.0, "note": "A. 양쪽 바깥판(두꺼운 판) 바깥면 사이 너비. 고정대 볼 간격이 이 값 + 0.4"},
+  "PITCH":       {"v": 7.0,   "src": "photo",  "tol": 0.5, "note": "B. 나사 세 개의 중심 간격(가운데-앞, 가운데-뒤)"},
+  "ROW_LEVEL":   {"v": 0.0,   "src": "assume", "tol": 0.3, "note": "C. 세 나사가 한 줄(같은 높이)인지. 다르면 가운데 기준 앞·뒤 나사 높이 차"},
+  "SCREW_D":     {"v": 3.0,   "src": "photo",  "note": "D. 나사 굵기 M3 (머리 지름 5.5 를 사진 비례로 맞춘 추정)"},
+  "HEAD_D":      {"v": 5.5,   "src": "std",    "note": "M3 육각 구멍 머리(ISO 4762) 머리 지름"},
+  "HEAD_H":      {"v": 3.0,   "src": "std",    "note": "같은 규격 머리 높이"},
+  "NUT_AF":      {"v": 5.5,   "src": "std",    "note": "M3 나일론 너트(DIN 985) 맞변 5.5, 모서리 6.35, 높이 4.0"},
+  "NUT_H":       {"v": 5.0,   "src": "photo",  "note": "바깥판 면에서 가운데 너트·나사 끝이 튀어나온 높이"},
+  "T_ARM":       {"v": 3.0,   "src": "photo",  "tol": 0.5, "note": "바깥판(받침대 팔) 두께"},
+  "T_FLANGE":    {"v": 2.5,   "src": "photo",  "tol": 0.5, "note": "안쪽판(카메라 쪽 꺾은 판) 두께"},
+  "Z_PLATE_TOP": {"v": 6.0,   "src": "assume", "tol": 8.0, "note": "E. 나사 중심에서 판 윗변까지 높이(고정대 띠 밑면 20 보다 낮으면 됨)"},
+  "ARM_FRONT_X": {"v": 13.6,  "src": "photo",  "tol": 2.0, "note": "가운데 나사에서 바깥판 둥근 앞 끝까지"},
+  "FRONT_THREAD_SPARE": {"v": 3.0, "src": "photo", "tol": 1.5, "note": "F. 앞 나사 끝이 안쪽판 안으로 튀어나온 길이(2.4 이상이면 같은 나사 그대로)"}
+ },
+ "camera": {
+  "L":      {"v": 89.82, "src": "reseller", "note": "G. Dabai DCW/Pro 몸통 89.82 × 25.10 × 25.10 (판매처 표기, DC1 이 같은 몸통이라는 건 추정). 사진의 길이:깊이 비 0.27 과 맞음"},
+  "D":      {"v": 25.10, "src": "reseller"},
+  "H":      {"v": 25.10, "src": "reseller"},
+  "BACK_X": {"v": 21.0,  "src": "photo",  "tol": 3.0, "note": "H. 가운데 나사에서 카메라 뒷면까지"},
+  "ZC":     {"v": 0.0,   "src": "assume", "tol": 8.0, "note": "I. 나사 중심 높이 − 카메라 몸통 가운데 높이(0 = 나사가 카메라 가운데 높이)"},
+  "YC":     {"v": 0.0,   "src": "assume", "tol": 2.0, "note": "카메라가 받침대 한가운데 있는지"},
+  "FOV_H":  {"v": 66.4,  "src": "measured", "note": "컬러 fx 489.39 @640 (limo_fire_ws docs/hardware.md)"},
+  "FOV_V":  {"v": 52.3,  "src": "measured"},
+  "LINK_ROOF": {"v": [164.9, -5.0, 64.5], "src": "measured+WeGo", "note": "camera_link(카메라 앞면 근처)의 지붕 좌표. base_link (0.15, −0.005, 0.06), z 는 WeGo 값(확인 필요)"}
+ },
+ "thermal": {
+  "W":  {"v": 15.5,  "src": "official", "note": "GY-MCU90640 사용 설명서 15.5 × 25"},
+  "H":  {"v": 25.0,  "src": "official"},
+  "T":  {"v": 1.6,   "src": "assume",   "tol": 0.1, "note": "J. 보드 두께"},
+  "CAN_D": {"v": 9.30,  "src": "official", "tol": 0.15, "note": "Melexis MLX90640 데이터시트 15.1 (55° 형)"},
+  "CAN_L": {"v": 11.25, "src": "official", "tol": 0.30},
+  "LENS_FROM_TOP": {"v": 5.7,  "src": "photo", "tol": 0.8, "note": "K. 렌즈 통 중심에서 가까운 짧은 변까지"},
+  "PAD_FROM_TOP":  {"v": 14.5, "src": "photo", "tol": 1.0, "note": "L. 같은 짧은 변에서 첫 핀 구멍 중심까지"},
+  "PAD_ROW_OFF":   {"v": 6.4,  "src": "photo", "tol": 0.5, "note": "핀 줄이 보드 가운데 선에서 떨어진 거리(양쪽 긴 변 따라 4 핀씩, 2.54 간격)"},
+  "FOV_H": {"v": 55.0, "src": "official"}, "FOV_V": {"v": 35.0, "src": "official"}
+ },
+ "radar": {
+  "W": {"v": 15.0, "src": "official", "note": "HLK-LD2450 매뉴얼 4.1"},
+  "L": {"v": 44.0, "src": "official"},
+  "T": {"v": 1.2,  "src": "assume", "tol": 0.1, "note": "M. 보드 두께(매뉴얼에 없음)"},
+  "SOCKET": {"v": [9.0, 6.0, 3.7], "src": "official", "note": "1.5 mm 소켓(아래 끝 뒷면): 폭 × 길이 6.0 × 높이 3.70"},
+  "HEADER": {"v": [8.0, 4.0, 2.0], "src": "official", "note": "2×4 핀 자리 2.00 간격, 끝에서 3.00·5.00 (위 끝 뒷면)"},
+  "PLUG_ENV": {"v": [10.6, 5.6, 14.0], "src": "assume", "note": "N. 핀에 꽂은 듀폰 묶음: 폭 × 뒷면에서 높이 × 보드 끝 밖으로 나온 길이"},
+  "TILT": {"v": 15.0, "src": "design", "note": "위로 15°(이전 v4 검토에서 정한 값 유지)"},
+  "FOV_AZ": {"v": 60.0, "src": "official"}, "FOV_EL": {"v": 35.0, "src": "official"}
+ },
+ "saddle": {
+  "CL_Y": 0.2, "CHEEK_T": 2.4, "Z_TOP": 23.5, "DECK_T": 3.5, "CHEEK_BOT": -5.0, "CHEEK_X0": -13.5, "CHEEK_X1": 11.2,
+  "HOLE_D": 3.4, "HEAD_CL": 0.15, "NUT_CL": 0.42,
+  "EAR_GAP": 3.0, "WEB_T": 3.0, "WEB_H": 12.0,
+  "TH_BORE_CL": 0.2, "TH_EDGE_CL": 0.25, "TH_FIN_T": 1.2, "TH_HOOK": 0.6, "TH_SLIT": 1.1, "TH_BLOCK": 11.0,
+  "RD_EDGE_CL": 0.25, "RD_SLOT_CL": 0.15, "RD_LIP": 0.8, "RD_BACK": 6.0, "RD_FRONT_PAST_CAM": 4.0
+ }
+}

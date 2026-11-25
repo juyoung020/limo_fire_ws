@@ -1,0 +1,424 @@
+{
+ "loads": {
+  "meta": {
+   "v_ball_mean": 4.0322902447266245,
+   "v_sled_mean": 4.024236,
+   "v_sled_hi_all": 4.143028128593198,
+   "v_imp": 5.074152452525611,
+   "m_sled_g": 9.138421168279072,
+   "k_bumper_side_N_per_mm": 1.4101898659886676,
+   "U_sled_design_mJ": 117.64357051102164,
+   "bumper_x_design_mm": 9.13366973336485,
+   "U_sled_normal_mJ": 73.99596832777094,
+   "bumper_x_normal_mm": 7.243779704494739,
+   "U_dry_mJ": 160.17299999999997,
+   "bumper_x_dry_mm": 10.657512734310048,
+   "bumper_travel_mm": 14.0,
+   "cock_max": 0.956,
+   "cock_mean": 0.6223466666666667,
+   "T_cock15_Nmm": 2531.2924980000003,
+   "T_stall_Nmm": 1990.7499500000001,
+   "F_band_max_15_N": 7.745400000000001,
+   "trip_max_N": 1.85,
+   "trip_mean_N": 1.458,
+   "sim_bump_max_mm": 5.83,
+   "sim_hard_stop_max_N": 0.0
+  },
+  "normal_over_design": {
+   "band": 0.6666666666666666,
+   "bumper": 0.7930853551703281,
+   "lever": 0.5518344827586207,
+   "trip": 0.486
+  },
+  "sled_bumper": {
+   "F_total_N": 113.73543058981467,
+   "x_mm": 9.13366973336485,
+   "F_static_side_N": 12.880208497278527,
+   "F_normal_side_N": 45.100952182386685,
+   "F_static_normal_side_N": 10.215104730732866,
+   "note": "F_total = 날개가 받는 힘(양쪽 합, 설계): 첫 충격 봉우리 포함. F_static = 완충 용수철 힘(눌림 x 강성)"
+  },
+  "sled_hardstop": {
+   "F_total_N": 905.378395859819,
+   "k_N_per_mm": 3483.8709677419356,
+   "note": "완충이 없거나 부러졌을 때의 어림"
+  },
+  "sled_latch": {
+   "F_x_N": 8.658000000000001,
+   "F_z_N": 2.754818181818182
+  },
+  "sled_push": {
+   "F_band_each_N": 4.329000000000001,
+   "sled_inertia_frac": 0.7719290468196365
+  },
+  "lever": {
+   "F_N": 34.62173826086957,
+   "T_Nmm": 1990.7499500000001,
+   "r_mm": 57.5
+  },
+  "sear_hook": {
+   "F_N": 9.085702351215124
+  },
+  "sear_trip": {
+   "F_N": 3.0
+  }
+ },
+ "rows": [
+  {
+   "part": "썰매",
+   "where": "멈춤(완충에 받침) — 날개·가로대",
+   "mode": "층 안(반복)",
+   "stress_MPa": 9.46,
+   "allow_MPa": 20.400000000000002,
+   "SF": 2.16,
+   "src": "FEM",
+   "note": "완충 한쪽 56.9 N (눌림 9.1 mm)",
+   "normal_MPa": 7.5,
+   "life_shots": 239334,
+   "life_shots_at_design": 66875
+  },
+  {
+   "part": "썰매",
+   "where": "멈춤 — 층 사이 인장",
+   "mode": "층 사이 인장(반복)",
+   "stress_MPa": 1.39,
+   "allow_MPa": 14.8,
+   "SF": 10.65,
+   "src": "FEM",
+   "note": "",
+   "normal_MPa": 1.1,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "썰매",
+   "where": "멈춤 — 층 사이 전단",
+   "mode": "층 사이 전단(반복)",
+   "stress_MPa": 2.05,
+   "allow_MPa": 14.8,
+   "SF": 7.22,
+   "src": "FEM",
+   "note": "",
+   "normal_MPa": 1.63,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "썰매",
+   "where": "멈춤 — 가로대(닿는 띠 안쪽 끝 단면, 손계산)",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 2.56,
+   "allow_MPa": 20.400000000000002,
+   "SF": 7.98,
+   "src": "손",
+   "note": "띠 가운데까지 팔 2 mm, 깊이 7.3(덧살 포함) x 5 — 날 쪽 뿌리는 깊이 10 이라 더 낮다. FEM 이 기준",
+   "normal_MPa": 2.03,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "썰매",
+   "where": "발사 가속 — 고무줄 기둥·목·날개",
+   "mode": "층 안(반복)",
+   "stress_MPa": 5.71,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.57,
+   "src": "FEM",
+   "note": "고무줄 한쪽 4.33 N",
+   "normal_MPa": 3.81,
+   "life_shots": 2000000,
+   "life_shots_at_design": 1074403
+  },
+  {
+   "part": "썰매",
+   "where": "발사 가속 — 층 사이 인장",
+   "mode": "층 사이 인장(반복)",
+   "stress_MPa": 0.69,
+   "allow_MPa": 14.8,
+   "SF": 21.45,
+   "src": "FEM",
+   "note": "",
+   "normal_MPa": 0.46,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "썰매",
+   "where": "걸린 채 버팀 — 걸쇠 다리",
+   "mode": "층 안(반복)",
+   "stress_MPa": 6.2,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.29,
+   "src": "FEM",
+   "note": "걸린 힘 8.7 N",
+   "normal_MPa": 4.13,
+   "life_shots": 2000000,
+   "life_shots_at_design": 683143
+  },
+  {
+   "part": "썰매",
+   "where": "걸린 채 버팀 — 층 사이 인장",
+   "mode": "층 사이 인장(반복)",
+   "stress_MPa": 0.62,
+   "allow_MPa": 14.8,
+   "SF": 23.87,
+   "src": "FEM",
+   "note": "",
+   "normal_MPa": 0.41,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "썰매",
+   "where": "완충 없이 홈 앞끝에 부딪힘(비정상, 어림)",
+   "mode": "층 안(1 회)",
+   "stress_MPa": 48.05,
+   "allow_MPa": 51.0,
+   "SF": 1.06,
+   "src": "FEM",
+   "note": "충격 905 N — 정적 강도 대비. 완충이 있으면 일어나지 않는다(눌림 한계 14 mm, 공 없이 쏴도 10.7 mm)"
+  },
+  {
+   "part": "레버",
+   "where": "갈래(장전 최대 토크 x 1.5, 서보 멈춤 토크로 묶임)",
+   "mode": "층 안(반복)",
+   "stress_MPa": 6.07,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.36,
+   "src": "FEM",
+   "note": "미는 힘 34.6 N @ r 57.5",
+   "normal_MPa": 3.35,
+   "life_shots": 2000000,
+   "life_shots_at_design": 767587
+  },
+  {
+   "part": "레버",
+   "where": "갈래 — 층 사이 전단(혼 나사 둘레)",
+   "mode": "층 사이 전단(반복)",
+   "stress_MPa": 1.35,
+   "allow_MPa": 14.8,
+   "SF": 10.96,
+   "src": "FEM",
+   "note": "",
+   "normal_MPa": 0.74,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "레버",
+   "where": "갈래 얇은 곳 시작(r 46, 3.2 x 11.2) 손계산",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 5.95,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.43,
+   "src": "손",
+   "note": "",
+   "normal_MPa": 3.28,
+   "life_shots": 2000000,
+   "life_shots_at_design": 855658
+  },
+  {
+   "part": "레버",
+   "where": "갈래 뿌리(r 12.5, 7.2 x 14.7) 손계산",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 6.01,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.4,
+   "src": "손",
+   "note": "",
+   "normal_MPa": 3.32,
+   "life_shots": 2000000,
+   "life_shots_at_design": 812018
+  },
+  {
+   "part": "레버",
+   "where": "못 Ø6 뿌리(걸쇠 꼬리 누름)",
+   "mode": "층 사이 굽힘(반복)",
+   "stress_MPa": 1.27,
+   "allow_MPa": 14.8,
+   "SF": 11.62,
+   "src": "손",
+   "note": "못은 세워 출력 → 층 사이. 뿌리는 원뿔로 Ø10",
+   "normal_MPa": 0.62,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "걸쇠",
+   "where": "갈고리·팔(걸린 힘)",
+   "mode": "층 안(반복)",
+   "stress_MPa": 2.17,
+   "allow_MPa": 20.400000000000002,
+   "SF": 9.4,
+   "src": "FEM",
+   "note": "9.1 N",
+   "normal_MPa": 1.45,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "걸쇠",
+   "where": "꼬리(발사 때 못이 누름)",
+   "mode": "층 안(반복)",
+   "stress_MPa": 6.34,
+   "allow_MPa": 20.400000000000002,
+   "SF": 3.22,
+   "src": "FEM",
+   "note": "3.0 N",
+   "normal_MPa": 3.08,
+   "life_shots": 2000000,
+   "life_shots_at_design": 604192
+  },
+  {
+   "part": "걸쇠 축 핀 Ø5",
+   "where": "양쪽 안쪽 받침 사이(틈 0.3) 전단",
+   "mode": "층 안 전단(반복)",
+   "stress_MPa": 0.34,
+   "allow_MPa": 11.777945491468367,
+   "SF": 34.29,
+   "src": "손",
+   "note": "받침이 걸쇠 양옆 0.3 mm 에 붙어 굽힘이 거의 없다. 갈라진 끝(y 17~)은 힘 받는 곳(|y| < 14) 밖",
+   "normal_MPa": 0.23,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "걸쇠 축 핀 Ø5",
+   "where": "딸깍 끝 다리(끼울 때 0.45 mm 오므림)",
+   "mode": "층 안 굽힘(조립 1 회)",
+   "stress_MPa": 23.12,
+   "allow_MPa": 51.0,
+   "SF": 2.21,
+   "src": "손",
+   "note": "다리 길이 12.9·두께 1.9 — 변형률 0.8 %"
+  },
+  {
+   "part": "걸쇠",
+   "where": "축 구멍 눌림",
+   "mode": "압축(정적)",
+   "stress_MPa": 0.28,
+   "allow_MPa": 60.0,
+   "SF": 217.92,
+   "src": "손",
+   "note": ""
+  },
+  {
+   "part": "걸쇠",
+   "where": "판 용수철 — 쉴 때(늘 걸려 있는 값)",
+   "mode": "층 안 굽힘(지속)",
+   "stress_MPa": 4.5,
+   "allow_MPa": 10.0,
+   "SF": 2.22,
+   "src": "손",
+   "note": "PLA 는 오래 눌려 있으면 풀린다(크리프) — 10 MPa 아래로 둠"
+  },
+  {
+   "part": "걸쇠",
+   "where": "판 용수철 — 발사 때",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 15.81,
+   "allow_MPa": 20.400000000000002,
+   "SF": 1.29,
+   "src": "손",
+   "note": "",
+   "normal_MPa": 15.81,
+   "life_shots": 3968,
+   "life_shots_at_design": 3968
+  },
+  {
+   "part": "완충",
+   "where": "굽이 다리·이음(설계: 눌림 9.1 mm)",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 18.8,
+   "allow_MPa": 20.400000000000002,
+   "SF": 1.09,
+   "src": "2D FEM(시간 풀이 최대)",
+   "note": "강성 1.41 N/mm(한쪽), 정적 15.2 MPa x 동적 배율 1.23",
+   "normal_MPa": 14.91,
+   "life_shots": 5483,
+   "life_shots_at_design": 1532
+  },
+  {
+   "part": "완충",
+   "where": "공 없이 쏨(고무줄 1.5 배, 눌림 10.7 mm)",
+   "mode": "층 안 굽힘(1 회)",
+   "stress_MPa": 21.93,
+   "allow_MPa": 51.0,
+   "SF": 2.33,
+   "src": "2D FEM",
+   "note": "정적 강도 대비"
+  },
+  {
+   "part": "완충",
+   "where": "꽂이(주머니 입구, 5.2 x 10)",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 10.59,
+   "allow_MPa": 20.400000000000002,
+   "SF": 1.93,
+   "src": "손",
+   "note": "힘선(z -8)에서 주머니 입구(z 22)까지 30 mm, 힘 15.9 N",
+   "normal_MPa": 8.4,
+   "life_shots": 128883,
+   "life_shots_at_design": 36012
+  },
+  {
+   "part": "몸통",
+   "where": "고무줄 걸이 Ø6(뿌리)",
+   "mode": "층 안 굽힘(반복)",
+   "stress_MPa": 1.28,
+   "allow_MPa": 20.400000000000002,
+   "SF": 15.96,
+   "src": "손",
+   "note": "장전 끝 한쪽 7.75 N, 팔 3.5",
+   "normal_MPa": 0.85,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "몸통",
+   "where": "완충 주머니 벽(꽂이 밑이 미는 앞벽 4.5 mm)",
+   "mode": "층 안 전단(반복)",
+   "stress_MPa": 0.73,
+   "allow_MPa": 11.777945491468367,
+   "SF": 16.17,
+   "src": "손",
+   "note": "꽂이 짝힘 = 힘 x 30 / 14",
+   "normal_MPa": 0.58,
+   "life_shots": 2000000,
+   "life_shots_at_design": 2000000
+  },
+  {
+   "part": "몸통",
+   "where": "걸쇠 축 받침(레버가 장전 쪽으로 넘쳐 닿을 때, 서보 멈춤)",
+   "mode": "층 안 전단(1 회)",
+   "stress_MPa": 0.92,
+   "allow_MPa": 29.444863728670917,
+   "SF": 32.15,
+   "src": "손",
+   "note": ""
+  },
+  {
+   "part": "몸통",
+   "where": "레버 멈춤 턱(서보 멈춤)",
+   "mode": "층 안 전단(1 회)",
+   "stress_MPa": 0.81,
+   "allow_MPa": 29.444863728670917,
+   "SF": 36.21,
+   "src": "손",
+   "note": ""
+  }
+ ],
+ "allow": {
+  "inlayer": 20.400000000000002,
+  "interlayer": 14.8,
+  "static_inlayer": 51.0,
+  "static_interlayer": 37.0
+ },
+ "fatigue": {
+  "curve": "N = 2e6 x (0.10 x UTS / σ)^5.5 (Ezeh·Susmel 2019, PS ≥ 90 %)",
+  "allow_at_5000_shots_MPa": {
+   "inlayer": 15.2,
+   "interlayer": 11.0
+  }
+ }
+}

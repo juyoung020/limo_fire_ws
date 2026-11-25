@@ -1,0 +1,37 @@
+# 탁구공 발사대 V2.1 — 조준용 값 초안 (limo_fire_ws launcher-sim-backup 브랜치 config/launcher/ 형식에 맞춤: launcher.yaml + balls/<공>.yaml 을 한 파일에)
+# 출처: 3d-modeling/limo_launcher_v2 MuJoCo 몬테카를로 "V2.1 s2s" = 양쪽 걸쇠·롤러 Ø10.5·벽 2 mm 플런저·고무판 없음 + 받침 조임 볼트(받침 강성 3 배 가정),
+#       한 번 맞춘 뒤 발마다 바뀌는 것만, 200 발 (sim/results.json). 한쪽 걸쇠(V2)를 쓰면 아래 "v2_one_sided_sear" 값을 쓴다.
+# 모든 값은 시뮬 잠정 — 실물 초속(폰 240 fps)·탄착 판 10 발 x 3 거리로 다시 정한다(README "실물 시험").
+launcher:
+  # 발사대 각: 고정 받침(print_mount_v2)의 15° 경사면. 각도 서보 없음
+  pitch_deg: 15.0
+  # 실제로 공이 나가는 각(쏠 때 반동·플런저 기울기 포함) 평균·1σ — 탄도 계산은 pitch_deg 대신 이 값을 쓰는 것이 맞다
+  exit_pitch_deg: 13.70
+  exit_pitch_sigma_deg: 1.68
+  # 바닥–기준점(옛 상하 회전축, 지붕 좌표 x -25·z 62 mm) 높이: 실물 실측 2026-11-20. V2 받침은 같은 자리를 M8 볼트로 조인다
+  pivot_height_m: 0.210
+  # 총구 = 기준점에서 발사대 자기 좌표 (앞 62.0, 0, 위 45.0) mm — 실물 몸통(v4 몸통, 총구 x 22)과 같음.
+  # 주의: 지금 URDF launcher_v5.xacro 는 v5 총구(65.7 mm)를 쓴다 — 실물 몸통은 v4 라 3.7 mm 앞으로 잘못돼 있다
+  muzzle_offset_m: [0.0620, 0.0, 0.0450]
+  # 좌우: 양쪽 걸쇠라 평균 치우침이 거의 없다(지금 발사기 +1.03°) — 조준 노드 aim_yaw_bias_deg 는 0 에서 시작
+  exit_yaw_bias_deg: 0.11
+  yaw_sigma_deg: 0.36
+  pitch_sigma_deg: 1.68
+ball_yellow:
+  diameter_m: 0.040
+  mass_kg: 0.0027
+  drag_coefficient: 0.45
+  speed_mps: 3.84          # 시뮬 평균(같은 조건 지금 발사기 4.19~4.20). V2.1 플런저+핀 24.0 g(지금 18.0 g) — 벽 2 mm 로 무거워 약 9 % 느림
+  speed_sigma_mps: 0.113   # 시뮬(고무 이력 0~5 %·마찰 0.32~0.38·공 공차·서보 전원). 지금 발사기 0.137~0.163
+  backspin_rps: -0.27
+aim:
+  # 넘어뜨림 띠(0.152~0.161 m) 가운데가 맞는 회전축–과녁 수평 거리(시뮬 평균 발, 공 가운데 높이 기준)
+  stop_distance_m: 1.05   # 과녁 장면(mujoco/scene_v2.xml)에서 평균 발이 15.9 cm 에 맞음(최대 34°, 넘어지지 않음 — 공 운동량 부족)
+v2_one_sided_sear:        # (1 차 V2) 원본 걸쇠(한쪽)·벽 보강 전 플런저일 때 — "V2 s2s" 200 발
+  exit_pitch_deg: 15.21
+  exit_pitch_sigma_deg: 0.47
+  exit_yaw_bias_deg: 1.09
+  yaw_sigma_deg: 0.36
+  speed_mps: 3.99
+  speed_sigma_mps: 0.133
+  stop_distance_m: 1.14

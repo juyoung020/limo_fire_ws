@@ -1,0 +1,75 @@
+{
+ "body": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 258.348,
+  "ext": [
+   157.98,
+   104.6,
+   153.84
+  ]
+ },
+ "sled": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 7.37,
+  "ext": [
+   48.0,
+   97.0,
+   30.5
+  ]
+ },
+ "lever": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 7.206,
+  "ext": [
+   76.06,
+   15.4,
+   50.91
+  ]
+ },
+ "sear": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 4.722,
+  "ext": [
+   87.82,
+   6.0,
+   60.5
+  ]
+ },
+ "sear_pin": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 1.115,
+  "ext": [
+   8.0,
+   62.0,
+   6.0
+  ]
+ },
+ "bumper": {
+  "watertight": true,
+  "pieces": 1,
+  "volume_cm3": 8.505,
+  "ext": [
+   46.9,
+   10.0,
+   72.0
+  ]
+ },
+ "grams": {
+  "sled": 9.14,
+  "lever": 8.94,
+  "sear": 5.77,
+  "bumper": 10.55,
+  "body_at_50pct": 160.2,
+  "sear_pin": 1.38
+ },
+ "sled_com": [
+  -24.89,
+  0.0,
+  -5.71
+ ]
+}

@@ -1,0 +1,101 @@
+{
+ "sear_pin": [
+  {
+   "F_hold_N": 6.2,
+   "orig_pin_tilt_deg": 0.201,
+   "orig_pin_defl_mm": 0.0238,
+   "v21_pin_tilt_deg": 0.0154,
+   "v21_pin_defl_mm": 0.00101
+  },
+  {
+   "F_hold_N": 8.3,
+   "orig_pin_tilt_deg": 0.269,
+   "orig_pin_defl_mm": 0.0319,
+   "v21_pin_tilt_deg": 0.0206,
+   "v21_pin_defl_mm": 0.00136
+  },
+  {
+   "F_hold_N": 10.4,
+   "orig_pin_tilt_deg": 0.337,
+   "orig_pin_defl_mm": 0.04,
+   "v21_pin_tilt_deg": 0.0258,
+   "v21_pin_defl_mm": 0.0017
+  }
+ ],
+ "sear_play_tilt_deg": {
+  "orig": 2.86,
+  "v21": 0.48
+ },
+ "sear_tooth_side_shift_mm": {
+  "orig": 1.638,
+  "v21": 0.262
+ },
+ "plunger_yaw_moment_Nmm": {
+  "orig": 271.0,
+  "v21_band_mismatch_10pct": 16.0
+ },
+ "lever": {
+  "orig": {
+   "cock_torque_max_kgcm": 13.3,
+   "push_force_N": 24.6,
+   "tilt_moment_Nmm": 165.0
+  },
+  "v2": {
+   "cock_torque_max_kgcm": 9.7,
+   "push_force_N": 17.9,
+   "tilt_moment_Nmm": 120.0
+  },
+  "stub_tilt_limit_deg": 1.59
+ },
+ "sim_plunger": {
+  "cur": {
+   "n": 30,
+   "yaw_hold_deg": 1.038,
+   "py_hold_mm": 0.1,
+   "yaw_cock_max_deg": 1.102,
+   "mount_yaw_max_deg": 0.509
+  },
+  "cur_all": {
+   "n": 15,
+   "yaw_hold_deg": 1.037,
+   "py_hold_mm": 0.1,
+   "yaw_cock_max_deg": 1.103,
+   "mount_yaw_max_deg": 0.475
+  },
+  "v2": {
+   "n": 30,
+   "yaw_hold_deg": 1.034,
+   "py_hold_mm": 0.099,
+   "yaw_cock_max_deg": 1.099,
+   "mount_yaw_max_deg": 0.647
+  },
+  "v21": {
+   "n": 30,
+   "yaw_hold_deg": -0.0,
+   "py_hold_mm": 0.011,
+   "yaw_cock_max_deg": 1.098,
+   "mount_yaw_max_deg": 0.435
+  },
+  "v2_all": {
+   "n": 15,
+   "yaw_hold_deg": 1.033,
+   "py_hold_mm": 0.099,
+   "yaw_cock_max_deg": 1.115,
+   "mount_yaw_max_deg": 0.616
+  },
+  "v2f": {
+   "n": 30,
+   "yaw_hold_deg": 0.0,
+   "py_hold_mm": 0.004,
+   "yaw_cock_max_deg": 1.096,
+   "mount_yaw_max_deg": 0.645
+  },
+  "v2f_all": {
+   "n": 15,
+   "yaw_hold_deg": -0.001,
+   "py_hold_mm": 0.003,
+   "yaw_cock_max_deg": 1.093,
+   "mount_yaw_max_deg": 0.619
+  }
+ }
+}
