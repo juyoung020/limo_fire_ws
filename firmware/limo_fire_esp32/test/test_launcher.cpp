@@ -24,6 +24,24 @@ static void hw_say(const char* b) { said.push_back({clock_ms, b}); }
 static void run(launcher::Launcher& L, uint32_t ms) {   // loop() 가 1 ms 마다 돈다고 보고
   for (uint32_t i = 0; i < ms; ++i) { ++clock_ms; L.update(clock_ms); }
 }
+// 기대값은 config.h 의 각·속도·버팀에서 계산 — 실물에서 각을 다시 맞춰도 시험을 고치지 않게
+static int us_of(float deg) { return 500 + static_cast<int>(2000.0f * deg / kLeverTravelDeg + 0.5f); }   // launcher.h write_deg (500~2500 us)
+static uint32_t move_ms(float a, float b, float dps) { return static_cast<uint32_t>(std::fabs(a - b) / dps * 1000.0f); }
+static const uint32_t kCockMs = move_ms(kLeverRest, kLeverCock, kLeverCockDegPerS) + kCockHoldMs +
+                                move_ms(kLeverCock, kLeverRest, kLeverReturnDegPerS) + kCockSettleMs;
+static const uint32_t kFireMs = move_ms(kLeverRest, kLeverFire, kLeverCockDegPerS) + kFireHoldMs +
+                                move_ms(kLeverFire, kLeverRest, kLeverReturnDegPerS);
+static bool near_ms(uint32_t dt, uint32_t want) { return dt + 50 > want && dt < want + 150; }   // 움직임은 20 ms 걸음
+static std::string state_str(float deg, bool on) {
+  char b[48];
+  std::snprintf(b, sizeof b, "LA,state,%.1f,%s,0", deg, on ? "on" : "off");
+  return b;
+}
+static int farthest(const std::vector<int>& v, int from) {   // 쉼에서 가장 멀리 간 펄스
+  int best = from;
+  for (int us : v) if (std::abs(us - from) > std::abs(best - from)) best = us;
+  return best;
+}
 static int find(const std::string& s) {
   for (size_t i = 0; i < said.size(); ++i) if (said[i].body == s) return static_cast<int>(i);
   return -1;
@@ -38,38 +56,32 @@ int main() {
   for (const char* c : {"c", "f", "s", "h", "l90"}) { L.line(c); CHECK(said.back().body == "LA,blocked,off"); }
   CHECK(lever_us.empty() && !L.busy());
   L.line("?");
-  CHECK(said.back().body == "LA,state,55.0,off,0");
+  CHECK(said.back().body == state_str(kLeverRest, false));
 
-  // 켜면 쉼 자리 55°/180° → 1111 us 한 번
+  // 켜면 쉼 자리로 한 번
   L.line("e");
-  CHECK(said.back().body == "LA,on" && attached && lever_us.size() == 1 && lever_us.back() == 1111);
+  CHECK(said.back().body == "LA,on" && attached && lever_us.size() == 1 && lever_us.back() == us_of(kLeverRest));
 
-  // 장전: 바로 돌아오고(막지 않음) 약 2 s 뒤 cocked, 장전 각 125° = 1889 us 까지, 한 걸음 ≤ 6° (300°/s × 20 ms)
+  // 장전: 바로 돌아오고(막지 않음) kCockMs 뒤 cocked, 장전 각까지 갔다 쉼으로, 한 걸음 ≤ 6° (300°/s × 20 ms)
   said.clear();
   const uint32_t t0 = clock_ms;
   L.line("c");
   CHECK(L.busy() && said.empty());
   L.line("?");                        // 움직이는 중 상태 질문은 쌓였다가 끝난 뒤
   run(L, 3000);
-  CHECK(said.size() == 2 && said[0].body == "LA,cocked" && said[1].body == "LA,state,55.0,on,0");
-  if (!said.empty()) { const uint32_t dt = said[0].t - t0; std::printf("c %u ms\n", dt); CHECK(dt > 1900 && dt < 2100); }
-  int cock_us = 0;
-  for (size_t i = 1; i < lever_us.size(); ++i) {
-    cock_us = std::max(cock_us, lever_us[i]);
-    CHECK(std::abs(lever_us[i] - lever_us[i - 1]) <= 68);
-  }
-  CHECK(cock_us == 1889 && lever_us.back() == 1111);
+  CHECK(said.size() == 2 && said[0].body == "LA,cocked" && said[1].body == state_str(kLeverRest, true));
+  if (!said.empty()) { const uint32_t dt = said[0].t - t0; std::printf("c %u ms (계산 %u)\n", dt, kCockMs); CHECK(near_ms(dt, kCockMs)); }
+  for (size_t i = 1; i < lever_us.size(); ++i) CHECK(std::abs(lever_us[i] - lever_us[i - 1]) <= 68);
+  CHECK(farthest(lever_us, us_of(kLeverRest)) == us_of(kLeverCock) && lever_us.back() == us_of(kLeverRest));
 
-  // 발사: 25° = 778 us 까지, 약 0.5 s
+  // 발사: 발사 각까지 갔다 쉼으로, kFireMs
   said.clear(); lever_us.clear();
   const uint32_t t1 = clock_ms;
   L.line("f");
   run(L, 1000);
   CHECK(find("LA,fired") == 0);
-  if (!said.empty()) { const uint32_t dt = said[0].t - t1; std::printf("f %u ms\n", dt); CHECK(dt > 400 && dt < 600); }
-  int fire_us = 9999;
-  for (int us : lever_us) fire_us = std::min(fire_us, us);
-  CHECK(fire_us == 778);
+  if (!said.empty()) { const uint32_t dt = said[0].t - t1; std::printf("f %u ms (계산 %u)\n", dt, kFireMs); CHECK(near_ms(dt, kFireMs)); }
+  CHECK(farthest(lever_us, us_of(kLeverRest)) == us_of(kLeverFire));
 
   // 한 발: cocked 다음 fired
   said.clear();
@@ -77,7 +89,7 @@ int main() {
   L.line("s");
   run(L, 3500);
   CHECK(said.size() == 2 && said[0].body == "LA,cocked" && said[1].body == "LA,fired");
-  if (said.size() == 2) { const uint32_t dt = said[1].t - t2; std::printf("s %u ms\n", dt); CHECK(dt > 2300 && dt < 2600); }
+  if (said.size() == 2) { const uint32_t dt = said[1].t - t2; std::printf("s %u ms (계산 %u)\n", dt, kCockMs + kFireMs); CHECK(near_ms(dt, kCockMs + kFireMs)); }
 
   // 레버 각 직접 · 범위 밖 · 모르는 명령
   said.clear();
