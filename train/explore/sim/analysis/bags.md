@@ -34,8 +34,12 @@ ros2 launch limo_fire_bringup record.launch.xml name:=MMDD_상황 [depth:=false]
 | `app_1120_1831` · `app_1120_1842` | 11-20 | 같은 날 같은 방, 라이다 자기 거름(전선) 고친 뒤. 1842 는 제자리 회전 → '대충 다 앎' 끝 판 2 개 (README "깊이 카메라 숙임") | 1.1 · 12.6 s | 노드 녹화만 | 숙임 확인(validate) · 제자리 회전 원인 분석 (reports real_spin) |
 | `1124_real/1124_explore_spin3` · `spin3x` | 11-24 | 실험실(바닥 전선), 합친 탐사 노드 빌드 d6e4321f — 지역 계획기가 ω 3.1 rad/s 까지 낸 첫 bag. 주행 45.2 ~ 110.6 s (깊이 닿음 헛멈춤으로 끝), 배터리 전압 안 담김 | 162 s · 134 s | spin3: 라이다 · `/cmd_vel` · `/odom` · IMU · TF · `/map` · 컬러 압축 (깊이 원본 없음). spin3x: `/explore/*` (상태 · 후보 · 경로 · cmd_debug · lp_traj) | 구동 돌 때 맞춤(fit — 바퀴 한도 · 미끄러짐), 헛멈춤 · 주행 꼴 분석 (reports explore_real_1124 · explore_fable_1125) |
 | `1125_2103_smoke` · `2106` · `2110` · `2114` · `2117` | 11-25 | 장소 안 적음. `real.launch.xml slam:=true` 에서 연기 모드 켬(지도는 launch 뒤 약 3 분 만든 작은 판), 배터리 11.0 V(21:05). 2103 은 서 있음, 나머지 주행 12.9 · 16.1 · 1.8 · 4.7 m. 연기 모드 쉼("지도와 안 맞음") 57~100 %, 초음파 메아리 왼쪽 34~85 % · 오른쪽 2~77 % | 160 · 142 · 120 · 96 · 65 s | 녹화 노드 기본 50 토픽(깊이 원본 뺌 · 컬러 압축 · 초음파 · 연기 모드 상태) — 릴리스 `bags-1125` | 연기 모드 위치 추정 다시 돌리기(`smoke_replay`) 후보, 초음파 놓침 원인 분석 |
+| `1126_1341_localization` | 11-26 | 실내 방(약 8.5 × 12 m), `real.launch.xml slam:=false` 지도 `lab_1116b` + AMCL, 리모컨 손 조종, 배터리 11.4 V. 지도와 방이 안 맞아 자세 못 잡음(맞는 비율 ≤ 0.57). 13:59:50 녹화기 죽음(녹화 중 db3 를 읽음) → reindex | 1110 s | `recorder.yaml` 토픽 묶음(`ros2 bag record` — 설치본에 녹화 노드 없음) + `/initialpose` · `/particle_cloud`, 초음파 0(ESP32 안 꽂힘), 화면 녹화 — 릴리스 `bags-1126-loc` (2 조각) | 지도 불일치 사례 ([real_localization_1126.md](../../../../docs/real_localization_1126.md)) |
+| `1126_1406_mapping` | 11-26 | 같은 방, `slam:=true` 리모컨 한 바퀴로 지도 `lab_1126` 만듦 | 287 s | 같은 묶음 · Cartographer `/map` — 릴리스 `bags-1126-loc` | 지도 `lab_1126` 바탕 |
+| `1126_1412_localization` | 11-26 | 같은 방, 지도 `lab_1126` + AMCL, 서 있음 203 s → 빠른 한 바퀴 32 m · 0.66 m/s, 배터리 11.1 → 11.0 V | 367 s | 같은 묶음 + 화면 녹화 — 릴리스 `bags-1126-loc` | localization 확인(끝 오차 0.18 m · 1.7°), 주행 중 맞는 비율 낮은 구간 분석 |
+| `1126_1421_localization_slow` | 11-26 | 같은 방, 천천히 한 바퀴 28 m · 0.27 m/s. 시작 자세를 출발 뒤 넣어 앞 절반 약 1.5 m 어긋났다 AMCL 이 회복, 배터리 10.9 V | 149 s | 같은 묶음 + 화면 녹화 — 릴리스 `bags-1126-loc` | AMCL 회복 사례, 끝 오차 0.11 m · 0.5° |
 
-지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도).
+지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도), 릴리스 `bags-1126-loc` 의 `map_lab_1126` (`1126_1406_mapping` 의 Cartographer 지도).
 
 ## 더 담을 것
 
