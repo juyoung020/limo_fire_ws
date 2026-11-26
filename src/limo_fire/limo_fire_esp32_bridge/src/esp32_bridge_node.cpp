@@ -92,7 +92,10 @@ class Esp32Bridge : public rclcpp::Node {
     thermal_pub_ = create_publisher<sensor_msgs::msg::Image>("/thermal/image", rclcpp::SensorDataQoS());
     thermal_max_pub_ = create_publisher<sensor_msgs::msg::Temperature>("/thermal/max", rclcpp::SensorDataQoS());
     radar_pub_ = create_publisher<geometry_msgs::msg::PoseArray>("/radar/targets", rclcpp::SensorDataQoS());
-    radar_vel_pub_ = create_publisher<std_msgs::msg::Float32MultiArray>("/radar/velocities", rclcpp::SensorDataQoS());
+    // 레이더 표적별 속도는 받는 쪽이 없어 기본 끔 (radar.publish_velocities)
+    if (declare_parameter<bool>("radar.publish_velocities", false)) {
+      radar_vel_pub_ = create_publisher<std_msgs::msg::Float32MultiArray>("/radar/velocities", rclcpp::SensorDataQoS());
+    }
 
     LauncherLogic::Callbacks cb;
     cb.send = [this](const std::string& l) { return write_line(l); };
@@ -403,7 +406,7 @@ class Esp32Bridge : public rclcpp::Node {
       v.data.push_back(static_cast<float>(t.v_cms * 1e-2));
     }
     radar_pub_->publish(pa);
-    radar_vel_pub_->publish(v);
+    if (radar_vel_pub_) {radar_vel_pub_->publish(v);}
   }
 
   // ---------------- 발사대 ROS 쪽

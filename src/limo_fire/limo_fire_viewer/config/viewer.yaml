@@ -105,7 +105,6 @@ displays:
     type: map
     topic: /map
     qos: {depth: 5, transient_local: true}
-    update_topic: /map_updates
     scheme: plan              # 피난 안내도 꼴: 빈 칸 #F3F5F7 · 벽 #2F3A46 · 모름 #C9D1D9
     alpha: 1.0
     draw_behind: true
@@ -113,7 +112,6 @@ displays:
     type: map
     topic: /smoke_mode/map
     qos: {depth: 1, transient_local: true}
-    update_topic: /smoke_mode/map_updates
     scheme: occupied          # 막힌 칸만 청회로 (빈 칸은 아래 평면도가 보이게)
     alpha: 0.6
   # --- Nav2 Global ---
@@ -124,11 +122,10 @@ displays:
   # --- Nav2 Local ---
   - {name: Local Costmap, group: Nav2 Local, type: map, enabled: false, topic: /local_costmap/costmap, qos: {depth: 1, transient_local: true},
      update_topic: /local_costmap/costmap_updates, scheme: quiet, alpha: 0.5}
-  - {name: Local Plan, group: Nav2 Local, type: path, topic: /local_plan, color: [47, 125, 209], alpha: 0.6}
   - {name: Polygon, group: Nav2 Local, type: polygon, topic: /local_costmap/published_footprint, color: [242, 183, 5]}
   # --- 우리 회피·탐사 (limo_fire_explore explorer) ---
   - {name: "계획 지도 (100 라이다 · 99 약한 막힘 · 90 깊이 낮은 층 · 70 깊이 높은 층 · 50 깊이 · 30 사람 예측)", group: 우리 회피·탐사, type: map,
-     topic: /explore/plan_map, qos: {depth: 1}, update_topic: /explore/plan_map_updates, scheme: quiet, alpha: 0.6}
+     topic: /explore/plan_map, qos: {depth: 1}, scheme: quiet, alpha: 0.6}
   - {name: A* 경로, group: 우리 회피·탐사, type: path, topic: /explore/plan_path, color: [47, 125, 209], line_width: 0.05}
   - {name: 지역 계획기 궤적, group: 우리 회피·탐사, type: path, topic: /explore/lp_traj, color: [47, 125, 209], alpha: 0.5, line_width: 0.03}
   - {name: 발자국 (탐사 노드), group: 우리 회피·탐사, type: polygon, topic: /explore/footprint, color: [242, 183, 5]}
