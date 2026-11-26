@@ -31,6 +31,8 @@
 
 | 시각 | 일 | 원인 · 처리 |
 |---|---|---|
+| 11:41~12:04 | 오전 제자리 회전 시작 자세 시험(`slam:=true`, 저장소 밖 `spin_check` — 제자리 한 바퀴 + 초음파로 자세 잡기) | `/cmd_vel` 0.55 rad/s 는 나가는데 **바퀴가 안 돎**(EKF 각속도 0 · `/motor_states` 0 · `/limo_status` 오류 0). 다섯 번 중 첫 번째만 92° 돔, launch 를 다시 띄워도 같음. 리모컨 스위치 · 배터리 같은 물리 쪽으로 의심 — **원인 미확인** |
+| 12:04 | 녹화 중 젯슨이 꺼짐(12:08 재부팅) | 배터리 11.1 → 10.5 V 근처라 의심(미확인). 녹화 sqlite 가 깨짐(`database disk image is malformed`, reindex 불가) → `sqlite3 .recover`(3.50.2)로 메시지 564,378 개 살림. 11:46:29~11:46:55 의 26 s 는 잃음 |
 | 13:38 | 아무것도 안 돌던 젯슨이 재부팅 (같은 날 12:04 에도) | **원인 미확인.** 이전 부팅 로그가 저장되지 않음. 이후 배터리 11.4 V 로 정상 |
 | 13:40 | localization 띄움 → 깊이 카메라 `Failed to setup devices` | 그 뒤 컬러 압축 30 Hz 는 정상 녹화됨 — 시작 때 한 번 난 오류로 봄 |
 | 13:41 | 뷰어 녹화 단추가 없음 | 젯슨 설치본이 예전 빌드(`limo_fire_recorder` 안 빌드됨) → `ros2 bag record` 로 대신 |
@@ -89,11 +91,12 @@
 
 | 파일 | 내용 |
 |---|---|
+| `1126_1141_localization_spin.tar.zst.part00~01` | 오전 제자리 회전 시작 자세 시험 (11:41:58~12:04:35, 바퀴 안 돎 · 젯슨 꺼짐 → `.recover` 로 살림, 11:46:29~55 빠짐). 화면 녹화 없음. 젯슨 원래 이름 `1126_1141_spin_check` |
 | `1126_1341_localization.tar.zst.part00~01` | `lab_1116b` 위 실패 구간 (13:41~13:59:50, 녹화기 죽음 → reindex) |
 | `1126_1406_mapping.tar.zst` | `lab_1126` 지도 만들기 (Cartographer, 287 s) |
 | `1126_1412_localization.tar.zst` | 빠른 한 바퀴 (367 s) |
 | `1126_1421_localization_slow.tar.zst` | 천천히 한 바퀴 (149 s) |
-| `*_screen.mkv` | 위 네 녹화의 젯슨 화면(RViz) 녹화, 5 fps H.264. 1406 은 RViz 가 검게 나옴 |
+| `*_screen.mkv` | 1341 · 1406 · 1412 · 1421 녹화의 젯슨 화면(RViz) 녹화, 5 fps H.264. 1406 은 RViz 가 검게 나옴 |
 | `map_lab_1126.tar.zst` | 지도 `lab_1126.yaml` · `.pgm` (0.05 m, 199 × 259) |
 | `SHA256SUMS` | 확인용 |
 
