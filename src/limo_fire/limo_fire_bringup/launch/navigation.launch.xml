@@ -58,6 +58,7 @@
     <param from="$(find-pkg-share limo_fire_navigation)/config/smoke_mode.yaml"/>
     <param name="publish_map_odom" value="true"/>
     <param name="debug" value="$(var debug)"/>
+    <param name="publish_scan_localization" value="$(var localization)"/>
     <param name="updated_map.map_yaml" value="$(var smoke_base_map)"/>
     <param name="updated_map.save_dir" value="$(var smoke_map_dir)"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>

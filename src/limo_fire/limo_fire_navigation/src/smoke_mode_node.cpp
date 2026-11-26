@@ -7,6 +7,7 @@
 //     연기:   들어갈 때의 map → odom 을 붙잡아 계속 낸다 → 위치는 odom → base_link(EKF: 바퀴 + IMU)만 따라 움직인다.
 //   라이다를 쓰는 곳으로 가는 길목.
 //     scan_localization (AMCL): 평상시 /scan 그대로, 연기에선 끊는다(연기 반사로 위치가 튀지 않게).
+//       AMCL 이 없는 지도 만들기(publish_scan_localization false)에서는 만들지 않는다.
 //     scan_obstacles (costmap): 평상시 /scan 그대로, 연기에선 저장 지도에서 광선을 쏜 가상 스캔
 //       → 장애물 지도에는 저장 지도의 벽만 남고, 연기가 찍은 가짜 장애물은 지워진다.
 //   연기 모드 속도 한도 (Nav2 speed_limit), 연기 속 추정 자세 + 쌓인 불확실성.
@@ -80,6 +81,8 @@ class SmokeModeNode : public rclcpp::Node {
     publish_map_odom_ = declare_parameter<bool>("publish_map_odom", true);
     // 디버그 토픽(smoke_mode/wall_fix · entry_check — 받는 노드 없이 녹화·분석용)은 debug:=true 일 때만 만든다. 판단·계산은 같음
     debug_ = declare_parameter<bool>("debug", false);
+    // AMCL 이 받는 scan_localization 을 낼지 — 지도 만들기(AMCL 없음)면 launch 가 false 로 (받는 노드가 없다)
+    publish_scan_loc_ = declare_parameter<bool>("publish_scan_localization", true);
     tf_rate_ = declare_parameter<double>("tf_rate", 20.0);
     transform_tolerance_ = declare_parameter<double>("transform_tolerance", 1.0);
 
@@ -249,7 +252,8 @@ class SmokeModeNode : public rclcpp::Node {
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("smoke_mode/pose", 10);
     speed_pub_ = create_publisher<nav2_msgs::msg::SpeedLimit>("speed_limit", 10);
     initialpose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose", 10);
-    scan_loc_pub_ = create_publisher<sensor_msgs::msg::LaserScan>("scan_localization", rclcpp::SensorDataQoS());
+    if (publish_scan_loc_)
+      scan_loc_pub_ = create_publisher<sensor_msgs::msg::LaserScan>("scan_localization", rclcpp::SensorDataQoS());
     scan_obs_pub_ = create_publisher<sensor_msgs::msg::LaserScan>("scan_obstacles", rclcpp::SensorDataQoS());
 
     scan_sub_ = create_subscription<sensor_msgs::msg::LaserScan>(
@@ -787,7 +791,7 @@ class SmokeModeNode : public rclcpp::Node {
     if (smoke_) return;  // 연기 속 라이다는 쓰지 않는다. 장애물 지도에는 on_scan_tick 의 가상 스캔이 간다
     last_scan_ = msg;   // 진입 전 자세 검사용 (평상시 것만)
     last_scan_rx_ = now();
-    scan_loc_pub_->publish(*msg);
+    if (scan_loc_pub_) scan_loc_pub_->publish(*msg);
     scan_obs_pub_->publish(*msg);
   }
 
@@ -986,6 +990,7 @@ class SmokeModeNode : public rclcpp::Node {
   std::string global_frame_, odom_frame_, base_frame_, scan_frame_;
   bool publish_map_odom_ = true;
   bool debug_ = false;
+  bool publish_scan_loc_ = true;
   double tf_rate_, transform_tolerance_;
   double scan_rate_, scan_angle_min_, scan_angle_max_, scan_angle_inc_, scan_range_min_, scan_range_max_;
   int occupied_threshold_;
