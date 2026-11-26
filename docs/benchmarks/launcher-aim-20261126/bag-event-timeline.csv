@@ -1,0 +1,626 @@
+﻿clock,video_s,topic,text
+17:50:46.391,-0.000261,/launcher/status,ESP32 포트 열림 — 펌웨어 응답 기다림
+17:50:46.392,0.000647,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.2°
+17:50:46.392,0.000958,/launcher/state,busy
+17:50:46.392,0.001023,/launcher/approach_aim/state,wait_stop
+17:50:46.393,0.00207,/launcher/status,펌웨어 확인 — 레버 꺼짐
+17:50:46.394,0.003361,/launcher/approach_aim/status,reacquiring
+17:50:46.394,0.003545,/launcher/state,ready
+17:50:46.394,0.003604,/launcher/approach_aim/state,reacquiring
+17:50:46.397,0.005984,/launcher/status,"장전+발사 끝 (펌웨어 응답, 실제 움직임은 재지 않음)"
+17:50:46.398,0.007334,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.458 m → 1.20 m (1/2)
+17:50:46.398,0.007529,/launcher/state,busy
+17:50:46.398,0.00759,/launcher/approach_aim/state,distance_trim
+17:50:46.400,0.009144,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.213 m
+17:50:46.400,0.009319,/launcher/state,ready
+17:50:46.400,0.009374,/launcher/approach_aim/state,wait_stop
+17:50:46.402,0.010892,/launcher/approach_aim/status,reacquiring
+17:50:46.402,0.010958,/launcher/state,busy
+17:50:46.402,0.011019,/launcher/approach_aim/state,reacquiring
+17:50:46.403,0.01238,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.6°
+17:50:46.403,0.012442,/launcher/state,ready
+17:50:46.403,0.012499,/launcher/approach_aim/state,yaw_aligning
+17:50:46.407,0.016424,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.2°
+17:50:46.407,0.016486,/launcher/state,busy
+17:50:46.407,0.016554,/launcher/approach_aim/state,wait_stop
+17:50:46.408,0.017544,/launcher/approach_aim/status,reacquiring
+17:50:46.408,0.017604,/launcher/state,ready
+17:50:46.409,0.017664,/launcher/approach_aim/state,reacquiring
+17:50:46.410,0.018995,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.0°)
+17:50:46.410,0.019067,/launcher/state,busy
+17:50:46.410,0.019131,/launcher/approach_aim/state,wait_shot
+17:50:46.418,0.027407,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:50:46.418,0.027599,/launcher/state,ready
+17:50:46.419,0.027662,/launcher/approach_aim/state,shot_done
+17:50:47.880,1.488651,/launcher/approach_aim/status,planning: 후보 1 x=0.35 y=-1.20
+17:50:47.880,1.488734,/launcher/approach_aim/state,planning
+17:50:47.886,1.495383,/launcher/approach_aim/status,approaching
+17:50:47.886,1.495455,/launcher/approach_aim/state,approaching
+17:50:48.400,2.008917,/launcher/approach_aim/status,wait_stop
+17:50:48.400,2.009124,/launcher/approach_aim/state,wait_stop
+17:50:48.998,2.607148,/launcher/approach_aim/status,reacquiring
+17:50:48.998,2.607397,/launcher/approach_aim/state,reacquiring
+17:50:49.101,2.710224,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.4°
+17:50:49.101,2.710527,/launcher/approach_aim/state,yaw_aligning
+17:50:49.200,2.809194,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.2°
+17:50:49.200,2.809325,/launcher/approach_aim/state,wait_stop
+17:50:49.899,3.508178,/launcher/approach_aim/state,reacquiring
+17:50:49.900,3.509157,/launcher/approach_aim/status,reacquiring
+17:50:49.999,3.607672,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.4°)
+17:50:49.999,3.607787,/launcher/approach_aim/state,wait_shot
+17:50:49.999,3.608318,/launcher/state,busy
+17:50:52.301,5.909683,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:50:52.301,5.909953,/launcher/state,ready
+17:50:52.301,5.910171,/launcher/approach_aim/state,shot_done
+17:51:03.043,16.65196,/launcher/approach_aim/status,planning: 후보 1 x=0.35 y=-1.20
+17:51:03.043,16.652081,/launcher/approach_aim/state,planning
+17:51:03.047,16.655881,/launcher/approach_aim/status,approaching
+17:51:03.047,16.655951,/launcher/approach_aim/state,approaching
+17:51:03.752,17.36122,/launcher/approach_aim/status,wait_stop
+17:51:03.752,17.361403,/launcher/approach_aim/state,wait_stop
+17:51:04.399,18.007731,/launcher/approach_aim/status,reacquiring
+17:51:04.399,18.007942,/launcher/approach_aim/state,reacquiring
+17:51:04.499,18.10765,/launcher/approach_aim/state,yaw_aligning
+17:51:04.499,18.1082,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.4°
+17:51:04.600,18.208723,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.3°
+17:51:04.600,18.208824,/launcher/approach_aim/state,wait_stop
+17:51:05.199,18.808576,/launcher/approach_aim/status,reacquiring
+17:51:05.200,18.808726,/launcher/approach_aim/state,reacquiring
+17:51:05.300,18.90901,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.2°)
+17:51:05.300,18.909273,/launcher/approach_aim/state,wait_shot
+17:51:05.303,18.912171,/launcher/state,busy
+17:51:07.571,21.179744,/launcher/state,ready
+17:51:07.571,21.179935,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:51:07.571,21.180015,/launcher/approach_aim/state,shot_done
+17:51:10.743,24.352344,/launcher/approach_aim/status,planning: 후보 1 x=0.35 y=-1.20
+17:51:10.743,24.352479,/launcher/approach_aim/state,planning
+17:51:10.744,24.352823,/launcher/approach_aim/status,approaching
+17:51:10.744,24.352933,/launcher/approach_aim/state,approaching
+17:51:11.258,24.866807,/launcher/approach_aim/status,wait_stop
+17:51:11.258,24.866895,/launcher/approach_aim/state,wait_stop
+17:51:11.799,25.408002,/launcher/approach_aim/status,reacquiring
+17:51:11.799,25.408262,/launcher/approach_aim/state,reacquiring
+17:51:11.899,25.507977,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.4°
+17:51:11.899,25.508102,/launcher/approach_aim/state,yaw_aligning
+17:51:11.999,25.608163,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+17:51:11.999,25.608351,/launcher/approach_aim/state,wait_stop
+17:51:12.600,26.209083,/launcher/approach_aim/state,reacquiring
+17:51:12.600,26.209604,/launcher/approach_aim/status,reacquiring
+17:51:12.803,26.412091,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.3°)
+17:51:12.803,26.412432,/launcher/approach_aim/state,wait_shot
+17:51:12.804,26.412708,/launcher/state,busy
+17:51:15.140,28.749546,/launcher/state,ready
+17:51:15.141,28.750352,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:51:15.141,28.75055,/launcher/approach_aim/state,shot_done
+17:51:33.286,46.895262,/launcher/approach_aim/status,planning: 후보 1 x=0.35 y=-1.21
+17:51:33.288,46.896845,/launcher/approach_aim/state,planning
+17:51:33.290,46.89919,/launcher/approach_aim/status,approaching
+17:51:33.290,46.899269,/launcher/approach_aim/state,approaching
+17:51:33.894,47.50302,/launcher/approach_aim/status,wait_stop
+17:51:33.894,47.503103,/launcher/approach_aim/state,wait_stop
+17:51:34.402,48.011319,/launcher/approach_aim/status,reacquiring
+17:51:34.402,48.01148,/launcher/approach_aim/state,reacquiring
+17:51:34.500,48.108988,/launcher/approach_aim/state,yaw_aligning
+17:51:34.500,48.109246,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.0°
+17:51:34.600,48.209143,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.0°
+17:51:34.600,48.209296,/launcher/approach_aim/state,wait_stop
+17:51:35.200,48.809306,/launcher/approach_aim/state,reacquiring
+17:51:35.200,48.80951,/launcher/approach_aim/status,reacquiring
+17:51:35.401,49.009751,/launcher/approach_aim/state,wait_shot
+17:51:35.401,49.009997,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.5°)
+17:51:35.401,49.010485,/launcher/state,busy
+17:51:37.682,51.290761,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:51:37.682,51.290902,/launcher/approach_aim/state,shot_done
+17:51:37.687,51.296045,/launcher/state,ready
+17:52:08.225,81.834395,/launcher/approach_aim/status,planning: 후보 2 x=0.05 y=-1.28
+17:52:08.226,81.834698,/launcher/approach_aim/state,planning
+17:52:08.229,81.838412,/launcher/approach_aim/status,approaching
+17:52:08.231,81.839794,/launcher/approach_aim/state,approaching
+17:52:13.831,87.439925,/launcher/approach_aim/status,wait_stop
+17:52:13.831,87.440213,/launcher/approach_aim/state,wait_stop
+17:52:14.404,88.012989,/launcher/approach_aim/status,reacquiring
+17:52:14.404,88.013142,/launcher/approach_aim/state,reacquiring
+17:52:22.403,96.012421,/launcher/approach_aim/status,cancelling: 이동 뒤 표적을 다시 보지 못함
+17:52:22.403,96.012588,/launcher/approach_aim/state,cancelling
+17:52:23.004,96.612933,/launcher/approach_aim/status,failed: 이동 뒤 표적을 다시 보지 못함
+17:52:23.004,96.613365,/launcher/approach_aim/state,failed
+17:52:35.379,108.98852,/launcher/approach_aim/status,planning: 후보 2 x=-0.01 y=-1.31
+17:52:35.380,108.988607,/launcher/approach_aim/state,planning
+17:52:35.395,109.003765,/launcher/approach_aim/status,approaching
+17:52:35.395,109.003848,/launcher/approach_aim/state,approaching
+17:52:41.906,115.514985,/launcher/approach_aim/status,wait_stop
+17:52:41.906,115.51516,/launcher/approach_aim/state,wait_stop
+17:52:42.605,116.214057,/launcher/approach_aim/status,reacquiring
+17:52:42.605,116.214512,/launcher/approach_aim/state,reacquiring
+17:52:50.604,124.213492,/launcher/approach_aim/status,cancelling: 이동 뒤 표적을 다시 보지 못함
+17:52:50.605,124.21364,/launcher/approach_aim/state,cancelling
+17:52:51.204,124.813341,/launcher/approach_aim/status,failed: 이동 뒤 표적을 다시 보지 못함
+17:52:51.204,124.813505,/launcher/approach_aim/state,failed
+17:53:06.129,139.738495,/launcher/approach_aim/status,planning: 후보 2 x=-0.09 y=-1.36
+17:53:06.130,139.738618,/launcher/approach_aim/state,planning
+17:53:06.132,139.741275,/launcher/approach_aim/status,approaching
+17:53:06.132,139.741356,/launcher/approach_aim/state,approaching
+17:53:12.439,146.047635,/launcher/approach_aim/status,wait_stop
+17:53:12.439,146.047706,/launcher/approach_aim/state,wait_stop
+17:53:13.007,146.615654,/launcher/approach_aim/status,reacquiring
+17:53:13.007,146.616018,/launcher/approach_aim/state,reacquiring
+17:53:13.105,146.71402,/launcher/approach_aim/status,cancelling: 제자리 회전 전에 costmap 여유가 바뀜
+17:53:13.105,146.714156,/launcher/approach_aim/state,cancelling
+17:53:13.804,147.413342,/launcher/approach_aim/status,failed: 제자리 회전 전에 costmap 여유가 바뀜
+17:53:13.805,147.413823,/launcher/approach_aim/state,failed
+17:53:16.904,150.512738,/launcher/approach_aim/state,cancelling
+17:53:16.904,150.513028,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:53:17.404,151.013392,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:53:17.405,151.013694,/launcher/approach_aim/state,failed
+17:53:20.737,154.345609,/launcher/approach_aim/state,cancelling
+17:53:20.749,154.357656,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:53:21.405,155.013839,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:53:21.405,155.014051,/launcher/approach_aim/state,failed
+17:53:25.792,159.40146,/launcher/approach_aim/status,planning: 후보 1 x=0.10 y=-1.28
+17:53:25.793,159.401716,/launcher/approach_aim/state,planning
+17:53:25.800,159.408766,/launcher/approach_aim/status,approaching
+17:53:25.801,159.410186,/launcher/approach_aim/state,approaching
+17:53:27.721,161.330255,/launcher/approach_aim/status,wait_stop
+17:53:27.721,161.330318,/launcher/approach_aim/state,wait_stop
+17:53:28.414,162.023123,/launcher/approach_aim/state,reacquiring
+17:53:28.414,162.023295,/launcher/approach_aim/status,reacquiring
+17:53:28.606,162.215183,/launcher/approach_aim/status,cancelling: 제자리 회전 전에 costmap 여유가 바뀜
+17:53:28.606,162.21552,/launcher/approach_aim/state,cancelling
+17:53:29.205,162.814463,/launcher/approach_aim/status,failed: 제자리 회전 전에 costmap 여유가 바뀜
+17:53:29.206,162.814914,/launcher/approach_aim/state,failed
+17:54:37.475,231.08425,/launcher/approach_aim/status,planning: 후보 1 x=0.09 y=-1.27
+17:54:37.475,231.084328,/launcher/approach_aim/state,planning
+17:54:37.498,231.107513,/launcher/approach_aim/status,approaching
+17:54:37.499,231.107772,/launcher/approach_aim/state,approaching
+17:54:38.099,231.70793,/launcher/approach_aim/state,wait_stop
+17:54:38.099,231.708357,/launcher/approach_aim/status,wait_stop
+17:54:38.608,232.216866,/launcher/approach_aim/state,reacquiring
+17:54:38.608,232.217036,/launcher/approach_aim/status,reacquiring
+17:54:38.708,232.316698,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -8.1°
+17:54:38.708,232.316878,/launcher/approach_aim/state,yaw_aligning
+17:54:41.008,234.617032,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+17:54:41.008,234.617153,/launcher/approach_aim/state,wait_stop
+17:54:41.610,235.218867,/launcher/approach_aim/status,reacquiring
+17:54:41.610,235.219309,/launcher/approach_aim/state,reacquiring
+17:54:41.708,235.316956,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.147 m → 1.20 m (1/2)
+17:54:41.708,235.317048,/launcher/approach_aim/state,distance_trim
+17:54:42.908,236.516945,/launcher/approach_aim/state,wait_stop
+17:54:42.908,236.517113,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.189 m
+17:54:43.608,237.217214,/launcher/approach_aim/status,reacquiring
+17:54:43.608,237.217356,/launcher/approach_aim/state,reacquiring
+17:54:43.708,237.31695,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.6°
+17:54:43.708,237.317095,/launcher/approach_aim/state,yaw_aligning
+17:54:44.909,238.518255,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+17:54:44.909,238.518323,/launcher/approach_aim/state,wait_stop
+17:54:45.708,239.316953,/launcher/approach_aim/status,reacquiring
+17:54:45.708,239.317094,/launcher/approach_aim/state,reacquiring
+17:54:45.815,239.424512,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.3°)
+17:54:45.817,239.426482,/launcher/state,busy
+17:54:45.817,239.426558,/launcher/approach_aim/state,wait_shot
+17:54:48.050,241.658805,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:54:48.050,241.658902,/launcher/approach_aim/state,shot_done
+17:54:48.050,241.65959,/launcher/state,ready
+17:55:15.139,268.748313,/launcher/approach_aim/state,planning
+17:55:15.140,268.749221,/launcher/approach_aim/status,planning: 후보 2 x=-0.17 y=-1.38
+17:55:15.174,268.782656,/launcher/approach_aim/status,approaching
+17:55:15.174,268.782763,/launcher/approach_aim/state,approaching
+17:55:21.367,274.975721,/launcher/approach_aim/status,wait_stop
+17:55:21.367,274.975859,/launcher/approach_aim/state,wait_stop
+17:55:22.009,275.618367,/launcher/approach_aim/state,reacquiring
+17:55:22.009,275.618535,/launcher/approach_aim/status,reacquiring
+17:55:30.010,283.618905,/launcher/approach_aim/status,cancelling: 이동 뒤 표적을 다시 보지 못함
+17:55:30.010,283.618994,/launcher/approach_aim/state,cancelling
+17:55:30.610,284.218913,/launcher/approach_aim/state,failed
+17:55:30.610,284.219207,/launcher/approach_aim/status,failed: 이동 뒤 표적을 다시 보지 못함
+17:55:45.250,298.858928,/launcher/approach_aim/status,planning: 후보 1 x=0.23 y=-1.19
+17:55:45.250,298.859021,/launcher/approach_aim/state,planning
+17:55:45.263,298.871932,/launcher/approach_aim/status,approaching
+17:55:45.263,298.872322,/launcher/approach_aim/state,approaching
+17:55:45.866,299.474628,/launcher/approach_aim/status,wait_stop
+17:55:45.866,299.474853,/launcher/approach_aim/state,wait_stop
+17:55:46.414,300.023384,/launcher/approach_aim/status,reacquiring
+17:55:46.415,300.023719,/launcher/approach_aim/state,reacquiring
+17:55:46.513,300.121805,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 9.6°
+17:55:46.513,300.122075,/launcher/approach_aim/state,yaw_aligning
+17:55:48.711,302.320377,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.1°
+17:55:48.711,302.320448,/launcher/approach_aim/state,wait_stop
+17:55:49.413,303.021981,/launcher/approach_aim/status,reacquiring
+17:55:49.413,303.022603,/launcher/approach_aim/state,reacquiring
+17:55:49.513,303.122387,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.383 m → 1.20 m (1/2)
+17:55:49.513,303.122549,/launcher/approach_aim/state,distance_trim
+17:55:52.111,305.719856,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.213 m
+17:55:52.111,305.719939,/launcher/approach_aim/state,wait_stop
+17:55:52.811,306.420095,/launcher/approach_aim/state,reacquiring
+17:55:52.811,306.420289,/launcher/approach_aim/status,reacquiring
+17:55:52.911,306.519843,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.2°
+17:55:52.911,306.52004,/launcher/approach_aim/state,yaw_aligning
+17:55:53.112,306.72148,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+17:55:53.112,306.721558,/launcher/approach_aim/state,wait_stop
+17:55:53.711,307.320278,/launcher/approach_aim/status,reacquiring
+17:55:53.711,307.320399,/launcher/approach_aim/state,reacquiring
+17:55:53.813,307.422066,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.3°)
+17:55:53.813,307.422168,/launcher/state,busy
+17:55:53.813,307.422297,/launcher/approach_aim/state,wait_shot
+17:55:56.100,309.709151,/launcher/state,ready
+17:55:56.100,309.709265,/launcher/approach_aim/state,shot_done
+17:55:56.101,309.710064,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:56:09.168,322.777539,/launcher/approach_aim/status,planning: 후보 2 x=-0.06 y=-1.30
+17:56:09.170,322.778983,/launcher/approach_aim/state,planning
+17:56:09.180,322.788688,/launcher/approach_aim/status,approaching
+17:56:09.180,322.789127,/launcher/approach_aim/state,approaching
+17:56:14.888,328.496692,/launcher/approach_aim/status,wait_stop
+17:56:14.888,328.496767,/launcher/approach_aim/state,wait_stop
+17:56:15.516,329.125294,/launcher/approach_aim/status,reacquiring
+17:56:15.516,329.125369,/launcher/approach_aim/state,reacquiring
+17:56:22.416,336.02554,/launcher/approach_aim/status,cancelling: 제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함
+17:56:22.417,336.025632,/launcher/approach_aim/state,cancelling
+17:56:24.212,337.821154,/launcher/approach_aim/status,failed: 제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함
+17:56:24.212,337.821398,/launcher/approach_aim/state,failed
+17:56:26.299,339.908381,/launcher/approach_aim/status,planning: 후보 1 x=0.10 y=-1.26
+17:56:26.299,339.908454,/launcher/approach_aim/state,planning
+17:56:26.306,339.914727,/launcher/approach_aim/status,approaching
+17:56:26.306,339.915435,/launcher/approach_aim/state,approaching
+17:56:27.723,341.332461,/launcher/approach_aim/status,wait_stop
+17:56:27.723,341.33258,/launcher/approach_aim/state,wait_stop
+17:56:28.412,342.021479,/launcher/approach_aim/status,reacquiring
+17:56:28.413,342.02168,/launcher/approach_aim/state,reacquiring
+17:56:28.513,342.122009,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 1.1°
+17:56:28.513,342.122093,/launcher/approach_aim/state,yaw_aligning
+17:56:28.714,342.323102,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.3°
+17:56:28.714,342.323168,/launcher/approach_aim/state,wait_stop
+17:56:29.415,343.024384,/launcher/approach_aim/status,reacquiring
+17:56:29.415,343.024539,/launcher/approach_aim/state,reacquiring
+17:56:29.512,343.12117,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.277 m → 1.20 m (1/2)
+17:56:29.512,343.121266,/launcher/approach_aim/state,distance_trim
+17:56:31.413,345.022068,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.213 m
+17:56:31.413,345.022316,/launcher/approach_aim/state,wait_stop
+17:56:32.113,345.722046,/launcher/approach_aim/status,reacquiring
+17:56:32.113,345.722183,/launcher/approach_aim/state,reacquiring
+17:56:32.214,345.82339,/launcher/approach_aim/state,yaw_aligning
+17:56:32.215,345.824488,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 1.4°
+17:56:34.212,347.821449,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.1°
+17:56:34.212,347.821526,/launcher/approach_aim/state,wait_stop
+17:56:35.013,348.621667,/launcher/approach_aim/status,reacquiring
+17:56:35.013,348.621885,/launcher/approach_aim/state,reacquiring
+17:56:35.114,348.722819,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.4°)
+17:56:35.114,348.722977,/launcher/approach_aim/state,wait_shot
+17:56:35.114,348.723306,/launcher/state,busy
+17:56:37.295,350.904591,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:56:37.296,350.904669,/launcher/state,ready
+17:56:37.296,350.904733,/launcher/approach_aim/state,shot_done
+17:56:43.581,357.190087,/launcher/approach_aim/status,planning: 후보 1 x=0.12 y=-1.26
+17:56:43.581,357.190222,/launcher/approach_aim/state,planning
+17:56:43.584,357.192967,/launcher/approach_aim/status,approaching
+17:56:43.584,357.193065,/launcher/approach_aim/state,approaching
+17:56:44.195,357.803999,/launcher/approach_aim/status,wait_stop
+17:56:44.195,357.804191,/launcher/approach_aim/state,wait_stop
+17:56:44.814,358.422942,/launcher/approach_aim/status,reacquiring
+17:56:44.814,358.4233,/launcher/approach_aim/state,reacquiring
+17:56:44.914,358.523125,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.2°
+17:56:44.914,358.523461,/launcher/approach_aim/state,yaw_aligning
+17:56:45.013,358.621929,/launcher/approach_aim/state,wait_stop
+17:56:45.013,358.622186,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.3°
+17:56:45.614,359.222791,/launcher/approach_aim/status,reacquiring
+17:56:45.614,359.222951,/launcher/approach_aim/state,reacquiring
+17:56:45.727,359.335873,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.4°)
+17:56:45.727,359.336072,/launcher/approach_aim/state,wait_shot
+17:56:45.728,359.337003,/launcher/state,busy
+17:56:48.042,361.651311,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:56:48.042,361.651443,/launcher/state,ready
+17:56:48.042,361.651552,/launcher/approach_aim/state,shot_done
+17:57:07.394,381.003066,/launcher/approach_aim/status,planning: 후보 2 x=-0.17 y=-1.39
+17:57:07.394,381.003138,/launcher/approach_aim/state,planning
+17:57:07.411,381.019725,/launcher/approach_aim/status,approaching
+17:57:07.411,381.019905,/launcher/approach_aim/state,approaching
+17:57:19.907,393.516248,/launcher/approach_aim/status,wait_stop
+17:57:19.907,393.516496,/launcher/approach_aim/state,wait_stop
+17:57:20.415,394.023978,/launcher/approach_aim/status,reacquiring
+17:57:20.415,394.024189,/launcher/approach_aim/state,reacquiring
+17:57:20.514,394.123194,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -15.0°
+17:57:20.514,394.123323,/launcher/approach_aim/state,yaw_aligning
+17:57:23.414,397.023493,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.3°
+17:57:23.415,397.023801,/launcher/approach_aim/state,wait_stop
+17:57:24.121,397.730139,/launcher/approach_aim/status,reacquiring
+17:57:24.121,397.730294,/launcher/approach_aim/state,reacquiring
+17:57:24.216,397.824889,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.2°)
+17:57:24.216,397.82538,/launcher/approach_aim/state,wait_shot
+17:57:24.220,397.828705,/launcher/state,busy
+17:57:26.467,400.075616,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:57:26.467,400.075721,/launcher/state,ready
+17:57:26.467,400.075789,/launcher/approach_aim/state,shot_done
+17:57:32.267,405.875625,/launcher/approach_aim/status,planning: 후보 1 x=-0.03 y=-1.31
+17:57:32.267,405.875708,/launcher/approach_aim/state,planning
+17:57:32.275,405.884222,/launcher/approach_aim/status,approaching
+17:57:32.275,405.88437,/launcher/approach_aim/state,approaching
+17:57:32.880,406.488621,/launcher/approach_aim/state,wait_stop
+17:57:32.880,406.488921,/launcher/approach_aim/status,wait_stop
+17:57:33.415,407.02365,/launcher/approach_aim/status,reacquiring
+17:57:33.415,407.023861,/launcher/approach_aim/state,reacquiring
+17:57:33.517,407.125814,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.1°
+17:57:33.517,407.1259,/launcher/approach_aim/state,yaw_aligning
+17:57:33.615,407.224336,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.2°
+17:57:33.615,407.2245,/launcher/approach_aim/state,wait_stop
+17:57:34.220,407.829,/launcher/approach_aim/status,reacquiring
+17:57:34.220,407.829133,/launcher/approach_aim/state,reacquiring
+17:57:34.315,407.924384,/launcher/approach_aim/state,wait_shot
+17:57:34.315,407.924604,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.2°)
+17:57:34.316,407.925404,/launcher/state,busy
+17:57:36.632,410.241519,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:57:36.633,410.241913,/launcher/state,ready
+17:57:36.633,410.242017,/launcher/approach_aim/state,shot_done
+17:59:16.055,509.664076,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:16.055,509.664305,/launcher/approach_aim/state,cancelling
+17:59:16.619,510.228142,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:16.619,510.228407,/launcher/approach_aim/state,failed
+17:59:17.829,511.43812,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:17.829,511.438333,/launcher/approach_aim/state,cancelling
+17:59:18.421,512.030058,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:18.421,512.03027,/launcher/approach_aim/state,failed
+17:59:20.198,513.806924,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:20.198,513.806991,/launcher/approach_aim/state,cancelling
+17:59:20.821,514.42984,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+17:59:20.823,514.431953,/launcher/approach_aim/state,failed
+17:59:31.365,524.973969,/launcher/approach_aim/status,planning: 후보 1 x=-0.01 y=-1.27
+17:59:31.365,524.974057,/launcher/approach_aim/state,planning
+17:59:31.380,524.989461,/launcher/approach_aim/status,approaching
+17:59:31.382,524.990659,/launcher/approach_aim/state,approaching
+17:59:33.181,526.789791,/launcher/approach_aim/status,wait_stop
+17:59:33.181,526.790003,/launcher/approach_aim/state,wait_stop
+17:59:33.721,527.330169,/launcher/approach_aim/status,reacquiring
+17:59:33.722,527.330982,/launcher/approach_aim/state,reacquiring
+17:59:33.823,527.431808,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 4.5°
+17:59:33.823,527.431986,/launcher/approach_aim/state,yaw_aligning
+17:59:36.120,529.729303,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.1°
+17:59:36.120,529.729454,/launcher/approach_aim/state,wait_stop
+17:59:36.721,530.330548,/launcher/approach_aim/state,reacquiring
+17:59:36.722,530.330902,/launcher/approach_aim/status,reacquiring
+17:59:36.823,530.431801,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.303 m → 1.20 m (1/2)
+17:59:36.823,530.432045,/launcher/approach_aim/state,distance_trim
+17:59:38.720,532.328787,/launcher/approach_aim/state,wait_stop
+17:59:38.720,532.329028,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.213 m
+17:59:39.420,533.029172,/launcher/approach_aim/status,reacquiring
+17:59:39.420,533.02932,/launcher/approach_aim/state,reacquiring
+17:59:39.523,533.132015,/launcher/approach_aim/state,yaw_aligning
+17:59:39.523,533.13239,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.3°
+17:59:39.921,533.529606,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.2°
+17:59:39.921,533.529677,/launcher/approach_aim/state,wait_stop
+17:59:40.726,534.335411,/launcher/approach_aim/status,reacquiring
+17:59:40.726,534.335486,/launcher/approach_aim/state,reacquiring
+17:59:40.828,534.437328,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.1°)
+17:59:40.828,534.437465,/launcher/approach_aim/state,wait_shot
+17:59:40.830,534.438791,/launcher/state,busy
+17:59:43.162,536.770943,/launcher/state,ready
+17:59:43.166,536.774894,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+17:59:43.166,536.775484,/launcher/approach_aim/state,shot_done
+18:00:02.732,556.340936,/launcher/approach_aim/status,planning: 후보 1 x=-0.01 y=-1.27
+18:00:02.733,556.342313,/launcher/approach_aim/state,planning
+18:00:02.745,556.35416,/launcher/approach_aim/status,approaching
+18:00:02.745,556.354268,/launcher/approach_aim/state,approaching
+18:00:03.359,556.968063,/launcher/approach_aim/status,wait_stop
+18:00:03.359,556.968228,/launcher/approach_aim/state,wait_stop
+18:00:04.021,557.629841,/launcher/approach_aim/state,reacquiring
+18:00:04.021,557.630017,/launcher/approach_aim/status,reacquiring
+18:00:04.121,557.729932,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.2°
+18:00:04.121,557.730138,/launcher/approach_aim/state,yaw_aligning
+18:00:04.224,557.833412,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.2°
+18:00:04.225,557.833638,/launcher/approach_aim/state,wait_stop
+18:00:04.922,558.531189,/launcher/approach_aim/status,reacquiring
+18:00:04.922,558.531308,/launcher/approach_aim/state,reacquiring
+18:00:05.023,558.631755,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.1°)
+18:00:05.023,558.631839,/launcher/state,busy
+18:00:05.023,558.631908,/launcher/approach_aim/state,wait_shot
+18:00:07.334,560.943313,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:00:07.334,560.943596,/launcher/state,ready
+18:00:07.335,560.943677,/launcher/approach_aim/state,shot_done
+18:02:40.866,714.475307,/launcher/approach_aim/status,planning: 후보 1 x=-0.02 y=-1.26
+18:02:40.866,714.475383,/launcher/approach_aim/state,planning
+18:02:40.867,714.476266,/launcher/approach_aim/status,approaching
+18:02:40.867,714.476395,/launcher/approach_aim/state,approaching
+18:02:42.379,715.988189,/launcher/approach_aim/status,wait_stop
+18:02:42.379,715.988313,/launcher/approach_aim/state,wait_stop
+18:02:43.030,716.638694,/launcher/approach_aim/status,reacquiring
+18:02:43.030,716.638846,/launcher/approach_aim/state,reacquiring
+18:02:43.127,716.736502,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -4.6°
+18:02:43.128,716.736796,/launcher/approach_aim/state,yaw_aligning
+18:02:45.528,719.136974,/launcher/approach_aim/state,wait_stop
+18:02:45.528,719.137296,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.0°
+18:02:46.227,719.836553,/launcher/approach_aim/status,reacquiring
+18:02:46.228,719.83674,/launcher/approach_aim/state,reacquiring
+18:02:46.327,719.936377,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.257 m → 1.20 m (1/2)
+18:02:46.328,719.93668,/launcher/approach_aim/state,distance_trim
+18:02:47.728,721.337294,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.215 m
+18:02:47.728,721.337384,/launcher/approach_aim/state,wait_stop
+18:02:48.427,722.036596,/launcher/approach_aim/status,reacquiring
+18:02:48.428,722.036747,/launcher/approach_aim/state,reacquiring
+18:02:48.528,722.137416,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.1°
+18:02:48.528,722.137599,/launcher/approach_aim/state,yaw_aligning
+18:02:48.628,722.236791,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.0°
+18:02:48.628,722.236952,/launcher/approach_aim/state,wait_stop
+18:02:49.228,722.837342,/launcher/approach_aim/status,reacquiring
+18:02:49.228,722.837411,/launcher/approach_aim/state,reacquiring
+18:02:49.328,722.937572,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.1°)
+18:02:49.329,722.937659,/launcher/approach_aim/state,wait_shot
+18:02:49.329,722.938591,/launcher/state,busy
+18:02:51.590,725.199213,/launcher/state,ready
+18:02:51.590,725.199375,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:02:51.590,725.199453,/launcher/approach_aim/state,shot_done
+18:03:08.455,742.063633,/launcher/approach_aim/status,planning: 후보 2 x=-0.27 y=-1.39
+18:03:08.455,742.063749,/launcher/approach_aim/state,planning
+18:03:08.456,742.064859,/launcher/approach_aim/state,approaching
+18:03:08.456,742.065074,/launcher/approach_aim/status,approaching
+18:03:13.760,747.369204,/launcher/approach_aim/status,wait_stop
+18:03:13.760,747.369367,/launcher/approach_aim/state,wait_stop
+18:03:14.329,747.938273,/launcher/approach_aim/status,reacquiring
+18:03:14.330,747.938657,/launcher/approach_aim/state,reacquiring
+18:03:21.334,754.943372,/launcher/approach_aim/status,cancelling: 제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함
+18:03:21.335,754.943668,/launcher/approach_aim/state,cancelling
+18:03:28.029,761.638256,/launcher/approach_aim/state,failed
+18:03:28.029,761.638413,/launcher/approach_aim/status,failed: 제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함
+18:04:24.554,818.163521,/launcher/approach_aim/status,planning: 후보 2 x=-0.13 y=-1.28
+18:04:24.555,818.163673,/launcher/approach_aim/state,planning
+18:04:24.556,818.16503,/launcher/approach_aim/status,approaching
+18:04:24.556,818.165277,/launcher/approach_aim/state,approaching
+18:04:28.860,822.468831,/launcher/approach_aim/status,wait_stop
+18:04:28.860,822.469281,/launcher/approach_aim/state,wait_stop
+18:04:29.531,823.140376,/launcher/approach_aim/state,reacquiring
+18:04:29.532,823.140774,/launcher/approach_aim/status,reacquiring
+18:04:29.634,823.243385,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -9.5°
+18:04:29.634,823.243547,/launcher/approach_aim/state,yaw_aligning
+18:04:31.934,825.542808,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.0°
+18:04:31.934,825.54293,/launcher/approach_aim/state,wait_stop
+18:04:32.632,826.24113,/launcher/approach_aim/status,reacquiring
+18:04:32.632,826.241209,/launcher/approach_aim/state,reacquiring
+18:04:32.732,826.341508,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.5°)
+18:04:32.733,826.341763,/launcher/approach_aim/state,wait_shot
+18:04:32.734,826.343138,/launcher/state,busy
+18:04:35.081,828.690191,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:04:35.082,828.690859,/launcher/state,ready
+18:04:35.082,828.690926,/launcher/approach_aim/state,shot_done
+18:04:56.043,849.652265,/launcher/approach_aim/status,cancelling: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+18:04:56.043,849.652405,/launcher/approach_aim/state,cancelling
+18:04:56.635,850.244348,/launcher/approach_aim/status,failed: 통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6
+18:04:56.635,850.244483,/launcher/approach_aim/state,failed
+18:05:02.958,856.567302,/launcher/approach_aim/status,planning: 후보 1 x=-0.07 y=-1.27
+18:05:02.958,856.567388,/launcher/approach_aim/state,planning
+18:05:02.961,856.56998,/launcher/approach_aim/status,approaching
+18:05:02.961,856.57008,/launcher/approach_aim/state,approaching
+18:05:03.764,857.372665,/launcher/approach_aim/status,wait_stop
+18:05:03.764,857.372895,/launcher/approach_aim/state,wait_stop
+18:05:04.433,858.042203,/launcher/approach_aim/status,reacquiring
+18:05:04.433,858.042408,/launcher/approach_aim/state,reacquiring
+18:05:04.533,858.141937,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.7°
+18:05:04.533,858.142059,/launcher/approach_aim/state,yaw_aligning
+18:05:05.033,858.641945,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.2°
+18:05:05.033,858.642158,/launcher/approach_aim/state,wait_stop
+18:05:05.633,859.242028,/launcher/approach_aim/state,reacquiring
+18:05:05.633,859.242178,/launcher/approach_aim/status,reacquiring
+18:05:05.838,859.446702,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -1.0°)
+18:05:05.841,859.450125,/launcher/state,busy
+18:05:05.841,859.4502,/launcher/approach_aim/state,wait_shot
+18:05:08.156,861.765483,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:05:08.157,861.765619,/launcher/state,ready
+18:05:08.157,861.765681,/launcher/approach_aim/state,shot_done
+18:05:15.543,869.151706,/launcher/approach_aim/status,planning: 후보 1 x=-0.07 y=-1.27
+18:05:15.543,869.151774,/launcher/approach_aim/state,planning
+18:05:15.560,869.168967,/launcher/approach_aim/status,approaching
+18:05:15.560,869.169053,/launcher/approach_aim/state,approaching
+18:05:16.166,869.775488,/launcher/approach_aim/status,wait_stop
+18:05:16.167,869.775649,/launcher/approach_aim/state,wait_stop
+18:05:16.734,870.343137,/launcher/approach_aim/state,reacquiring
+18:05:16.734,870.343429,/launcher/approach_aim/status,reacquiring
+18:05:16.835,870.444172,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.9°
+18:05:16.835,870.444452,/launcher/approach_aim/state,yaw_aligning
+18:05:17.138,870.74669,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.3°
+18:05:17.138,870.746916,/launcher/approach_aim/state,wait_stop
+18:05:17.839,871.448202,/launcher/approach_aim/status,reacquiring
+18:05:17.839,871.448348,/launcher/approach_aim/state,reacquiring
+18:05:17.946,871.555164,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.4°)
+18:05:17.946,871.555373,/launcher/state,busy
+18:05:17.947,871.555796,/launcher/approach_aim/state,wait_shot
+18:05:20.272,873.881226,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:05:20.272,873.881317,/launcher/state,ready
+18:05:20.272,873.881384,/launcher/approach_aim/state,shot_done
+18:05:43.927,897.536401,/launcher/approach_aim/status,planning: 후보 1 x=-0.08 y=-1.28
+18:05:43.927,897.536501,/launcher/approach_aim/state,planning
+18:05:43.937,897.545733,/launcher/approach_aim/state,approaching
+18:05:43.943,897.551657,/launcher/approach_aim/status,approaching
+18:05:44.551,898.160427,/launcher/approach_aim/state,wait_stop
+18:05:44.552,898.161429,/launcher/approach_aim/status,wait_stop
+18:05:45.136,898.745602,/launcher/approach_aim/status,reacquiring
+18:05:45.137,898.745862,/launcher/approach_aim/state,reacquiring
+18:05:45.238,898.847483,/launcher/approach_aim/state,yaw_aligning
+18:05:45.239,898.847693,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -1.0°
+18:05:46.636,900.245167,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+18:05:46.636,900.24536,/launcher/approach_aim/state,wait_stop
+18:05:47.335,900.944394,/launcher/approach_aim/status,reacquiring
+18:05:47.335,900.94451,/launcher/approach_aim/state,reacquiring
+18:05:47.439,901.048346,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.5°)
+18:05:47.440,901.048691,/launcher/approach_aim/state,wait_shot
+18:05:47.440,901.049048,/launcher/state,busy
+18:05:49.781,903.390303,/launcher/state,ready
+18:05:49.787,903.395633,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:05:49.787,903.3957,/launcher/approach_aim/state,shot_done
+18:06:01.764,915.373278,/launcher/approach_aim/status,planning: 후보 1 x=-0.05 y=-1.27
+18:06:01.764,915.373469,/launcher/approach_aim/state,planning
+18:06:01.767,915.376362,/launcher/approach_aim/status,approaching
+18:06:01.767,915.376471,/launcher/approach_aim/state,approaching
+18:06:02.371,915.979834,/launcher/approach_aim/status,wait_stop
+18:06:02.371,915.979907,/launcher/approach_aim/state,wait_stop
+18:06:03.037,916.645879,/launcher/approach_aim/status,reacquiring
+18:06:03.037,916.646124,/launcher/approach_aim/state,reacquiring
+18:06:03.135,916.74443,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 0.3°
+18:06:03.135,916.744546,/launcher/approach_aim/state,yaw_aligning
+18:06:03.238,916.847096,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.2°
+18:06:03.240,916.848831,/launcher/approach_aim/state,wait_stop
+18:06:03.837,917.445626,/launcher/approach_aim/status,reacquiring
+18:06:03.837,917.445832,/launcher/approach_aim/state,reacquiring
+18:06:03.936,917.544945,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.1°)
+18:06:03.936,917.545084,/launcher/approach_aim/state,wait_shot
+18:06:03.937,917.546113,/launcher/state,busy
+18:06:06.397,920.006212,/launcher/state,ready
+18:06:06.398,920.007318,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:06:06.398,920.007475,/launcher/approach_aim/state,shot_done
+18:07:29.485,1003.093774,/launcher/approach_aim/status,planning: 후보 1 x=-0.08 y=-1.27
+18:07:29.485,1003.093946,/launcher/approach_aim/state,planning
+18:07:29.490,1003.098792,/launcher/approach_aim/status,approaching
+18:07:29.490,1003.098861,/launcher/approach_aim/state,approaching
+18:07:31.403,1005.012217,/launcher/approach_aim/status,wait_stop
+18:07:31.403,1005.012416,/launcher/approach_aim/state,wait_stop
+18:07:31.942,1005.550969,/launcher/approach_aim/state,reacquiring
+18:07:31.943,1005.551738,/launcher/approach_aim/status,reacquiring
+18:07:32.042,1005.651409,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 7.0°
+18:07:32.042,1005.651595,/launcher/approach_aim/state,yaw_aligning
+18:07:34.240,1007.849525,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.1°
+18:07:34.240,1007.849595,/launcher/approach_aim/state,wait_stop
+18:07:35.039,1008.648316,/launcher/approach_aim/status,reacquiring
+18:07:35.039,1008.648384,/launcher/approach_aim/state,reacquiring
+18:07:35.140,1008.748901,/launcher/approach_aim/status,distance_trim: 회전축–표적 거리 1.294 m → 1.20 m (1/2)
+18:07:35.140,1008.74907,/launcher/approach_aim/state,distance_trim
+18:07:36.842,1010.450678,/launcher/approach_aim/status,wait_stop: 회전축–표적 거리 1.214 m
+18:07:36.842,1010.450817,/launcher/approach_aim/state,wait_stop
+18:07:37.540,1011.149525,/launcher/approach_aim/status,reacquiring
+18:07:37.541,1011.149607,/launcher/approach_aim/state,reacquiring
+18:07:37.641,1011.249686,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.4°
+18:07:37.641,1011.249831,/launcher/approach_aim/state,yaw_aligning
+18:07:37.739,1011.348567,/launcher/approach_aim/state,wait_stop
+18:07:37.740,1011.348786,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+18:07:38.340,1011.949416,/launcher/approach_aim/status,reacquiring
+18:07:38.340,1011.949572,/launcher/approach_aim/state,reacquiring
+18:07:38.441,1012.050542,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 -0.3°)
+18:07:38.442,1012.050705,/launcher/state,busy
+18:07:38.442,1012.050769,/launcher/approach_aim/state,wait_shot
+18:07:40.826,1014.434749,/launcher/state,ready
+18:07:40.826,1014.435025,/launcher/approach_aim/state,shot_done
+18:07:40.826,1014.435229,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:08:08.696,1042.305079,/launcher/approach_aim/state,planning
+18:08:08.697,1042.30582,/launcher/approach_aim/status,planning: 후보 1 x=-0.09 y=-1.29
+18:08:08.700,1042.309143,/launcher/approach_aim/status,approaching
+18:08:08.700,1042.30928,/launcher/approach_aim/state,approaching
+18:08:09.305,1042.91414,/launcher/approach_aim/status,wait_stop
+18:08:09.305,1042.914378,/launcher/approach_aim/state,wait_stop
+18:08:09.841,1043.449929,/launcher/approach_aim/status,reacquiring
+18:08:09.841,1043.450064,/launcher/approach_aim/state,reacquiring
+18:08:09.940,1043.549409,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.0°
+18:08:09.940,1043.549503,/launcher/approach_aim/state,yaw_aligning
+18:08:10.040,1043.649407,/launcher/approach_aim/status,wait_stop: 좌우 오차 0.0°
+18:08:10.040,1043.649492,/launcher/approach_aim/state,wait_stop
+18:08:10.642,1044.250951,/launcher/approach_aim/status,reacquiring
+18:08:10.642,1044.251169,/launcher/approach_aim/state,reacquiring
+18:08:10.742,1044.351372,/launcher/approach_aim/status,wait_shot: 장전+발사 한 번 요청 (좌우 오차 0.1°)
+18:08:10.742,1044.351477,/launcher/state,busy
+18:08:10.743,1044.351704,/launcher/approach_aim/state,wait_shot
+18:08:13.113,1046.722593,/launcher/approach_aim/status,shot_done: 펌웨어가 장전·발사를 마쳤다고 응답 — 공의 비행·명중은 재지 않음
+18:08:13.114,1046.722801,/launcher/state,ready
+18:08:13.114,1046.722891,/launcher/approach_aim/state,shot_done
+18:08:30.536,1064.145472,/launcher/approach_aim/status,planning: 후보 1 x=-0.09 y=-1.30
+18:08:30.536,1064.145566,/launcher/approach_aim/state,planning
+18:08:30.542,1064.151125,/launcher/approach_aim/status,approaching
+18:08:30.542,1064.151204,/launcher/approach_aim/state,approaching
+18:08:31.150,1064.758774,/launcher/approach_aim/status,wait_stop
+18:08:31.150,1064.758866,/launcher/approach_aim/state,wait_stop
+18:08:31.744,1065.35352,/launcher/approach_aim/status,reacquiring
+18:08:31.744,1065.35359,/launcher/approach_aim/state,reacquiring
+18:08:31.844,1065.45338,/launcher/approach_aim/status,yaw_aligning: 좌우 오차 -0.0°
+18:08:31.844,1065.453547,/launcher/approach_aim/state,yaw_aligning
+18:08:31.944,1065.553516,/launcher/approach_aim/status,wait_stop: 좌우 오차 -0.1°
+18:08:31.944,1065.553582,/launcher/approach_aim/state,wait_stop

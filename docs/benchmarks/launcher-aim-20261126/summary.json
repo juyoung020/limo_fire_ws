@@ -1,0 +1,17 @@
+{
+  "rows_read": 499159,
+  "coverage_start": "17:50:46.380",
+  "coverage_end": "18:08:31.986",
+  "source_end": "18:09:18.452",
+  "shot_done_events": 20,
+  "failed_events": 13,
+  "planning_events": 28,
+  "failed_reasons": {
+    "이동 뒤 표적을 다시 보지 못함": 3,
+    "제자리 회전 전에 costmap 여유가 바뀜": 2,
+    "통과한 후보 자리가 없음 — 차체: 모르는 칸 1 · 차체: 장애물 가까움 6": 6,
+    "제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함": 2
+  },
+  "cached_shot_done_excluded": 1,
+  "unfinished_at_prefix_end": 1
+}

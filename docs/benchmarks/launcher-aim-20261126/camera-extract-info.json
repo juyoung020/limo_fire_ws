@@ -1,0 +1,17 @@
+{
+  "state": "complete",
+  "input_messages": 32925,
+  "total_messages": 32925,
+  "output_frames": 11121,
+  "fps": 10,
+  "width": 640,
+  "height": 480,
+  "source_first_ns": 1795683046391394287,
+  "source_last_ns": 1795684158421116941,
+  "source_duration_s": 1112.029722654,
+  "output_duration_s": 1112.1,
+  "elapsed_s": 590.0,
+  "bytes": 87372852,
+  "path": "/home/wego/limo_exports/camera_20261126_1750_10fps.mp4",
+  "kind": "camera video extracted from ROS bag; not a viewer screen recording"
+}
