@@ -28,6 +28,7 @@
     box_shrink: 0.5      # 상자 가운데 50% 만 봄 (배경 섞임 방지)
     depth_percentile: 0.3  # 그 안 깊이의 하위 30% 값 = 물체 앞면 (얇은 물체 뒤 벽 무시)
     mask_depth_percentile: 0.5  # 마스크가 있으면 물체 픽셀 깊이의 가운데 값
+    mask_only_classes: ["fire"]  # 이 클래스는 분할 마스크 픽셀 깊이로만 잼 — 마스크·깊이가 모자란 장은 버림(상자·바닥 광선으로 안 메움). 잰 거리는 ~/detection_depth 로
     # 클래스별 거리 재는 법 "이름=방법" (include/limo_fire_perception/object_depth.hpp). 안 적은 클래스는 default (위 방법 그대로 — 불 등)
     #   floor_or_frame: 바닥 광선(밑동 → 바닥면) 먼저, 없으면 문틀(상자 좌우 띠 픽셀에서 문틈 너머를 버린 깊이). 열린 문의 가운데는 문 너머 다른 방이라
     #   plane: 마스크 깊이가 충분하면 그 가운데 값, 빛나는 판이라 구멍이 많으면 상자 둘레(붙은 벽)에 평면을 맞춰 판 가운데의 깊이

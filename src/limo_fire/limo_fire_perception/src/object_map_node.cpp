@@ -203,6 +203,9 @@ public:
     // 다른 노드(임무 BT)가 읽는 물체 목록: 지도에 올라간 것만, map frame. 마커는 표시용이라 형식이 바뀔 수 있다
     objects_pub_ = create_publisher<vision_msgs::msg::Detection3DArray>(
       "objects", rclcpp::QoS(1).transient_local(), latched);
+    // 장마다 분할 마스크 픽셀 깊이로 잰 탐지만 (운용 화면이 영상 위에 거리 글로 그림). 탐지 상자·클래스·점수는 그대로,
+    // results[0].pose.pose.position = 카메라 좌표(광축 z = 마스크 깊이 가운데 값, m)
+    depth_pub_ = create_publisher<vision_msgs::msg::Detection2DArray>("detection_depth", rclcpp::SensorDataQoS());
     info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
       declare_parameter<std::string>("camera_info_topic", "/camera/depth/camera_info"), rclcpp::SensorDataQoS(),
       [this](sensor_msgs::msg::CameraInfo::ConstSharedPtr msg) {info_ = msg;});
@@ -281,6 +284,8 @@ public:
     fuse_tol_m_ = declare_parameter<double>("fuse_tol_m", 0.3);
     fuse_tol_frac_ = declare_parameter<double>("fuse_tol_frac", 0.15);
     prefer_floor_ = declare_parameter<std::vector<std::string>>("prefer_floor_classes", std::vector<std::string>{"fire", "smoke"});
+    // 이 클래스는 분할 마스크 픽셀 깊이로만 잰다: 마스크·깊이가 모자라면 그 장은 버리고(상자·바닥 광선으로 메우지 않음), 바닥 광선이 앞서지도 않음
+    mask_only_ = declare_parameter<std::vector<std::string>>("mask_only_classes", std::vector<std::string>{});
     // 클래스별 지도에 넣는 점수 하한 "이름=값" (안 적은 클래스는 min_score). 문은 다가가며 보면 점수가 낮게 나와 (실물 1116 주행 중 0.3 ~ 0.45, 서서 보면 0.8 ~ 0.9) 지도에 안 올랐음
     min_scores_.assign(class_names_.size(), min_score_);
     for (const auto & e : declare_parameter<std::vector<std::string>>("class_min_scores", std::vector<std::string>{})) {
@@ -636,6 +641,8 @@ private:
 
     auto & seen_now = seen_now_;   // 이 장에서 다시 본 물체 (못 봄 셈에서 뺌)
     seen_now.clear();
+    vision_msgs::msg::Detection2DArray depth_out;
+    depth_out.header = dets->header;
     for (size_t i = 0; i < dets->detections.size(); ++i) {
       const auto & d = dets->detections[i];
       if (d.results.empty()) {continue;}
@@ -653,14 +660,18 @@ private:
       // 불꽃처럼 깊이 카메라가 비거나 틀리는 물체를 위해 — 바닥에 선 물체에서만 맞음
       Base b;
       const bool base_ok = scanned && floor_ray(*mask, static_cast<uint8_t>(i + 1), sc, fx, fy, cx, cy, tf, b);
-      if (mode == DepthMode::kDefault) {
+      const bool mask_only = std::find(mask_only_.begin(), mask_only_.end(), class_names_[cls]) != mask_only_.end();
+      bool from_mask = mask_ok && mode == DepthMode::kDefault;   // 최종 거리가 마스크 픽셀 깊이인가 (detection_depth 에 냄)
+      if (mode == DepthMode::kDefault && mask_only) {
+        if (!mask_ok) {continue;}   // 분할 픽셀 깊이가 없으면 이 장은 안 씀
+      } else if (mode == DepthMode::kDefault) {
         if (!mask_ok) {
           m.z = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);
         }
         if (base_ok) {
           const bool prefer_floor = std::find(prefer_floor_.begin(), prefer_floor_.end(), class_names_[cls]) != prefer_floor_.end();
           const bool disagree = std::isfinite(m.z) && std::fabs(m.z - b.z) > fuse_tol_m_ + fuse_tol_frac_ * b.z;
-          if (!std::isfinite(m.z) || (disagree && prefer_floor)) {m.z = b.z;}
+          if (!std::isfinite(m.z) || (disagree && prefer_floor)) {m.z = b.z; from_mask = false;}
         }
       } else {
         // 클래스별 방법 (object_depth.hpp). 방향은 마스크 무게중심 (깊이가 빈 픽셀도 셈)
@@ -686,6 +697,12 @@ private:
       p_cam.point.x = (m.u - cx) * m.z / fx;
       p_cam.point.y = (m.v - cy) * m.z / fy;
       p_cam.point.z = m.z;
+      if (from_mask) {   // 거리가 마스크 깊이에서 온 것만
+        auto out = d;
+        out.results.resize(1);
+        out.results[0].pose.pose.position = p_cam.point;
+        depth_out.detections.push_back(std::move(out));
+      }
       tf2::doTransform(p_cam, p_map, tf);
       const double view_yaw = std::atan2(p_map.point.y - tf.transform.translation.y,
           p_map.point.x - tf.transform.translation.x);
@@ -695,6 +712,7 @@ private:
       if (scanned) {footprint(fx, fy, cx, cy, tf, landmarks_[idx], mode == DepthMode::kDefault ? std::nan("") : m.z);}   // scan_mask 의 pts_ (그 뒤 box_depth 만 vals_ 를 씀)
     }
     negative_evidence(*depth, info, tf, sx, sy, fx, fy, cx, cy, seen_now);
+    depth_pub_->publish(std::move(depth_out));
   }
 
   // 물체 목록에 넣고 그 물체의 번호(landmarks_ 안 위치)를 돌려준다
@@ -1279,7 +1297,7 @@ private:
   std::vector<std::string> dynamic_;
   std::vector<bool> dyn_cls_;   // 클래스 번호 → 움직이는 클래스
   double base_height_ = 0.145, base_rows_frac_ = 0.05, fuse_tol_m_ = 0.3, fuse_tol_frac_ = 0.15;
-  std::vector<std::string> prefer_floor_;
+  std::vector<std::string> prefer_floor_, mask_only_;
   std::vector<DepthMode> depth_modes_;   // 클래스 번호 → 거리 재는 법 (class_depth_modes)
   double frame_band_frac_ = 0.15, frame_percentile_ = 0.2, frame_gap_m_ = 0.3, frame_max_width_m_ = 1.2, plane_min_valid_ = 0.5, plane_ring_frac_ = 0.5, plane_inlier_m_ = 0.05;
   int plane_iters_ = 50, plane_min_inliers_ = 30;
@@ -1317,6 +1335,7 @@ private:
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
   rclcpp::Publisher<rviz_2d_overlay_msgs::msg::OverlayText>::SharedPtr overlay_pub_;
   rclcpp::Publisher<vision_msgs::msg::Detection3DArray>::SharedPtr objects_pub_;
+  rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr depth_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr clear_srv_;
   rclcpp::TimerBase::SharedPtr timer_, proc_timer_;
 };

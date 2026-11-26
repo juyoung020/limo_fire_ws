@@ -310,6 +310,10 @@ pub struct DisplayCfg {
     pub overlay_detections: String,
     #[serde(default)]
     pub overlay_mask: String,
+    /// image: 분할 마스크 깊이로 잰 탐지(vision_msgs/Detection2DArray, results[0].pose 위치 z = 거리 m — object_map ~/detection_depth).
+    /// 결과 영상·대신 볼 영상 어느 쪽이든 상자 아래에 거리 글로 그림
+    #[serde(default)]
+    pub overlay_depth: String,
     /// axes: 축 대신 로봇 표시(안전 노랑 화살 꼴)로 그림
     #[serde(default)]
     pub marker: bool,

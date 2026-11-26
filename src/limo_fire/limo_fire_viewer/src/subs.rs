@@ -593,6 +593,30 @@ pub fn enable_fallback(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, 
             Err(e) => scene.lock().unwrap().push_log(e),
         }
     }
+    if !d.overlay_depth.is_empty() {
+        let s5 = scene.clone();
+        match spawn_sub::<r2r::vision_msgs::msg::Detection2DArray, _>(node, sp, &d.overlay_depth, QosProfile::sensor_data().keep_last(2), move |m| {
+            let depths = m
+                .detections
+                .iter()
+                .filter_map(|d| {
+                    let r = d.results.first()?;
+                    let z = r.pose.pose.position.z;
+                    (z.is_finite() && z > 0.0).then(|| {
+                        let det = Det2 { cx: d.bbox.center.position.x, cy: d.bbox.center.position.y, w: d.bbox.size_x, h: d.bbox.size_y, class: r.hypothesis.class_id.clone(), score: r.hypothesis.score };
+                        (det, z)
+                    })
+                })
+                .collect();
+            let mut sc = s5.lock().unwrap();
+            let c = sc.cam.entry(i).or_default();
+            c.depths = depths;
+            c.depths_recv = Some(Instant::now());
+        }) {
+            Ok(h) => hs.push(h),
+            Err(e) => scene.lock().unwrap().push_log(e),
+        }
+    }
     if !d.overlay_mask.is_empty() {
         let s4 = scene.clone();
         let mut last_m: Option<Instant> = None;

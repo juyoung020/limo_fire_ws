@@ -162,7 +162,8 @@ displays:
   # 카메라: YOLO 결과 영상(JPEG 판)이 오면 그것, fallback_after_s 넘게 안 오면 카메라 원본 + 탐지 상자·분할을 뷰어가 겹침.
   # 카메라 원본·탐지·분할은 그때에만 구독한다 (늘 구독하면 카메라 드라이버가 장마다 JPEG 을 만듦) — 결과 영상이 돌아오면 fallback_hold_s 뒤에 끊음
   - {name: YOLO, type: image, topic: /perception/detection_image/compressed, qos: {depth: 1, reliable: false}, max_width: 480, max_hz: 10,
-     fallback_topic: /camera/color/image_raw/compressed, fallback_after_s: 2.0, fallback_hold_s: 5.0, overlay_detections: /perception/detections, overlay_mask: /perception/mask}
+     fallback_topic: /camera/color/image_raw/compressed, fallback_after_s: 2.0, fallback_hold_s: 5.0, overlay_detections: /perception/detections, overlay_mask: /perception/mask,
+     overlay_depth: /perception/detection_depth}
   # --- 센서 (ESP32): 숫자는 영상 칸 아래 "가까운 장애물" 한 곳, 지도에는 부채꼴·점만 ---
   - {name: 초음파 왼쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_left, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 왼쪽}
   - {name: 초음파 오른쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_right, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 오른쪽}

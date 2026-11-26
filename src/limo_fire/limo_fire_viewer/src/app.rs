@@ -495,9 +495,11 @@ impl App {
             ui.set_width(iw);
             ui.label(RichText::new("카메라").font(font(18.0, true)));
             let Some(i) = cam else { return };
-            let (main, fb) = {
+            let (main, fb, depths) = {
                 let sc = self.scene.lock().unwrap();
                 let after = self.cfg.displays[i].fallback_after_s;
+                // 분할 마스크 깊이로 잰 거리 (1 s 안에 온 것만)
+                let depths = sc.cam.get(&i).filter(|c| c.depths_recv.is_some_and(|t| t.elapsed().as_secs_f32() < 1.0)).map(|c| c.depths.clone()).unwrap_or_default();
                 let main = match &sc.data[i] {
                     Data::Image(Some(img)) if img.recv.elapsed().as_secs_f32() < after => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h)),
                     _ => None,
@@ -508,12 +510,13 @@ impl App {
                 } else {
                     sc.cam.get(&i).and_then(|c| c.image.as_ref().map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone())))
                 };
-                (main, fb)
+                (main, fb, depths)
             };
             let avail = ui.available_width();
             if let Some((iw, ih, ver, rgba, ow, oh)) = main {
                 let id = self.texture(ui.ctx(), "cam_main", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot: None, recv: Instant::now() });
-                ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
+                let resp = ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
+                draw_depths(ui, resp.rect, ow, oh, &depths);
                 ui.label(RichText::new("YOLO 결과 영상").font(font(12.0, false)).color(theme::MUTED));
             } else if let Some((iw, ih, ver, rgba, ow, oh, dets, dets_recv, mask)) = fb {
                 let id = self.texture(ui.ctx(), "cam_fb", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot: None, recv: Instant::now() });
@@ -551,6 +554,7 @@ impl App {
                         ui.painter().galley(lr.min + egui::vec2(4.0, 2.0), g, Color32::WHITE);
                     }
                 }
+                draw_depths(ui, r, ow, oh, &depths);
                 ui.label(RichText::new(if fresh { "카메라 + 탐지 겹침" } else { "카메라 (탐지 없음)" }).font(font(12.0, false)).color(theme::MUTED));
             } else {
                 ui.label(RichText::new("영상이 안 옴 — 카메라와 인식(perception)이 떠 있는지 보세요").color(theme::MUTED));
@@ -699,6 +703,24 @@ fn aim_ko(s: &str) -> String {
         other => other,
     }
     .into()
+}
+
+/// 분할 마스크 깊이로 잰 거리를 상자 아래 가운데에 글로 (영상 칸 r, 원래 영상 크기 ow × oh px)
+fn draw_depths(ui: &egui::Ui, r: Rect, ow: usize, oh: usize, depths: &[(Det2, f64)]) {
+    let (sx, sy) = (r.width() / ow.max(1) as f32, r.height() / oh.max(1) as f32);
+    for (d, z) in depths {
+        let c = class_color(&d.class);
+        let g = ui.painter().layout_no_wrap(format!("{} {z:.2} m", theme::class_ko(&d.class)), font(13.0, true), Color32::WHITE);
+        let bottom = Pos2::new(r.left() + d.cx as f32 * sx, r.top() + (d.cy + d.h / 2.0) as f32 * sy);
+        let size = g.size() + egui::vec2(10.0, 6.0);
+        // 영상 칸 안에 들게 (상자가 아래 끝에 닿으면 상자 안쪽으로)
+        let top = (bottom.y + 2.0).min(r.bottom() - size.y);
+        let left = (bottom.x - size.x / 2.0).clamp(r.left(), (r.right() - size.x).max(r.left()));
+        let lr = Rect::from_min_size(Pos2::new(left, top), size);
+        ui.painter().rect_filled(lr, 4.0, Color32::from_black_alpha(190));
+        ui.painter().rect_stroke(lr, 4.0, Stroke::new(1.5, c));
+        ui.painter().galley(lr.min + egui::vec2(5.0, 3.0), g, Color32::WHITE);
+    }
 }
 
 pub(crate) fn class_color(class: &str) -> Color32 {

@@ -122,6 +122,9 @@ pub struct CamOverlay {
     pub dets_recv: Option<Instant>,
     /// 분할 영상 (w, h, 물체 번호 mono8, 판)
     pub mask: Option<(usize, usize, Vec<u8>, u64)>,
+    /// 분할 마스크 깊이로 잰 탐지 (상자 + 거리 m) — 상자의 score 칸 대신 거리
+    pub depths: Vec<(Det2, f64)>,
+    pub depths_recv: Option<Instant>,
 }
 
 /// 토픽 보기 칸
