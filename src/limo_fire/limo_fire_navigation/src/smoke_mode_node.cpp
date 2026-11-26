@@ -181,10 +181,13 @@ class SmokeModeNode : public rclcpp::Node {
     ep_.good_max_age = declare_parameter<double>("entry_check.good_max_age", ep_.good_max_age);
     ep_.uncertain_init_xy = declare_parameter<double>("entry_check.uncertain_init_xy", ep_.uncertain_init_xy);
     ep_.uncertain_init_yaw = declare_parameter<double>("entry_check.uncertain_init_yaw", ep_.uncertain_init_yaw);
+    ep_.map_radius = declare_parameter<double>("entry_check.map_radius", ep_.map_radius);
+    ep_.min_known_fraction = declare_parameter<double>("entry_check.min_known_fraction", ep_.min_known_fraction);
     if (ep_.rate <= 0.0 || ep_.scan_max_age <= 0.0 || ep_.range_max <= 0.0 || ep_.min_points < 1 ||
         ep_.max_points < ep_.min_points || ep_.inlier_dist <= 0.0 || ep_.min_inlier_ratio < 0.0 || ep_.min_inlier_ratio > 1.0 ||
         ep_.max_rms <= 0.0 || ep_.max_sigma_xy <= 0.0 || ep_.max_sigma_yaw <= 0.0 || ep_.good_max_age < 0.0 ||
-        ep_.uncertain_init_xy <= 0.0 || ep_.uncertain_init_yaw <= 0.0)
+        ep_.uncertain_init_xy <= 0.0 || ep_.uncertain_init_yaw <= 0.0 || ep_.map_radius <= 0.0 ||
+        ep_.min_known_fraction < 0.0 || ep_.min_known_fraction > 1.0)
       throw std::invalid_argument("smoke_mode: entry_check.* 파라미터 확인 (min_inlier_ratio 는 [0, 1], max_points ≥ min_points)");
     entry_sxy_ = wall_init_xy_;
     entry_syaw_ = wall_init_yaw_;
@@ -474,6 +477,26 @@ class SmokeModeNode : public rclcpp::Node {
   // 들어가는 순간: 지금 검사 → 실패면 good_max_age 안의 통과 자세 → 그것도 없으면 그대로 두고 시작 불확실성을 키운다.
   // 시작 σ 는 벽 맞추기 사전(tracker_.reset)과 추정 자세 공분산(estimate) 둘 다에 쓴다
   void entry_start() {
+    entry_pose_start();
+    map_wall_check();
+  }
+
+  // 지금 추정 자리 둘레 map_radius 안 지도가 거의 비어 있으면 알린다 (초음파가 맞출 벽이 없어 바퀴 + IMU 로만 감). 거부는 안 함
+  void map_wall_check() {
+    if (!grid_ || !map_odom_) return;
+    const auto ob = odom_base();
+    if (!ob) return;
+    const tf2::Transform mb = *map_odom_ * *ob;
+    const double f = known_fraction(*grid_, mb.getOrigin().x(), mb.getOrigin().y(), ep_.map_radius);
+    if (f >= ep_.min_known_fraction) return;
+    char buf[200];
+    std::snprintf(buf, sizeof(buf), "지도가 거의 비어 있음 (%.0f m 안 %.0f %% 만 채워짐) — 초음파로 위치를 못 고침, 지도를 먼저 만들어 저장하세요",
+                  ep_.map_radius, 100.0 * f);
+    entry_note_ = entry_note_.empty() ? std::string(buf) : entry_note_ + " · " + buf;
+    RCLCPP_WARN(get_logger(), "%s", buf);
+  }
+
+  void entry_pose_start() {
     entry_uncertain_ = false;
     entry_note_.clear();
     entry_sxy_ = wall_init_xy_;
@@ -548,6 +571,8 @@ class SmokeModeNode : public rclcpp::Node {
     if (set_map_pose(*msg, rclcpp::Time(0, 0, get_clock()->get_clock_type()))) {
       dist_m_ = 0.0;
       turn_rad_ = 0.0;
+      // 사람이 준 자세는 정확하다고 본다(σ = wall.init). 공분산만큼 덜 믿게 해 보았으나(σ 0.5 m · 15°) 시연장 덕트호스 시뮬에서
+      // 12° 틀린 자세를 준 3 판 중 2 판이 나란한 다른 호스에 맞춰 2 m 넘게 끌려가 되돌림(2026-11-26, benchmarks 결과 13) — 자세는 정확히 줄 것
       entry_sxy_ = wall_init_xy_;
       entry_syaw_ = wall_init_yaw_;
       if (entry_uncertain_) entry_note_ = "사람이 시작 자세를 고침";

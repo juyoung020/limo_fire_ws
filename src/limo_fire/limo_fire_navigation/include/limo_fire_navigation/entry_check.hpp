@@ -31,7 +31,28 @@ struct EntryCheckParams {
   double good_max_age = 10.0;       // s, 지금 떨어지면 이 안에 통과한 자세로 시작
   double uncertain_init_xy = 0.3;   // m, 둘 다 없을 때 시작 σ
   double uncertain_init_yaw = 0.15; // rad
+  double map_radius = 3.0;          // m, 이 안에서 지도가 채워진(모름이 아닌) 칸 비율을 잰다
+  double min_known_fraction = 0.35; // 이보다 적으면 "지도가 거의 비어 있음" 알림 (잠정 — 아래 근거)
 };
+
+// (x, y) 둘레 radius 원 안에서 지도가 채워진(빈 칸·벽, 모름 −1 이 아닌) 칸의 비율 (0 ~ 1). 지도 밖은 모름으로 센다.
+// 지도 만들기를 켜자마자 연기 모드로 들어가 얼린 지도처럼 거의 비어 있으면 초음파 메아리가 모름 칸에 떨어져 맞출 벽이 없다
+// (2026-11-25 저녁 실물 21:03 ~ 21:17, 고침 0 번). 그 지도는 출발 자리에서 3 m 비율 0.25 ~ 0.33, 실험실 저장 지도들은 방 안에서
+// 0.59 ~ 0.90(지도 가장자리 바깥쪽 자리만 0.40) → 문턱 0.35. 벽이 보이는 방향 비율은 둘 다 0.31 ~ 0.39 라 못 가렸다.
+inline double known_fraction(const Grid& g, double x, double y, double radius) {
+  if (radius <= 0.0 || g.resolution <= 0.0) return 0.0;
+  const int n = static_cast<int>(std::ceil(radius / g.resolution));
+  int all = 0, known = 0;
+  for (int j = -n; j <= n; ++j)
+    for (int i = -n; i <= n; ++i) {
+      const double dx = i * g.resolution, dy = j * g.resolution;
+      if (dx * dx + dy * dy > radius * radius) continue;
+      ++all;
+      const long c = cell_index(g, x + dx, y + dy);
+      if (c >= 0 && g.data[static_cast<size_t>(c)] >= 0) ++known;
+    }
+  return all ? static_cast<double>(known) / all : 0.0;
+}
 
 struct ScanFit {
   int points = 0;    // 지도 안에 떨어진 끝점 (지도 밖은 셈에서 뺌)

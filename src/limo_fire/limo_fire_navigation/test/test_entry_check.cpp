@@ -119,3 +119,15 @@ TEST(EntryCheck, LargeAmclSigmaFails) {
   EXPECT_EQ(judge_entry(true, fit, 0.05, 0.20, p), EntryReason::kUncertain);
   EXPECT_EQ(judge_entry(true, fit, 0.0, 0.0, p), EntryReason::kOk);   // Cartographer 자세 (σ 0)
 }
+
+// 지도 채움 비율: 다 아는 방 안은 1, 모름(-1)만 있으면 0, 지도 가장자리는 지도 밖을 모름으로 세서 줄어든다
+TEST(EntryCheck, KnownFraction) {
+  const Grid g = room();
+  EXPECT_DOUBLE_EQ(known_fraction(g, 3.0, 2.0, 1.5), 1.0);
+  Grid empty = g;
+  empty.data.assign(empty.data.size(), -1);
+  EXPECT_DOUBLE_EQ(known_fraction(empty, 3.0, 2.0, 1.5), 0.0);
+  const double edge = known_fraction(g, 0.1, 0.1, 1.0);
+  EXPECT_GT(edge, 0.15);
+  EXPECT_LT(edge, 0.4);
+}

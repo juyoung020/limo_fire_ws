@@ -70,6 +70,11 @@ smoke_mode:
       good_max_age: 10.0     # s, 지금 떨어질 때 이 안에 통과한 자세가 있으면 그것으로 시작 (연기가 먼저 껴 라이다가 흐려진 경우)
       uncertain_init_xy: 0.3 # m, 둘 다 없을 때 시작 σ (wall 사전·추정 자세 공분산)
       uncertain_init_yaw: 0.15 # rad (약 9°)
+      # 들어갈 때 지금 자리 둘레 map_radius 안에서 지도가 채워진(모름이 아닌) 칸이 min_known_fraction 밑이면 "지도가 거의 비어 있음" 알림(거부 안 함).
+      #   2026-11-25 저녁 실물: 지도 만들기를 켜자마자 연기 모드로 들어가 거의 빈 지도가 얼려져 초음파 고침 0 번. 그 지도 0.25 ~ 0.33 ·
+      #   실험실 저장 지도 0.59 ~ 0.90 → 0.35 (잠정, include/limo_fire_navigation/entry_check.hpp known_fraction)
+      map_radius: 3.0
+      min_known_fraction: 0.35
     # 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그려 가상 스캔(장애물 지도)이 보게 한다.
     # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm).
     # 기억은 저장 지도 + 더한 칸 = 갱신 지도(/smoke_mode/map). 연기 모드에서 나와도 남고(장애물 지도엔 연기 모드 동안만), 지우기는 /smoke_mode/clear_map.

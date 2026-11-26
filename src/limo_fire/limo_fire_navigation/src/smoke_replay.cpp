@@ -2,6 +2,7 @@
 //   smoke_replay <녹화 폴더> [--params smoke_mode.yaml] [--set key=value …] [--entries 10] [--duration 60] [--echo-csv 파일]
 //                [--odom-source ekf|wheel_imu] [--sweep] [--map-before 초] [--trace 파일] [--truth-csv 파일]
 //   --map-before: 녹화 중 지도 초기화(/map_reset)가 있으면 그 직전 지도를 정답 지도로
+//   --map-file: 녹화의 /map 대신 저장 지도(yaml) — 연기 모드가 거의 빈 지도로 돈 녹화를 제대로 된 지도로 다시 돌려 볼 때(좌표는 스스로 맞춤)
 // 녹화에 있어야 할 것: /tf(map → odom Cartographer · odom → base_link EKF) · /tf_static · /scan · /map · 초음파 Range 둘
 //   (record.launch.xml · 운용 화면 녹화의 탐사·연기 모드 묶음 — 둘 다 있음).
 //
@@ -127,6 +128,51 @@ bool parse_range(const rcutils_uint8_array_t& b, RangeMsg& out) {
   if (o + 1 > n) return false;
   ++o;   // radiation_type
   return f32(out.fov) && f32(out.rmin) && f32(out.rmax) && f32(out.r);
+}
+
+// map_server 형식 저장 지도(yaml + pgm P5): occupied_thresh 넘으면 100, free_thresh 밑이면 0, 그 사이 −1 (negate 0)
+bool load_map_file(const std::string& yaml_path, Grid& g) {
+  YAML::Node y;
+  try {
+    y = YAML::LoadFile(yaml_path);
+  } catch (...) {
+    return false;
+  }
+  std::string img = y["image"].as<std::string>();
+  if (img.empty()) return false;
+  if (img[0] != '/') img = yaml_path.substr(0, yaml_path.find_last_of('/') + 1) + img;
+  const double occ = y["occupied_thresh"] ? y["occupied_thresh"].as<double>() : 0.65;
+  const double fre = y["free_thresh"] ? y["free_thresh"].as<double>() : 0.25;
+  const bool neg = y["negate"] && y["negate"].as<int>() != 0;
+  std::ifstream f(img, std::ios::binary);
+  std::string magic;
+  f >> magic;
+  if (magic != "P5") return false;
+  auto next_int = [&]() {
+    int v;
+    while (f >> std::ws && f.peek() == '#') f.ignore(1 << 20, '\n');
+    f >> v;
+    return v;
+  };
+  const int w = next_int(), h = next_int(), maxv = next_int();
+  f.get();
+  std::vector<unsigned char> px(static_cast<size_t>(w) * h);
+  f.read(reinterpret_cast<char*>(px.data()), px.size());
+  if (!f || maxv <= 0 || maxv > 255) return false;
+  g.width = w;
+  g.height = h;
+  g.resolution = y["resolution"].as<double>();
+  g.origin_x = y["origin"][0].as<double>();
+  g.origin_y = y["origin"][1].as<double>();
+  g.origin_yaw = y["origin"][2].as<double>();
+  g.data.assign(px.size(), -1);
+  for (int r = 0; r < h; ++r)
+    for (int c = 0; c < w; ++c) {
+      const double v = px[static_cast<size_t>(r) * w + c] / static_cast<double>(maxv);
+      const double p = neg ? v : 1.0 - v;
+      g.data[static_cast<size_t>(h - 1 - r) * w + c] = p > occ ? 100 : (p < fre ? 0 : -1);   // pgm 은 위 행부터
+    }
+  return true;
 }
 
 // ---- 정답: 라이다 점-면 맞추기 --------------------------------------------------------------------
@@ -255,6 +301,7 @@ int main(int argc, char** argv) {
   int entries = 10;
   double duration = 60.0;
   bool sweep = false;
+  std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
   std::vector<std::string> range_topics = {"/ultrasonic/front_left", "/ultrasonic/front_right"};
   for (int i = 1; i < argc; ++i) {
@@ -273,6 +320,7 @@ int main(int argc, char** argv) {
     else if (k == "--odom-source" && i + 1 < argc) odom_source = argv[++i];
     else if (k == "--sweep") sweep = true;
     else if (k == "--map-before" && i + 1 < argc) map_before = std::stod(argv[++i]);
+    else if (k == "--map-file" && i + 1 < argc) map_file = argv[++i];
     else if (bag.empty()) bag = k;
     else return 2;
   }
@@ -339,7 +387,23 @@ int main(int argc, char** argv) {
       gyro.push_back({sec(m.header.stamp), m.angular_velocity.z});
     }
   }
-  if (!map || ekf.t.empty() || scans.empty()) {
+  Grid g;
+  if (!map_file.empty()) {
+    if (!load_map_file(map_file, g)) {
+      std::fprintf(stderr, "지도 파일을 못 읽음: %s\n", map_file.c_str());
+      return 1;
+    }
+  } else if (map) {
+    g.width = map->info.width;
+    g.height = map->info.height;
+    g.resolution = map->info.resolution;
+    g.origin_x = map->info.origin.position.x;
+    g.origin_y = map->info.origin.position.y;
+    const auto& q = map->info.origin.orientation;
+    g.origin_yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
+    g.data.assign(map->data.begin(), map->data.end());
+  }
+  if (g.data.empty() || ekf.t.empty() || scans.empty()) {
     std::fprintf(stderr, "녹화에 /map · odom → base_link TF · /scan 이 있어야 함 (map %d, ekf %zu, scan %zu)\n", map ? 1 : 0,
                  ekf.t.size(), scans.size());
     return 1;
@@ -382,18 +446,6 @@ int main(int argc, char** argv) {
     ekf = s;
   }
 
-  // 지도
-  Grid g;
-  g.width = map->info.width;
-  g.height = map->info.height;
-  g.resolution = map->info.resolution;
-  g.origin_x = map->info.origin.position.x;
-  g.origin_y = map->info.origin.position.y;
-  {
-    const auto& q = map->info.origin.orientation;
-    g.origin_yaw = std::atan2(2.0 * (q.w * q.z + q.x * q.y), 1.0 - 2.0 * (q.y * q.y + q.z * q.z));
-  }
-  g.data.assign(map->data.begin(), map->data.end());
   const DistField dist = make_dist_field(g, cfg.dist_cap);
   const DistField dist_truth = make_dist_field(g, 1.0);
 
@@ -416,14 +468,14 @@ int main(int argc, char** argv) {
     if (!ob || !ob2) continue;
     if (std::fabs(std::remainder(ob2->yaw - ob->yaw, 2 * M_PI)) / 0.1 > cfg.truth_max_w) continue;
     std::vector<std::pair<double, double>> pts;
-    for (size_t i = 0; i < s.r.size(); i += 2) {
+    for (size_t i = 0; i < s.r.size(); ++i) {
       const double d = s.r[i];
       if (!std::isfinite(d) || d < s.rmin || d > std::min<double>(s.rmax, 8.0)) continue;
       const double a = s.amin + i * s.inc;
       const tf2::Vector3 p = *laser_tf * tf2::Vector3(d * std::cos(a), d * std::sin(a), 0.0);
       pts.emplace_back(p.x(), p.y());
     }
-    if (pts.size() < 60) continue;
+    if (pts.size() < 50) continue;   // 라이다가 반사를 못 받는 빔(0)이 많은 곳(11-25 저녁 녹화: 유효 빔 중앙 115 개)도 쓰게
     // 시작: 앞 장 정답 고침(천천히 바뀜) — 없으면 Cartographer. 둘 다 해 보고 나은 것
     std::vector<Pose2> inits;
     if (prev_corr) inits.push_back(compose(*prev_corr, *ob));
@@ -431,6 +483,51 @@ int main(int argc, char** argv) {
     TruthFit best;
     for (const auto& i0 : inits) {
       const TruthFit f = fit_scan(dist_truth, pts, i0, 8);
+      if (f.ratio > best.ratio) best = f;
+    }
+    // 아직 못 잡았으면(녹화의 map → odom 이 크게 틀림 — 연기 모드 녹화) 둘레를 훑어 시작점을 찾는다: ±1 m · ±30°
+    if (!prev_corr && best.ratio < cfg.truth_min_ratio && !inits.empty()) {
+      const Pose2 c0 = inits.back();
+      int best_n = -1;
+      Pose2 best_p = c0;
+      for (int ia = -10; ia <= 10; ++ia)
+        for (int ix = -10; ix <= 10; ++ix)
+          for (int iy = -10; iy <= 10; ++iy) {
+            const Pose2 q{c0.x + 0.1 * ix, c0.y + 0.1 * iy, c0.yaw + ia * 3.0 * M_PI / 180};
+            const double c = std::cos(q.yaw), sn = std::sin(q.yaw);
+            int n = 0;
+            for (size_t k = 0; k < pts.size(); k += 3) {
+              const double d = dist_truth.at(q.x + c * pts[k].first - sn * pts[k].second, q.y + sn * pts[k].first + c * pts[k].second);
+              n += std::fabs(d) < 0.1;
+            }
+            if (n > best_n) {
+              best_n = n;
+              best_p = q;
+            }
+          }
+      const TruthFit f = fit_scan(dist_truth, pts, best_p, 10);
+      if (f.ratio > best.ratio) best = f;
+    }
+    // 다른 좌표의 저장 지도(--map-file)면 아직 못 잡은 동안 20 장마다 지도 전체를 훑는다: 0.15 m · 4°
+    if (!map_file.empty() && !prev_corr && best.ratio < cfg.truth_min_ratio && (n_bad % 20) == 0) {
+      int best_n = -1;
+      Pose2 best_p;
+      for (int ia = 0; ia < 90; ++ia) {
+        const double yaw = ia * 4.0 * M_PI / 180, c = std::cos(yaw), sn = std::sin(yaw);
+        for (double gx = 0; gx < g.width * g.resolution; gx += 0.15)
+          for (double gy = 0; gy < g.height * g.resolution; gy += 0.15) {
+            const double qx = g.origin_x + gx, qy = g.origin_y + gy;
+            if (cell_index(g, qx, qy) < 0 || g.data[cell_index(g, qx, qy)] != 0) continue;   // 빈 칸에만 선다
+            int n = 0;
+            for (size_t k = 0; k < pts.size(); k += 3)
+              n += std::fabs(dist_truth.at(qx + c * pts[k].first - sn * pts[k].second, qy + sn * pts[k].first + c * pts[k].second)) < 0.1;
+            if (n > best_n) {
+              best_n = n;
+              best_p = {qx, qy, yaw};
+            }
+          }
+      }
+      const TruthFit f = fit_scan(dist_truth, pts, best_p, 12);
       if (f.ratio > best.ratio) best = f;
     }
     if (best.ratio >= cfg.truth_min_ratio && best.rms <= 0.05) {
@@ -449,6 +546,29 @@ int main(int argc, char** argv) {
   std::printf("정답(라이다 ↔ 끝 지도): %d 장 맞음 · %d 장 못 맞춤. Cartographer 와 방향 차 중앙 %.1f° · 95 %% %.1f°\n", n_ok,
               n_bad, pct(carto_dyaw, 0.5) * 180 / M_PI, pct(carto_dyaw, 0.95) * 180 / M_PI);
   if (n_ok < 10) return 1;
+  // 녹화에 든 map → odom (평상시 = Cartographer·AMCL, 연기 모드 녹화면 = 그때 연기 모드 추정)이 정답과 얼마나 달랐나 — 10 s 마다
+  // (--map-file 이면 좌표가 달라 못 견줌)
+  if (map_file.empty()) {
+    std::vector<double> exy, eyaw;
+    std::printf("녹화의 map → odom 대 정답 (10 s 마다, 자리 m · 방향 °):");
+    double next = truth_mo.t.front();
+    for (size_t i = 0; i < truth_mo.t.size(); ++i) {
+      const double t = truth_mo.t[i];
+      const auto mo = carto.at(t, 0.5);
+      const auto ob = ekf.at(t, 0.1);
+      if (!mo || !ob) continue;
+      const Pose2 a = compose(*mo, *ob), b = compose(truth_mo.p[i], *ob);
+      exy.push_back(std::hypot(a.x - b.x, a.y - b.y));
+      eyaw.push_back(std::fabs(std::remainder(a.yaw - b.yaw, 2 * M_PI)) * 180 / M_PI);
+      if (t >= next) {
+        std::printf(" %.0fs:%.2f/%.1f", t - t_begin, exy.back(), eyaw.back());
+        next = t + 10.0;
+      }
+    }
+    std::printf("\n  평균 %.3f m · %.1f° | 95 %% %.3f m · %.1f° | 최대 %.3f m · %.1f°\n", pct(exy, 0.5), pct(eyaw, 0.5),
+                pct(exy, 0.95), pct(eyaw, 0.95), exy.empty() ? NAN : *std::max_element(exy.begin(), exy.end()),
+                eyaw.empty() ? NAN : *std::max_element(eyaw.begin(), eyaw.end()));
+  }
   if (!truth_csv.empty()) {   // 정답 map → odom 과 그때 odom → base (방향 배율·치우침 맞추기용)
     FILE* f = std::fopen(truth_csv.c_str(), "w");
     std::fprintf(f, "t,mo_x,mo_y,mo_yaw,ob_x,ob_y,ob_yaw\n");
