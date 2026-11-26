@@ -203,7 +203,7 @@ public:
     // 다른 노드(임무 BT)가 읽는 물체 목록: 지도에 올라간 것만, map frame. 마커는 표시용이라 형식이 바뀔 수 있다
     objects_pub_ = create_publisher<vision_msgs::msg::Detection3DArray>(
       "objects", rclcpp::QoS(1).transient_local(), latched);
-    // 장마다 분할 마스크 픽셀 깊이로 잰 탐지만 (운용 화면이 영상 위에 거리 글로 그림). 탐지 상자·클래스·점수는 그대로,
+    // 장마다 mask_only_classes(불) 중 분할 마스크 픽셀 깊이로 잰 탐지만 (운용 화면이 영상 위에 거리 글로 그림). 탐지 상자·클래스·점수는 그대로,
     // results[0].pose.pose.position = 카메라 좌표(광축 z = 마스크 깊이 가운데 값, m)
     depth_pub_ = create_publisher<vision_msgs::msg::Detection2DArray>("detection_depth", rclcpp::SensorDataQoS());
     info_sub_ = create_subscription<sensor_msgs::msg::CameraInfo>(
@@ -697,7 +697,7 @@ private:
       p_cam.point.x = (m.u - cx) * m.z / fx;
       p_cam.point.y = (m.v - cy) * m.z / fy;
       p_cam.point.z = m.z;
-      if (from_mask) {   // 거리가 마스크 깊이에서 온 것만
+      if (from_mask && mask_only) {   // mask_only_classes(불)이고 거리가 마스크 깊이에서 온 것만
         auto out = d;
         out.results.resize(1);
         out.results[0].pose.pose.position = p_cam.point;

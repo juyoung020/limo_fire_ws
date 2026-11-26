@@ -212,7 +212,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 `prefer_floor_classes`(기본 fire · smoke)는 마스크 깊이와 `fuse_tol_m + fuse_tol_frac × 거리` 넘게 다르면 바닥 광선 거리를, 다른 클래스는 마스크 깊이를 쓰고, 마스크 깊이가 없으면 바닥 광선 거리를 쓴다.
 `mask_only_classes`(yolo_fire.yaml 은 fire — 발사대 과녁은 깊이가 잘 잡힘, 2026-11-26)는 이 둘보다 앞선다: 분할 마스크 픽셀 깊이(가운데 값)로만 재고,
 마스크나 깊이 픽셀(10 개)이 모자란 장은 버린다(상자 · 바닥 광선으로 메우지 않음). 진짜 불꽃처럼 깊이가 비는 물체면 목록에서 빼야 지도에 오른다.
-장마다 마스크 깊이로 잰 탐지는 `~/detection_depth`(vision_msgs/Detection2DArray, 탐지 상자·클래스·점수 그대로 + `results[0].pose.pose.position` = 카메라 좌표, z = 거리 m)로 내고, 운용 화면이 카메라 영상 상자 아래에 "불 2.13 m" 처럼 그린다.
+장마다 이 클래스(불)만 마스크 깊이로 잰 탐지를 `~/detection_depth`(vision_msgs/Detection2DArray, 탐지 상자·클래스·점수 그대로 + `results[0].pose.pose.position` = 카메라 좌표, z = 거리 m)로 내고(다른 클래스는 안 냄), 운용 화면이 카메라 영상 상자 아래에 "불 2.13 m" 처럼 그린다.
 바닥면은 지금 고정(로봇 높이) — 깊이로 바닥면을 맞추는 일(바닥 위 낮은 물체 작업)이 끝나면 그 면으로 바꿀 자리.
 
 1116_fuel_rl_1 녹화(실험실, 바닥에 선 의자 · 사람)에서 마스크 깊이와 견준 바닥 광선 거리 (61 개 — 그때 잰 장마다 출력 `~/instances`·`depth_check_csv` 는 2026-11-17 지움, 다시 재려면 커밋 2e3b589):
