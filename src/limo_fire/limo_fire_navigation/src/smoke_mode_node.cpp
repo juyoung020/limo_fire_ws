@@ -78,6 +78,8 @@ class SmokeModeNode : public rclcpp::Node {
     odom_frame_ = declare_parameter<std::string>("odom_frame", "odom");
     base_frame_ = declare_parameter<std::string>("base_frame", "base_link");
     publish_map_odom_ = declare_parameter<bool>("publish_map_odom", true);
+    // 디버그 토픽(smoke_mode/wall_fix · entry_check — 받는 노드 없이 녹화·분석용)은 debug:=true 일 때만 만든다. 판단·계산은 같음
+    debug_ = declare_parameter<bool>("debug", false);
     tf_rate_ = declare_parameter<double>("tf_rate", 20.0);
     transform_tolerance_ = declare_parameter<double>("transform_tolerance", 1.0);
 
@@ -274,8 +276,10 @@ class SmokeModeNode : public rclcpp::Node {
             on_range(m);
           }));
     }
-    wall_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/wall_fix", 10);
-    entry_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/entry_check", 10);
+    if (debug_) {
+      wall_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/wall_fix", 10);
+      entry_pub_ = create_publisher<std_msgs::msg::Float64MultiArray>("smoke_mode/entry_check", 10);
+    }
     status_pub_ = create_publisher<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched);
     smoke_map_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched);
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
@@ -431,6 +435,7 @@ class SmokeModeNode : public rclcpp::Node {
 
   // 기록용: [지도 안 끝점, 맞는 점, 맞는 비율, 맞는 점 rms, σxy, σyaw, 통과(1/0), 까닭 번호(EntryReason), 연기 진입 순간(1/0)]
   void publish_entry(const EntryResult& r, bool at_enter) {
+    if (!entry_pub_) return;   // debug:=false
     std_msgs::msg::Float64MultiArray m;
     m.data = {static_cast<double>(r.fit.points), static_cast<double>(r.fit.inliers), r.fit.ratio, r.fit.rms, r.sxy, r.syaw,
               r.reason == EntryReason::kOk ? 1.0 : 0.0, static_cast<double>(static_cast<int>(r.reason)), at_enter ? 1.0 : 0.0};
@@ -694,12 +699,14 @@ class SmokeModeNode : public rclcpp::Node {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "초음파 벽 맞추기가 느림: 메아리 %d 개 %.0f ms", k.tick.collected, ms);
     ++wall_tried_;
     const WallResult& m = k.m;
-    // 기록용: [쓴 메아리, 모은 메아리, 고치기 전 rms, 후 rms, dx, dy, dyaw, 고쳤나(1/0), 정보 작은 고윳값, 사전 σxy, 사전 σyaw,
-    //          쉬는 중(1/0)]. dx·dy·dyaw 는 blend 곱하기 전
-    std_msgs::msg::Float64MultiArray rec;
-    rec.data = {static_cast<double>(m.used), static_cast<double>(k.tick.collected), m.rms0, m.rms, m.dx, m.dy, m.dyaw,
-                k.verdict.apply ? 1.0 : 0.0, m.info_min, k.prior_xy, k.prior_yaw, tracker_.health().fallback() ? 1.0 : 0.0};
-    wall_pub_->publish(rec);
+    // 기록용(debug:=true 일 때만): [쓴 메아리, 모은 메아리, 고치기 전 rms, 후 rms, dx, dy, dyaw, 고쳤나(1/0), 정보 작은 고윳값,
+    //          사전 σxy, 사전 σyaw, 쉬는 중(1/0)]. dx·dy·dyaw 는 blend 곱하기 전
+    if (wall_pub_) {
+      std_msgs::msg::Float64MultiArray rec;
+      rec.data = {static_cast<double>(m.used), static_cast<double>(k.tick.collected), m.rms0, m.rms, m.dx, m.dy, m.dyaw,
+                  k.verdict.apply ? 1.0 : 0.0, m.info_min, k.prior_xy, k.prior_yaw, tracker_.health().fallback() ? 1.0 : 0.0};
+      wall_pub_->publish(rec);
+    }
     if (!k.verdict.apply) return;
     tf2::Quaternion q;
     q.setRPY(0, 0, mo.yaw);
@@ -978,6 +985,7 @@ class SmokeModeNode : public rclcpp::Node {
   // 파라미터
   std::string global_frame_, odom_frame_, base_frame_, scan_frame_;
   bool publish_map_odom_ = true;
+  bool debug_ = false;
   double tf_rate_, transform_tolerance_;
   double scan_rate_, scan_angle_min_, scan_angle_max_, scan_angle_inc_, scan_range_min_, scan_range_max_;
   int occupied_threshold_;

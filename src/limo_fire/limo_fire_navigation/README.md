@@ -56,7 +56,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 | 지도에 없는 장애물 | 장애물 지도엔 안 넣음(라이다가 봄), 갱신 지도는 남아 있음 | 초음파가 지도보다 가까이 잰 곳을 **갱신 지도**(`smoke_mode/map`)에 더해 가상 스캔에 넣고(`sonar_obstacles.*`), 원뿔 안 빈 곳은 지움. 나와도 남음(아래) |
 | 추정 자세 `smoke_mode/pose` | — | 자세 + 이동·회전에 비례해 커지는 불확실성 |
 | 상태 `smoke_mode/status` (`limo_fire_msgs/SmokeStatus`) | 꺼짐·더한 칸 수 | 켜짐·위치 방식·벽 맞추기 쉼과 까닭·더한 칸 수·진입 전 자세 검사 결과(`entry_uncertain`·`entry_note`) (바뀔 때 + 1 Hz, transient local) |
-| 진입 전 자세 검사 `smoke_mode/entry_check` | 1 Hz: 라이다가 저장 지도와 맞는지 (아래) | 들어가는 순간 한 번 |
+| 진입 전 자세 검사 `smoke_mode/entry_check` (`debug:=true` 일 때만 냄) | 1 Hz: 라이다가 저장 지도와 맞는지 (아래) | 들어가는 순간 한 번 |
 
 - 연기 속 위치 방식 `smoke_localization`(`config/smoke_mode.yaml`, 기본 `wall` — 2026-11-23 `hold` 에서 바꿈) — `wall` · `hold`. 연기 모드가 꺼져 있을 때만 바꿀 수 있다: `ros2 param set /smoke_mode smoke_localization hold`.
 - `wall`(초음파 벽 맞추기, `include/limo_fire_navigation/sonar_wall.hpp`, 값은 `config/smoke_mode.yaml` `wall.*`):
@@ -66,7 +66,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
   - 추정 불확실성을 같이 든다: 움직인 만큼 커지고(`q_xy`·`q_yaw`) 맞출 때마다 줄어든다. 이것이 사전이라 지도와 조금 다른 물체가
     같은 쪽으로 계속 당겨도 추정이 끝없이 밀려가지 않는다. 한 번에 0.1 m · 0.05 rad 넘게 고치지 않는다.
   - 찾은 고침의 30 %(`blend`)씩 옮긴다 — 한 번에 다 옮기면 경로가 옆으로 튀어 좁은 곳에서 멈칫했다(benchmarks 결과 11).
-  - 맞추기마다 `smoke_mode/wall_fix`(`std_msgs/Float64MultiArray`: 쓴 메아리 · 모은 메아리 · 고치기 전·후 잔차 · dx · dy · dyaw · 고쳤나 · 정보 · 사전 σ · 쉬는 중)를 낸다.
+  - 맞추기마다 `smoke_mode/wall_fix`(`std_msgs/Float64MultiArray`: 쓴 메아리 · 모은 메아리 · 고치기 전·후 잔차 · dx · dy · dyaw · 고쳤나 · 정보 · 사전 σ · 쉬는 중)를 낸다 — `debug:=true` 일 때만(받는 노드 없는 기록용, 기본 꺼짐. `real`·`sim.launch.xml smoke_debug:=true`).
 - **벽 맞추기 쉼** (`include/limo_fire_navigation/wall_health.hpp`, 값은 `wall.health.*`, 모두 잠정): 이상하면 고치기를 쉬고 바퀴 + IMU 만으로(= `hold`) 가다가 괜찮아지면 다시 고친다.
   위치를 완전히 잃었을 때 지도 전체에서 다시 찾지는 않는다(그건 연기 모드를 나와 AMCL 이 한다).
   - 끊김: 초음파 토픽이 1 s 넘게 하나도 안 오면 바로 쉰다. 메아리 없음(+inf)은 온 것이다 — 빈 곳은 이상이 아니다.
@@ -88,7 +88,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
   - 들어갈 때: 지금 검사가 통과면 그대로(시작 σ = max(`wall.init`, AMCL σ)). 떨어지면 10 s(`good_max_age`) 안에 통과한 자세로 되돌려 시작(연기가 먼저 껴 라이다가 흐려진 경우 — 그 뒤 움직임은 바퀴 + IMU 가 이어 줌).
     그것도 없으면 **거부하지 않고** 그대로 들어가되 시작 σ 를 0.3 m · 0.15 rad 로 키우고 `smoke_mode/status` `entry_uncertain`·WARN 로그로 알린다(2026-11-25 사용자 결정). 사람이 `2D Pose Estimate` 로 고치면 풀린다.
   - 같이 지도가 둘레 3 m 안에서 거의 비어 있으면(채워진 칸 < 0.35, `map_radius`·`min_known_fraction`) "지도가 거의 비어 있음" 을 붙여 알린다 — 지도 만들기를 켜자마자 들어가면 그렇게 된다(2026-11-25 실물).
-  - 결과 한 줄은 `/smoke_mode/set` 답에도 붙는다. `smoke_mode/entry_check`(`std_msgs/Float64MultiArray`: 지도 안 끝점 · 맞는 점 · 비율 · rms · σxy · σyaw · 통과 · 까닭 번호 · 진입 순간)는 녹화돼 기준값을 정하는 데 쓴다.
+  - 결과 한 줄은 `/smoke_mode/set` 답에도 붙는다. `smoke_mode/entry_check`(`std_msgs/Float64MultiArray`: 지도 안 끝점 · 맞는 점 · 비율 · rms · σxy · σyaw · 통과 · 까닭 번호 · 진입 순간)는 녹화해 기준값을 정하는 데 쓴다 — `debug:=true` 일 때만 냄(검사 자체는 늘 돈다).
   - 지도 만들기 중(handover)엔 얼린 지도가 들어갈 때 오므로 들어가는 순간 검사만 하고, Cartographer 자세는 σ 0 이라 라이다 맞춤만 본다.
 - 초음파는 Nav2 초음파 층(`range_layer`)을 쓰지 않는다 — 원뿔을 호로 찍어 상자 옆 통로를 막았다(2026-11-20). 장애물은 위 갱신 지도로만 들어간다.
 - `map → odom` 은 이 노드 하나만 낸다. 그래서 AMCL 은 `tf_broadcast: false` 다(`nav2_params.yaml`).
