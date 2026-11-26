@@ -88,6 +88,8 @@ class SmokeSlamHandover : public rclcpp::Node {
     resume_explorer_ = declare_parameter<bool>("explorer.resume", true);
     nav_action_ = declare_parameter<std::string>("nav_action", "/navigate_to_pose");
     patrol_topic_ = declare_parameter<std::string>("mission_patrol_topic", "/mission/patrol_active");
+    // ~/state · ~/status(받는 노드 없이 녹화용 — 같은 글이 로그에도 남음)는 debug:=true 일 때만 만든다
+    debug_ = declare_parameter<bool>("debug", false);
     if (pose_rate_ <= 0.0 || odom_tf_tolerance_ < 0.0 || pose_stale_s_ <= 0.0 || map_settle_s_ < 0.0 || step_timeout_s_ <= 0.0 ||
         resume_timeout_s_ <= 0.0 || carto_dir_.empty() || carto_basename_.empty() ||
         save_free_ <= 0.0 || save_occ_ <= save_free_ || save_occ_ >= 1.0)
@@ -99,8 +101,10 @@ class SmokeSlamHandover : public rclcpp::Node {
     const auto latched = rclcpp::QoS(1).transient_local().reliable();
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("~/slam_pose", 10);
     frozen_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("~/map", latched);
-    status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
-    state_pub_ = create_publisher<std_msgs::msg::String>("~/state", latched);
+    if (debug_) {
+      status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
+      state_pub_ = create_publisher<std_msgs::msg::String>("~/state", latched);
+    }
 
     tracked_sub_ = create_subscription<geometry_msgs::msg::PoseStamped>(
         "tracked_pose", 10, [this](geometry_msgs::msg::PoseStamped::ConstSharedPtr m) { on_tracked(*m); });
@@ -165,15 +169,19 @@ class SmokeSlamHandover : public rclcpp::Node {
 
   void set_phase(Phase p, const std::string& why) {
     phase_ = p;
-    std_msgs::msg::String s;
-    s.data = phase_name(p);
-    state_pub_->publish(s);
+    if (state_pub_) {
+      std_msgs::msg::String s;
+      s.data = phase_name(p);
+      state_pub_->publish(s);
+    }
     say(why);
   }
   void say(const std::string& why) {
-    std_msgs::msg::String s;
-    s.data = why;
-    status_pub_->publish(s);
+    if (status_pub_) {
+      std_msgs::msg::String s;
+      s.data = why;
+      status_pub_->publish(s);
+    }
     RCLCPP_INFO(get_logger(), "%s", why.c_str());
   }
 
@@ -673,7 +681,8 @@ class SmokeSlamHandover : public rclcpp::Node {
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr frozen_pub_;
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, state_pub_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, state_pub_;   // debug:=true 일 때만
+  bool debug_ = false;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tracked_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_, smoke_map_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr explore_state_sub_;

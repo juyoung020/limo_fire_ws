@@ -173,7 +173,7 @@ smoke_mode ── map→odom (늘 하나) ──→      + 파일 slam_<시각>.
   `navigation.launch.xml localization:=false` 와 짝이다(`sim`·`real.launch.xml` 이 맞춰 줌). `mapping.launch.xml` 만 따로 띄우면 기본 `true` 로 예전처럼 Cartographer 가 TF 를 낸다.
 - **팀원 코드는 그대로**: `smoke_mode` 의 `amcl_pose` · `map` 을 launch remap 으로 handover 토픽에 잇고, `smoke_mode/set` 을 `smoke_mode/set_direct` 로 옮겨 handover 가 입구가 된다.
   저장 지도(`localization:=true`)는 remap 이 제자리라 바뀐 것이 없다. `map_saver` 는 이제 두 모드 다 뜬다.
-- 설정: `config/smoke_slam_handover.yaml` (넘기는 주기·시각 차 상한·단계 시간 끝·탐사 멈춤/이어 감). 상태: `/smoke_slam_handover/state`(`slam` `entering` `smoke` `leaving`) · `~/status`.
+- 설정: `config/smoke_slam_handover.yaml` (넘기는 주기·시각 차 상한·단계 시간 끝·탐사 멈춤/이어 감). 상태: `/smoke_slam_handover/state`(`slam` `entering` `smoke` `leaving`) · `~/status` — `debug:=true`(`real`·`sim.launch.xml smoke_debug:=true`) 일 때만 냄, 같은 글은 로그에 늘 남음.
 - 얼린 지도 파일: `<smoke_map_dir>/slam_<날짜_시각>.pbstream`·`.yaml`·`.pgm` (기본 `~/limo_fire_maps`). 저장 지도로 다시 띄우려면 `map:=<그 yaml>`.
 
 ### 한계 (지도 만들기 중 연기 모드)

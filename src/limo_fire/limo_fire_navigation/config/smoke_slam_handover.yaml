@@ -2,6 +2,8 @@
 # navigation.launch.xml localization:=false(지도 만들기) 일 때만 뜬다. 켜기·끄기는 저장 지도 때와 같은 서비스: /smoke_mode/set
 smoke_slam_handover:
   ros__parameters:
+    # true: 받는 노드 없는 녹화용 토픽 ~/state(단계) · ~/status(상태 글)도 냄 (real · sim.launch.xml smoke_debug:=true). 같은 글은 로그에 늘 남음
+    debug: false
     map_frame: map
     odom_frame: odom
     base_frame: base_link

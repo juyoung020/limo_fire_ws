@@ -35,7 +35,7 @@
   <arg name="aim_drive_verified" default="false" description="/limo_status.motion_mode 0·2(차동·메카넘)를 확인했을 때만 true — 아니면 조준 노드가 움직임을 거절"/>
   <arg name="camera_pitch" default="0.1250" description="깊이 카메라 숙임 (rad, robot.launch.xml 과 같은 기본값). depth_obstacles 바닥 점검이 0.5° 넘게 다르다고 하면 그 값으로"/>
   <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
-  <arg name="smoke_debug" default="false" description="true: 연기 모드 기록용 토픽(/smoke_mode/wall_fix · entry_check — 받는 노드 없음, 녹화·분석용)도 냄. 연기 모드 시험 녹화 때 켬"/>
+  <arg name="smoke_debug" default="false" description="true: 연기 모드 기록용 토픽(/smoke_mode/wall_fix · entry_check, /smoke_slam_handover/state · status — 받는 노드 없음, 녹화·분석용)도 냄. 연기 모드 시험 녹화 때 켬"/>
   <arg name="nav_action" default="/navigate_to_pose"
        description="순찰(임무 BT 순찰 · click_patrol) 주행 액션: /navigate_to_pose = Nav2 (기본) · /explore/navigate_to_pose = 탐사 스택 (A* + 지역 계획기 + 깊이 층 + 초음파 — limo_fire_explore README 주행 목표 서버). 불 대응·연기 구역 훑기는 늘 Nav2"/>
 
