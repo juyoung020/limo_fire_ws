@@ -39,8 +39,9 @@ ros2 launch limo_fire_bringup record.launch.xml name:=MMDD_상황 [depth:=false]
 | `1126_1406_mapping` | 11-26 | 같은 방, `slam:=true` 리모컨 한 바퀴로 지도 `lab_1126` 만듦 | 287 s | 같은 묶음 · Cartographer `/map` — 릴리스 `bags-1126-loc` | 지도 `lab_1126` 바탕 |
 | `1126_1412_localization` | 11-26 | 같은 방, 지도 `lab_1126` + AMCL, 서 있음 203 s → 빠른 한 바퀴 32 m · 0.66 m/s, 배터리 11.1 → 11.0 V | 367 s | 같은 묶음 + 화면 녹화 — 릴리스 `bags-1126-loc` | localization 확인(끝 오차 0.18 m · 1.7°), 주행 중 맞는 비율 낮은 구간 분석 |
 | `1126_1421_localization_slow` | 11-26 | 같은 방, 천천히 한 바퀴 28 m · 0.27 m/s. 시작 자세를 출발 뒤 넣어 앞 절반 약 1.5 m 어긋났다 AMCL 이 회복, 배터리 10.9 V | 149 s | 같은 묶음 + 화면 녹화 — 릴리스 `bags-1126-loc` | AMCL 회복 사례, 끝 오차 0.11 m · 0.5° |
+| `1126_1839_smoke_demo` | 11-26 | 같은 방, 발표(11-30) 연기 모드 데모. `real.launch.xml slam:=true perception:=false aim:=false smoke_debug:=true` 로 지도 만들다 뷰어에서 연기 모드 켬(18:39:47) → Nav2 목표 주행 → 끔(18:40:57), 배터리 11.2 → 11.1 V. 연기 속 70 s · 20.4 m · 21.3 rad, 진입 검사 라이다 99 %, 벽 맞추기 97 번 중 58 번 고침, 쉼 0 번, 지도에 더한 칸 26, 복귀 직후 라이다–지도 맞음 81~85 % | 117 s | `recorder.yaml` 토픽 묶음(debug 켬: `/smoke_mode/wall_fix`·`entry_check`) + 화면 녹화 mp4 + 스마트폰 영상 + 연기 모드 로그 — 릴리스 `bags-1126-smoke-demo` | 발표 데모 영상(왼쪽 화면 · 오른쪽 폰), 실물 wall 주행 분석 |
 
-지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도), 릴리스 `bags-1126-loc` 의 `map_lab_1126` (`1126_1406_mapping` 의 Cartographer 지도).
+지도: `~/limo_bags/maps/map_1026_1902` (`mapping_1026_1900` 의 Cartographer 지도), 릴리스 `bags-1116` 의 `map_1116` (`lab_1116` 대시보드 지도 · `lab_1116b` = `1116_smoke_map` 의 Cartographer 지도), 릴리스 `bags-1126-loc` 의 `map_lab_1126` (`1126_1406_mapping` 의 Cartographer 지도), 릴리스 `bags-1126-smoke-demo` 의 `map_slam_20261126_183947` (`1126_1839_smoke_demo` 에서 연기 모드 켤 때 얼린 Cartographer 지도).
 
 ## 더 담을 것
 
