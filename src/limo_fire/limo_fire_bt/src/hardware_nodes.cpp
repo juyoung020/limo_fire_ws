@@ -194,14 +194,14 @@ private:
   std::unique_ptr<SetBoolCall> speaker_;
 };
 
-// 레이더 사람 추적 (잠정: geometry_msgs/PoseArray, 사람 하나 = 자세 하나). 멈출 때까지 RUNNING, 끊기면 FAILURE
+// 레이더 사람 추적 (esp32_bridge /radar/targets: geometry_msgs/PoseArray, 표적 하나 = 자세 하나, 빈 칸은 빠짐). 멈출 때까지 RUNNING, 끊기면 FAILURE
 class TrackPeopleRadar : public RosAction
 {
 public:
   using RosAction::RosAction;
   static PortsList providedPorts()
   {
-    return {InputPort<std::string>("radar_topic", "/radar/people", "잠정"), OutputPort<int>("people")};
+    return {InputPort<std::string>("radar_topic", "/radar/targets", "geometry_msgs/PoseArray (esp32_bridge)"), OutputPort<int>("people")};
   }
   NodeStatus onStart() override {return onRunning();}
   NodeStatus onRunning() override

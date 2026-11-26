@@ -32,7 +32,7 @@
     /joint_states              sensor_msgs/JointState  노즐 서보 (CLAUDE.md 규칙)
     /pump/set                  std_srvs/SetBool        펌프 (CLAUDE.md 규칙)
     /thermal/image_raw         잠정, 열화상
-    /radar/people              잠정, 레이더 사람 추적
+    /radar/targets             geometry_msgs/PoseArray  레이더 표적 (esp32_bridge, 사람 = 움직이는 표적, 11 Hz)
 -->
 <root BTCPP_format="4" main_tree_to_execute="MainTree">
 
@@ -371,8 +371,8 @@
             <PlayEvacuationGuidance _onFailure="fail_reason:='SPEAKER_FAULT'"/>
             <Fallback name="TrackPeople">
               <Sequence>
-                <IsTopicAlive topic="/radar/people" min_hz="5" window_s="1.0"/>
-                <TrackPeopleRadar radar_topic="/radar/people" people="{detected_people}"/>
+                <IsTopicAlive topic="/radar/targets" min_hz="5" window_s="1.0"/>
+                <TrackPeopleRadar radar_topic="/radar/targets" people="{detected_people}"/>
               </Sequence>
               <TrackPeopleCamera detections_topic="/perception/detections" objects_topic="/perception/objects"
                                  min_score="0.5" people="{detected_people}"/>
@@ -641,7 +641,7 @@
     </Action>
     <Action ID="TrackPeopleRadar">
       <output_port name="people" type="int"/>
-      <input_port name="radar_topic" type="std::string" default="/radar/people">잠정</input_port>
+      <input_port name="radar_topic" type="std::string" default="/radar/targets">geometry_msgs/PoseArray (esp32_bridge)</input_port>
     </Action>
     <Action ID="WaitForLifecycleActive">
       <input_port name="poll_s" type="double" default="1.000000"/>
