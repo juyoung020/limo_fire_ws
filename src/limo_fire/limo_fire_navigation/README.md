@@ -156,6 +156,13 @@ ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
 - 녹화 중 지도 초기화가 있었으면 `--map-before <초>` 로 그 직전 지도. `--map-file <yaml>` 은 저장 지도를 대신 쓴다(좌표가 달라도 지도 전체를 훑어 맞춤 — 실험실처럼 비슷한 곳이 많으면 틀리게 맞출 수 있음).
 - 녹화의 map → odom(연기 모드 녹화면 그때 연기 모드 추정)이 정답과 얼마나 달랐는지도 10 s 마다 낸다. 라이다 빔이 적은 곳(유효 빔 100 개 남짓)도 정답에 쓴다. Humble 녹화를 Jazzy 에서도 읽는다(초음파 메시지를 직접 풂).
 - 맞추기와 확인은 다른 녹화로(작업 규칙). 초음파가 전부 메아리 없음인 녹화(2026-11-25 녹화 다섯 개)는 쓸 수 없다.
+- `--sonar-map <앞이름> [--sonar-fov 30,15,10,6,3] [--sonar-pose truth|ekf] [--sonar-window a,b]`: 초음파만으로 점유 격자 지도를 그려(`sonar_map.hpp`, Moravec & Elfes 1985 꼴)
+  라이다 지도 위에 겹친 그림 `<앞이름>_fovNN.png`(빨강(반투명) = 초음파 "있음", 옅은 파랑(반투명) = 원뿔 안 "비었음", 초록 = 로봇 길, 회색 = 라이다 지도)과 수치(있음 칸 중 라이다 벽 0.10 m 안 비율 ·
+  초음파가 닿은 라이다 벽 중 찾은 비율)를 원뿔 폭마다 낸다. 녹화의 잰 거리는 그대로 두고 "몇 도 원뿔로 볼지" 만 바꾸는 것 — 실제 원뿔 폭은 따로 재야 한다.
+  `truth` 는 라이다 정답 자세, `ekf` 는 구간 첫 정답 + 바퀴 · IMU 만(로봇 혼자 그린 지도).
+  같이 쓰는 옵션: `--sonar-max m`(먼 메아리 자름) · `--sonar-sensor front_left` · `--sonar-crop m`(로봇 둘레를 잘라 원뿔 폭들을 한 장에) · `--sonar-frames 폴더`(0.25 s 마다 지도 → 카메라와 나란히 영상) ·
+  `--sonar-rcd m`(RCD 가운데 점) · `--sonar-lines`(Hough 벽 선) · `--sonar-calib`(센서별 장착 방향 · 거리 치우침) · `--spin-lidar`(라이다 · IMU · 스캔끼리 회전량, 정확히 360° 시각) · `--spin-rcd m`.
+- 제자리에서 정확히 한 바퀴: `ros2 run limo_fire_navigation spin_exact` — IMU 로 세다가 한 바퀴 가까이에서 라이다 첫 스캔과 바로 맞춰 멈춤(`scan_rotation.hpp`), 라이다를 못 믿으면 IMU × 0.9932. 리모컨 오토여야 돎.
 
 ## 지도 만들기 중 연기 모드
 

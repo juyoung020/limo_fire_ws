@@ -16,10 +16,13 @@
 // 제자리 한 바퀴 시작 자세 찾기 시험 (--spin, --spin-window 시작,끝 [s, 녹화 처음부터]): 녹화에서 제자리 회전 구간(바퀴 + IMU)을 찾아
 //   그 구간 메아리로 노드와 같은 spin_localize 를 돌린다. 시작 자세는 정답(라이다)을 정해 둔 만큼 틀어 놓고, 찾은 자세를 정답과 견준다.
 //   --spin-global: 같은 시험을 지도 전체 찾기(spin_localize_global — 사전 없이)로. 방 반대편 · 뒤돌아선 사전 넷을 더 본다.
+// 초음파만으로 지도 그리기 (--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf] [--sonar-window a,b]): 원뿔 폭마다 점유 격자를
+//   라이다 지도에 겹친 그림(앞이름_fovNN.png)과 "있음 칸이 라이다 벽에 맞는 비율 · 초음파가 닿은 라이다 벽을 찾은 비율" (sonar_map.hpp).
 #include <algorithm>
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <fstream>
@@ -42,6 +45,9 @@
 #include <yaml-cpp/yaml.h>
 
 #include "limo_fire_navigation/entry_check.hpp"
+#include "limo_fire_navigation/sonar_map.hpp"
+#include "limo_fire_navigation/sonar_lines.hpp"
+#include "limo_fire_navigation/scan_rotation.hpp"
 #include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/spin_localize.hpp"
 #include "limo_fire_navigation/wall_tracker.hpp"
@@ -89,6 +95,64 @@ struct Series {
   }
 };
 
+
+// RGB 그림을 PNG 로 (압축 없는 deflate 블록 — 외부 라이브러리 없이 어디서나 열림). 실패하면 false
+inline bool write_png(const std::string& path, int w, int h, const std::vector<uint8_t>& rgb) {
+  std::vector<uint32_t> crc_table(256);
+  for (uint32_t n = 0; n < 256; ++n) {
+    uint32_t c = n;
+    for (int k = 0; k < 8; ++k) c = (c & 1) ? 0xEDB88320u ^ (c >> 1) : c >> 1;
+    crc_table[n] = c;
+  }
+  const auto be32 = [](std::vector<uint8_t>& v, uint32_t x) {
+    for (int s = 24; s >= 0; s -= 8) v.push_back(static_cast<uint8_t>(x >> s));
+  };
+  std::vector<uint8_t> out = {0x89, 'P', 'N', 'G', '\r', '\n', 0x1A, '\n'};
+  const auto chunk = [&](const char* type, const std::vector<uint8_t>& data) {
+    be32(out, static_cast<uint32_t>(data.size()));
+    const size_t start = out.size();
+    out.insert(out.end(), type, type + 4);
+    out.insert(out.end(), data.begin(), data.end());
+    uint32_t c = 0xFFFFFFFFu;
+    for (size_t i = start; i < out.size(); ++i) c = crc_table[(c ^ out[i]) & 0xFF] ^ (c >> 8);
+    be32(out, c ^ 0xFFFFFFFFu);
+  };
+  std::vector<uint8_t> ihdr;
+  be32(ihdr, static_cast<uint32_t>(w));
+  be32(ihdr, static_cast<uint32_t>(h));
+  ihdr.insert(ihdr.end(), {8, 2, 0, 0, 0});   // 8 비트 RGB
+  chunk("IHDR", ihdr);
+  std::vector<uint8_t> raw;   // 줄마다 거르개 0 + RGB
+  raw.reserve(static_cast<size_t>(h) * (w * 3 + 1));
+  for (int y = 0; y < h; ++y) {
+    raw.push_back(0);
+    raw.insert(raw.end(), rgb.begin() + static_cast<size_t>(y) * w * 3, rgb.begin() + static_cast<size_t>(y + 1) * w * 3);
+  }
+  std::vector<uint8_t> z = {0x78, 0x01};
+  uint32_t a = 1, b = 0;
+  for (uint8_t v : raw) {
+    a = (a + v) % 65521;
+    b = (b + a) % 65521;
+  }
+  for (size_t i = 0; i < raw.size() || raw.empty(); i += 65535) {
+    const size_t n = std::min<size_t>(65535, raw.size() - i);
+    z.push_back(i + n >= raw.size() ? 1 : 0);
+    z.push_back(static_cast<uint8_t>(n & 0xFF));
+    z.push_back(static_cast<uint8_t>(n >> 8));
+    z.push_back(static_cast<uint8_t>(~n & 0xFF));
+    z.push_back(static_cast<uint8_t>((~n >> 8) & 0xFF));
+    z.insert(z.end(), raw.begin() + i, raw.begin() + i + n);
+    if (raw.empty()) break;
+  }
+  be32(z, (b << 16) | a);
+  chunk("IDAT", z);
+  chunk("IEND", {});
+  FILE* f = std::fopen(path.c_str(), "wb");
+  if (!f) return false;
+  const bool ok = std::fwrite(out.data(), 1, out.size(), f) == out.size();
+  std::fclose(f);
+  return ok;
+}
 struct RangeMsg {
   double t;
   std::string frame;
@@ -339,6 +403,24 @@ int main(int argc, char** argv) {
   bool entry_align = false;
   bool spin = false;                                // 제자리 회전 구간을 찾아 시작 자세 찾기 시험
   bool spin_global = false;                         // --spin-global: 지도 전체 찾기(spin_localize_global) — 사전 없이
+  std::string sonar_map_out;                        // --sonar-map 앞이름: 초음파만으로 그린 지도 그림(원뿔 폭마다 하나)
+  std::vector<double> sonar_fovs;                   // --sonar-fov 15,10,6,3 (°) — 비면 녹화에 적힌 원뿔 폭 하나
+  std::string sonar_pose = "truth";                 // --sonar-pose truth(라이다 정답 자세) | ekf(구간 첫 정답 + 바퀴 · IMU 만)
+  std::optional<std::pair<double, double>> sonar_window;   // --sonar-window a,b (s, 녹화 처음부터)
+  std::string sonar_sensor;                         // --sonar-sensor 글: 센서 프레임 이름에 이 글이 든 초음파만 (예 front_left)
+  double sonar_max = 0.0;                           // --sonar-max m: 이보다 먼 메아리는 안 씀 (0 = wall.echo_max_ratio 만)
+  bool sonar_fuse = false;                          // --sonar-fuse: 두 초음파가 둘 다 0.10 m 안에 "있음" 으로 본 칸만 남긴 그림도 (서로 확인)
+  bool sonar_calib = false;                         // --sonar-calib: 센서마다 장착 방향 · 자리를 훑어 라이다 정답 자세에서 메아리가 지도와 가장 잘 맞는 값 (TF 확인)
+  double sonar_crop = 0.0;                          // --sonar-crop m: 로봇 길 가운데 둘레 ± 이만큼만 잘라 원뿔 폭들을 한 장(앞이름_grid.png)에 나란히 (왼→오른, 위→아래 = --sonar-fov 순서)
+  double sonar_truth_gap = 15.0;                    // --sonar-truth-gap s: 이보다 먼 라이다 정답은 안 이어 씀 (작게 하면 정답이 있는 순간 메아리만 — 채점이 엄격)
+  double sonar_dt = 0.0;                            // --sonar-dt s: 메아리 자세를 EKF 의 이만큼 뒤 값으로 (spin_localize.stamp_offset 과 같은 뜻 — EKF 가 센서보다 늦음)
+  bool spin_lidar = false;                          // --spin-lidar: --sonar-window 동안 라이다(정답)로 잰 회전량과 바퀴 + IMU(EKF) 회전량을 견주고, 라이다로 정확히 360° 가 되는 시각을 냄
+  double sonar_rcd = 0.0;                           // --sonar-rcd m: 같은 센서의 이어진 메아리가 이만큼 안으로 같은 거리면 한 무리(RCD, Leonard 1991)로 보고 가운데 방향 한 점만 그림
+  std::string sonar_frames;                         // --sonar-frames 폴더: 0.25 s 마다 쌓이는 초음파 지도를 frame_NNNN.png 로 (--sonar-crop 크기, 첫 원뿔 폭만) + times.txt (녹화 시각 ns) — 카메라와 나란히 영상 만들기용
+  double sonar_norm = 0.0;                          // --sonar-norm N: 메아리 하나의 "있음" 을 호 칸 수로 나눔 (sonar_map.hpp arc_norm, 0 = 안 나눔)
+  double sonar_free_deg = 0.0;                      // --sonar-free-deg 도: "비었음" 을 원뿔 가운데 ± 이만큼만 칠함 (0 = 원뿔 전체)
+  bool sonar_lines = false;                         // --sonar-lines: 호들의 공통 접선(벽 선)을 Hough 로 찾아 그림에 파랑 선으로 (sonar_lines.hpp)
+  double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
@@ -361,6 +443,31 @@ int main(int argc, char** argv) {
     else if (k == "--entry-align") entry_align = true;
     else if (k == "--spin") spin = true;
     else if (k == "--spin-global") spin = spin_global = true;
+    else if (k == "--sonar-map" && i + 1 < argc) sonar_map_out = argv[++i];
+    else if (k == "--sonar-pose" && i + 1 < argc) sonar_pose = argv[++i];
+    else if (k == "--sonar-sensor" && i + 1 < argc) sonar_sensor = argv[++i];
+    else if (k == "--sonar-max" && i + 1 < argc) sonar_max = std::stod(argv[++i]);
+    else if (k == "--sonar-fuse") sonar_fuse = true;
+    else if (k == "--sonar-calib") sonar_calib = true;
+    else if (k == "--sonar-crop" && i + 1 < argc) sonar_crop = std::stod(argv[++i]);
+    else if (k == "--sonar-truth-gap" && i + 1 < argc) sonar_truth_gap = std::stod(argv[++i]);
+    else if (k == "--sonar-dt" && i + 1 < argc) sonar_dt = std::stod(argv[++i]);
+    else if (k == "--spin-lidar") spin_lidar = true;
+    else if (k == "--sonar-rcd" && i + 1 < argc) sonar_rcd = std::stod(argv[++i]);
+    else if (k == "--sonar-frames" && i + 1 < argc) sonar_frames = argv[++i];
+    else if (k == "--sonar-norm" && i + 1 < argc) sonar_norm = std::stod(argv[++i]);
+    else if (k == "--sonar-free-deg" && i + 1 < argc) sonar_free_deg = std::stod(argv[++i]);
+    else if (k == "--sonar-lines") sonar_lines = true;
+    else if (k == "--spin-rcd" && i + 1 < argc) spin_rcd = std::stod(argv[++i]);
+    else if (k == "--sonar-fov" && i + 1 < argc) {
+      std::stringstream ss(argv[++i]);
+      for (std::string x; std::getline(ss, x, ',');) sonar_fovs.push_back(std::stod(x));
+    } else if (k == "--sonar-window" && i + 1 < argc) {
+      const std::string s = argv[++i];
+      const auto c = s.find(',');
+      if (c == std::string::npos) return 2;
+      sonar_window = std::make_pair(std::stod(s.substr(0, c)), std::stod(s.substr(c + 1)));
+    }
     else if (k == "--spin-window" && i + 1 < argc) {
       const std::string s = argv[++i];
       const auto c = s.find(',');
@@ -373,10 +480,10 @@ int main(int argc, char** argv) {
     else if (bag.empty()) bag = k;
     else return 2;
   }
-  if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu")) {
+  if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu") || (sonar_pose != "truth" && sonar_pose != "ekf")) {
     std::fprintf(stderr, "smoke_replay <녹화> [--params smoke_mode.yaml] [--set k=v] [--entries 10] [--duration 60] "
                          "[--echo-csv f] [--trace f] [--truth-csv f] [--odom-source ekf|wheel_imu] [--sweep] [--map-before s] "
-                         "[--entry-align] [--map-file yaml] [--spin] [--spin-global] [--spin-window a,b]\n");
+                         "[--entry-align] [--map-file yaml] [--spin] [--spin-global] [--spin-window a,b] [--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf] [--sonar-window a,b] [--sonar-sensor front_left] [--sonar-max 1.8] [--sonar-fuse]] [--sonar-calib]\n");
     return 2;
   }
   Cfg cfg;
@@ -691,6 +798,560 @@ int main(int argc, char** argv) {
   for (const auto& [f, p] : sensor_base)
     std::printf("장착 %s: (%.3f, %.3f) %.1f°\n", f.c_str(), p.x, p.y, p.yaw * 180 / M_PI);
 
+  // ---- 초음파만으로 지도 그리기 (--sonar-map) ----
+  // 원뿔 폭(--sonar-fov, 녹화의 잰 거리는 그대로 두고 "몇 도 원뿔로 볼지" 만 바꿈)마다 sonar_map.hpp 로 점유 격자를 그려
+  // 라이다 지도 위에 겹친 그림(PNG)과 수치를 낸다. 자세: truth = 가장 가까운 라이다 정답 map → odom ∘ 그 시각 EKF
+  // (돌 땐 라이다 맞춤이 자주 빠져 가까운 정답을 이어 씀), ekf = 구간 첫 정답 map → odom 을 끝까지 그대로(바퀴 + IMU 만 — 로봇 혼자 그린 지도)
+  if (!sonar_map_out.empty() || sonar_calib || spin_lidar) {
+    const double w0 = sonar_window ? t_begin + sonar_window->first : t_begin;
+    const double w1 = sonar_window ? t_begin + sonar_window->second : t_end;
+    const auto nearest_mo = [&](double t) -> std::optional<Pose2> {
+      if (truth_mo.t.empty()) return std::nullopt;
+      const size_t i = std::lower_bound(truth_mo.t.begin(), truth_mo.t.end(), t) - truth_mo.t.begin();
+      size_t best = i < truth_mo.t.size() ? i : truth_mo.t.size() - 1;
+      if (i > 0 && (i >= truth_mo.t.size() || t - truth_mo.t[i - 1] < truth_mo.t[i] - t)) best = i - 1;
+      if (std::fabs(truth_mo.t[best] - t) > sonar_truth_gap) return std::nullopt;   // 기본 15 s: 제자리로 돌 땐 라이다 맞춤이 10 s 넘게 빠짐 (1127_1904) — 그동안 odom 은 거의 안 밀림
+      return truth_mo.p[best];
+    };
+    const std::optional<Pose2> mo_fixed = nearest_mo(w0);
+    const auto map_base = [&](double t) -> std::optional<Pose2> {
+      const auto ob = ekf.at(t + sonar_dt, 0.1);
+      const auto mo = sonar_pose == "ekf" ? mo_fixed : nearest_mo(t);
+      if (!ob || !mo) return std::nullopt;
+      return compose(*mo, *ob);
+    };
+    std::vector<double> fovs;
+    for (double d : sonar_fovs) fovs.push_back(d * M_PI / 180);
+    if (fovs.empty()) fovs.push_back(-1.0);   // 녹화에 적힌 값
+    // 라이다 벽 칸까지 거리 (맞음 판정)
+    const int W = g.width, H = g.height;
+    std::vector<char> lidar_wall(static_cast<size_t>(W) * H);
+    for (size_t i = 0; i < lidar_wall.size(); ++i) lidar_wall[i] = g.data[i] >= g.occupied_threshold;
+    std::printf("초음파 지도 (%s 자세, %.1f ~ %.1f s, 잘 맞음 = 라이다 벽 0.10 m 안):\n", sonar_pose.c_str(), w0 - t_begin, w1 - t_begin);
+    {
+      // 잰 거리 분포 (0.5 m 칸, 메아리 없음 = 최대 거리 근처 포함) — 먼 쪽이 최대 거리 근처에 몰려 있으면 헛메아리를 의심
+      int bins[10] = {0}, none = 0, total = 0;
+      for (const auto& r : ranges) {
+        if (r.t < w0 || r.t > w1 || !std::isfinite(r.r) || r.r <= r.rmin) {
+          if (r.t >= w0 && r.t <= w1) ++none, ++total;
+          continue;
+        }
+        ++total;
+        if (r.r >= cfg.echo_max_ratio * r.rmax) ++none;
+        else ++bins[std::min(9, static_cast<int>(r.r / 0.5))];
+      }
+      std::printf("  잰 거리 (모두 %d 번):", total);
+      for (int b = 0; b < 8; ++b) std::printf(" %.1f~%.1f m %d ·", 0.5 * b, 0.5 * b + 0.5, bins[b]);
+      std::printf(" 메아리 없음(최대 거리 근처 · inf) %d\n", none);
+    }
+    std::vector<std::vector<uint8_t>> tiles;   // --sonar-crop: 원뿔 폭마다 자른 그림
+    int tile_px = 0;
+    for (double fov_set : (sonar_map_out.empty() ? std::vector<double>{} : fovs)) {
+      SonarMap sm = sonar_map_like(g);
+      const SonarMapParams sp = [&] {
+        SonarMapParams q;
+        q.arc_norm = sonar_norm;
+        q.free_half = sonar_free_deg * M_PI / 180;
+        return q;
+      }();
+      std::map<std::string, SonarMap> per;   // --sonar-fuse: 센서마다 따로
+      struct RcdEcho {
+        std::string frame;
+        double t;
+        Pose2 ms;
+        double r;
+      };
+      std::vector<RcdEcho> rcd_in;   // --sonar-rcd: 무리 짓기 전 메아리 (시각 순)
+      std::vector<SonarEcho2> line_in;   // --sonar-lines: 벽 선 찾기에 쓸 메아리
+      int rcd_groups = 0, rcd_single = 0;
+      double fov_used = 0.0;
+      double next_ft = w0;   // --sonar-frames 다음 장 시각
+      int frame_no = 0;
+      std::vector<RcdEcho> recent;   // --sonar-frames: 방금 메아리 (노랑)
+      std::vector<std::pair<double, double>> path;
+      for (const auto& r : ranges) {
+        // --sonar-frames: 0.25 s 마다 지금까지 쌓인 지도를 로봇 둘레로 잘라 저장 (첫 원뿔 폭만). 로봇 = 초록, 바라보는 방향 = 초록 선, 방금 0.5 s 메아리 = 노랑
+        while (!sonar_frames.empty() && fov_set == fovs.front() && r.t >= next_ft && next_ft <= w1) {
+          const auto mb0 = map_base(w0);
+          const auto mbt = map_base(next_ft);
+          if (mb0) {
+            const double res = g.resolution, half = sonar_crop > 0 ? sonar_crop : 2.0;
+            const int S2 = 4, n = static_cast<int>(2 * half / res);
+            std::vector<uint8_t> im(static_cast<size_t>(n * S2) * n * S2 * 3, 205);
+            const auto put = [&](int cx, int cy, uint8_t r8, uint8_t g8, uint8_t b8) {
+              if (cx < 0 || cy < 0 || cx >= n || cy >= n) return;
+              for (int dy = 0; dy < S2; ++dy)
+                for (int dx = 0; dx < S2; ++dx) {
+                  const size_t k = ((static_cast<size_t>(n - 1 - cy) * S2 + dy) * n * S2 + static_cast<size_t>(cx) * S2 + dx) * 3;
+                  im[k] = r8;
+                  im[k + 1] = g8;
+                  im[k + 2] = b8;
+                }
+            };
+            for (int cy = 0; cy < n; ++cy)
+              for (int cx = 0; cx < n; ++cx) {
+                const double x = mb0->x - half + (cx + 0.5) * res, y = mb0->y - half + (cy + 0.5) * res;
+                const long i = sonar_map_cell(sm, x, y);
+                if (i < 0) continue;
+                const int v = g.data[static_cast<size_t>(i)];
+                int br = 255, bg = 255, bb = 255;
+                if (lidar_wall[static_cast<size_t>(i)]) br = bg = bb = 70;
+                else if (v < 0) br = bg = bb = 205;
+                const float lo = sm.lo[static_cast<size_t>(i)];
+                double a = 0;
+                int r8 = br, g8 = bg, b8 = bb;
+                if (lo >= 1.0f) a = 0.40, r8 = 230, g8 = 20, b8 = 20;
+                else if (lo <= -1.0f) a = 0.18, r8 = 120, g8 = 170, b8 = 255;
+                if (lidar_wall[static_cast<size_t>(i)]) {   // 라이다 벽은 늘 위에
+                  const bool o = lo >= 1.0f;
+                  put(cx, cy, o ? 150 : 60, o ? 30 : 60, o ? 30 : 60);
+                  continue;
+                }
+                put(cx, cy, static_cast<uint8_t>(br + a * (r8 - br)), static_cast<uint8_t>(bg + a * (g8 - bg)), static_cast<uint8_t>(bb + a * (b8 - bb)));
+              }
+            const auto to_c = [&](double x, double y, int& cx, int& cy) {
+              cx = static_cast<int>(std::floor((x - (mb0->x - half)) / res));
+              cy = static_cast<int>(std::floor((y - (mb0->y - half)) / res));
+            };
+            // RCD 모드: 지금까지 모인 메아리로 무리를 지어 무리마다 빨강 점(반사점) + 파랑 짧은 선(그 방향에 수직인 벽, 0.2 m)
+            if (sonar_rcd > 0.0) {
+              std::map<std::string, std::vector<const RcdEcho*>> by;
+              for (const auto& e : rcd_in)
+                if (e.t <= next_ft) by[e.frame].push_back(&e);
+              for (auto& [fr, v] : by) {
+                size_t i = 0;
+                while (i < v.size()) {
+                  size_t j = i + 1;
+                  double sum = v[i]->r;
+                  while (j < v.size() && v[j]->t - v[j - 1]->t < 0.3 && std::fabs(v[j]->r - sum / (j - i)) <= sonar_rcd) sum += v[j++]->r;
+                  if (j - i >= 2) {
+                    const RcdEcho& m = *v[(i + j - 1) / 2];
+                    const double rr = sum / (j - i), px0 = m.ms.x + rr * std::cos(m.ms.yaw), py0 = m.ms.y + rr * std::sin(m.ms.yaw);
+                    const double tx = -std::sin(m.ms.yaw), ty = std::cos(m.ms.yaw);
+                    for (double s = -0.10; s <= 0.10; s += res * 0.5) {
+                      int cx, cy;
+                      to_c(px0 + s * tx, py0 + s * ty, cx, cy);
+                      put(cx, cy, 20, 70, 230);
+                    }
+                    int cx, cy;
+                    to_c(px0, py0, cx, cy);
+                    for (int dy = -1; dy <= 1; ++dy)
+                      for (int dx = -1; dx <= 1; ++dx) put(cx + dx, cy + dy, 230, 20, 20);
+                  }
+                  i = j;
+                }
+              }
+            }
+            for (const auto& e : recent)
+              if (next_ft - e.t <= 0.5)
+                for (double s = 0; s <= e.r; s += res * 0.5) {
+                  int cx, cy;
+                  to_c(e.ms.x + s * std::cos(e.ms.yaw), e.ms.y + s * std::sin(e.ms.yaw), cx, cy);
+                  put(cx, cy, 240, 200, 0);
+                }
+            if (mbt) {
+              for (double s = 0; s <= 0.4; s += res * 0.5) {
+                int cx, cy;
+                to_c(mbt->x + s * std::cos(mbt->yaw), mbt->y + s * std::sin(mbt->yaw), cx, cy);
+                put(cx, cy, 0, 150, 0);
+              }
+              int cx, cy;
+              to_c(mbt->x, mbt->y, cx, cy);
+              for (int dy = -1; dy <= 1; ++dy)
+                for (int dx = -1; dx <= 1; ++dx) put(cx + dx, cy + dy, 0, 150, 0);
+            }
+            char fn[512];
+            std::snprintf(fn, sizeof(fn), "%s/frame_%04d.png", sonar_frames.c_str(), frame_no++);
+            write_png(fn, n * S2, n * S2, im);
+            if (FILE* tf = std::fopen((sonar_frames + "/times.txt").c_str(), frame_no == 1 ? "w" : "a")) {
+              std::fprintf(tf, "%lld\n", static_cast<long long>(next_ft * 1e9));
+              std::fclose(tf);
+            }
+          }
+          next_ft += 0.25;
+        }
+        if (!sonar_sensor.empty() && r.frame.find(sonar_sensor) == std::string::npos) continue;
+        if (sonar_max > 0.0 && r.r > sonar_max) continue;
+        if (r.t < w0 || r.t > w1 || !std::isfinite(r.r) || r.r <= r.rmin || r.r >= cfg.echo_max_ratio * r.rmax) continue;
+        const auto it = sensor_base.find(r.frame);
+        const auto mb = map_base(r.t);
+        if (it == sensor_base.end() || !mb) continue;
+        const Pose2 ms = compose(*mb, it->second);
+        fov_used = fov_set >= 0 ? fov_set : r.fov;
+        if (sonar_lines) line_in.push_back({ms.x, ms.y, ms.yaw, r.r, fov_used});
+        if (!sonar_frames.empty()) {
+          recent.push_back({r.frame, r.t, ms, r.r});
+          if (recent.size() > 40) recent.erase(recent.begin());
+        }
+        if (sonar_rcd > 0.0) {
+          // RCD 모드: 빈 곳만 칠하고(호는 0) 있음은 아래에서 무리 가운데 점으로
+          SonarMapParams fp = sp;
+          fp.l_occ = 0.0;
+          sonar_map_add(sm, ms.x, ms.y, ms.yaw, r.r, fov_used, fp);
+          rcd_in.push_back({r.frame, r.t, ms, r.r});
+        } else {
+          sonar_map_add(sm, ms.x, ms.y, ms.yaw, r.r, fov_used, sp);
+        }
+        if (sonar_fuse) {
+          auto pit = per.find(r.frame);
+          if (pit == per.end()) pit = per.emplace(r.frame, sonar_map_like(g)).first;
+          sonar_map_add(pit->second, ms.x, ms.y, ms.yaw, r.r, fov_used, sp);
+        }
+        if (path.empty() || std::hypot(mb->x - path.back().first, mb->y - path.back().second) > 0.02) path.emplace_back(mb->x, mb->y);
+      }
+      // RCD (Leonard 1991): 같은 센서에서 이어진(0.3 s 안) 메아리가 sonar_rcd 안으로 같은 거리면 한 무리 — 넓은 원뿔이 같은 반사점을 여러 방향에서 본 것.
+      // 반사점은 무리의 가운데 방향에 있다(평면은 수직 발, 모서리 · 끝은 그 점). 무리마다 가운데 메아리 방향 · 거리 중앙값에 한 점, 혼자인 메아리는 버림
+      if (sonar_rcd > 0.0) {
+        SonarMapParams op = sp;
+        op.l_occ = 1.2;
+        op.l_free = 0.0;
+        std::map<std::string, std::vector<const RcdEcho*>> by;
+        for (const auto& e : rcd_in) by[e.frame].push_back(&e);
+        for (auto& [fr, v] : by) {
+          size_t i = 0;
+          while (i < v.size()) {
+            size_t j = i + 1;
+            double sum = v[i]->r;
+            while (j < v.size() && v[j]->t - v[j - 1]->t < 0.3 && std::fabs(v[j]->r - sum / (j - i)) <= sonar_rcd) sum += v[j++]->r;
+            if (j - i >= 2) {
+              std::vector<double> rs;
+              for (size_t k = i; k < j; ++k) rs.push_back(v[k]->r);
+              std::nth_element(rs.begin(), rs.begin() + rs.size() / 2, rs.end());
+              const RcdEcho& m = *v[(i + j - 1) / 2];
+              sonar_map_add(sm, m.ms.x, m.ms.y, m.ms.yaw, rs[rs.size() / 2], 0.0, op);
+              ++rcd_groups;
+            } else {
+              ++rcd_single;
+            }
+            i = j;
+          }
+        }
+        std::printf("  RCD: 메아리 %zu 개 → 무리 %d 개(점 하나씩) · 혼자라 버림 %d\n", rcd_in.size(), rcd_groups, rcd_single);
+      }
+      // 수치: 있음 칸(로그 승산 ≥ 1, p ≥ 0.73) 중 라이다 벽 0.10 m 안 비율 · 초음파가 닿은 둘레(0.15 m)의 라이다 벽 중 있음 칸이 0.10 m 안에 있는 비율
+      std::vector<char> occ(static_cast<size_t>(W) * H), seen(static_cast<size_t>(W) * H);
+      int n_occ = 0;
+      for (size_t i = 0; i < occ.size(); ++i) {
+        occ[i] = sm.lo[i] >= 1.0f;
+        seen[i] = sm.stamp[i] >= 0;
+        n_occ += occ[i];
+      }
+      // 서로 확인: 센서마다 "있음" 칸에서 0.10 m 안이어야 남김 (한 센서만 본 것 — 바닥 · 헛메아리 · 원뿔 끝 — 을 뺌)
+      if (sonar_fuse && per.size() >= 2) {
+        for (const auto& [frame, m] : per) {
+          std::vector<char> o(occ.size());
+          for (size_t i = 0; i < o.size(); ++i) o[i] = m.lo[i] >= 1.0f;
+          const auto d = detail::chamfer(o, W, H, g.resolution);
+          for (size_t i = 0; i < occ.size(); ++i)
+            if (d[i] > 0.10) occ[i] = 0;
+        }
+        n_occ = 0;
+        for (char c : occ) n_occ += c;
+      }
+      const auto d_wall = detail::chamfer(lidar_wall, W, H, g.resolution);
+      const auto d_occ = detail::chamfer(occ, W, H, g.resolution);
+      const auto d_seen = detail::chamfer(seen, W, H, g.resolution);
+      int n_prec = 0, n_wall_seen = 0, n_recall = 0;
+      for (size_t i = 0; i < occ.size(); ++i) {
+        if (occ[i] && d_wall[i] <= 0.10) ++n_prec;
+        if (lidar_wall[i] && d_seen[i] <= 0.15) {
+          ++n_wall_seen;
+          if (d_occ[i] <= 0.10) ++n_recall;
+        }
+      }
+      // 그림: 라이다 지도(빈 칸 흰색 · 모름 회색 · 벽 짙은 회색) 위에 초음파 있음 = 빨강, 초음파 비었음 = 옅은 파랑, 로봇 길 = 초록. 3 배 키움, 위가 +y
+      const int S = 3;
+      std::vector<uint8_t> img(static_cast<size_t>(W) * H * S * S * 3);
+      const auto px = [&](int x, int y, uint8_t r8, uint8_t g8, uint8_t b8) {
+        for (int dy = 0; dy < S; ++dy)
+          for (int dx = 0; dx < S; ++dx) {
+            const size_t k = ((static_cast<size_t>(H - 1 - y) * S + dy) * W * S + static_cast<size_t>(x) * S + dx) * 3;
+            img[k] = r8;
+            img[k + 1] = g8;
+            img[k + 2] = b8;
+          }
+      };
+      for (int y = 0; y < H; ++y)
+        for (int x = 0; x < W; ++x) {
+          const size_t i = static_cast<size_t>(y) * W + x;
+          const int v = g.data[i];
+          // 바탕(라이다 지도) 위에 초음파를 반투명으로 겹친다 — 밑의 라이다 벽이 비쳐 보이게 (있음 빨강 55 %, 비었음 파랑 30 %)
+          int br = 255, bg = 255, bb = 255;
+          if (lidar_wall[i]) br = bg = bb = 70;
+          else if (v < 0) br = bg = bb = 205;
+          const auto mix = [&](int r8, int g8, int b8, double a) {
+            px(x, y, static_cast<uint8_t>(br + a * (r8 - br)), static_cast<uint8_t>(bg + a * (g8 - bg)), static_cast<uint8_t>(bb + a * (b8 - bb)));
+          };
+          // 라이다 벽은 늘 위에(짙은 회색), 초음파와 겹치면 짙은 빨강 — 벽이 가려지지 않게
+          if (lidar_wall[i]) px(x, y, occ[i] ? 150 : 60, occ[i] ? 30 : 60, occ[i] ? 30 : 60);
+          else if (occ[i]) mix(230, 20, 20, 0.40);
+          else if (sm.lo[i] <= -1.0f) mix(120, 170, 255, 0.18);
+          else px(x, y, br, bg, bb);
+        }
+      // --sonar-lines: 호들의 공통 접선(벽 선)을 찾아 파랑 굵은 선으로. 선마다 라이다 지도 벽까지 평균 거리(선 위 2 cm 마다)도 냄
+      if (sonar_lines && !line_in.empty()) {
+        const auto o = map_base(w0);
+        const double ox = o ? o->x : line_in.front().sx, oy = o ? o->y : line_in.front().sy;
+        const auto lines = sonar_hough_lines(line_in, ox, oy, SonarLineParams{});
+        std::printf("  벽 선 %zu 개 (메아리 %zu 개):\n", lines.size(), line_in.size());
+        for (const auto& l : lines) {
+          const double len = std::hypot(l.x1 - l.x0, l.y1 - l.y0);
+          double sum = 0;
+          int n = 0, near = 0;
+          for (double s = 0; s <= len; s += 0.02, ++n) {
+            const double x = l.x0 + (l.x1 - l.x0) * s / std::max(len, 1e-9), y = l.y0 + (l.y1 - l.y0) * s / std::max(len, 1e-9);
+            const double d = std::fabs(dist_truth.at(x, y));
+            sum += d;
+            near += d <= 0.10;
+          }
+          std::printf("    법선 %+6.1f° · 거리 %.2f m · 길이 %.2f m · 표 %d · 접점 %d | 라이다 벽까지 평균 %.3f m · 0.10 m 안 %.0f %%\n",
+                      l.phi * 180 / M_PI, l.rho, len, l.votes, l.support, n ? sum / n : 0.0, n ? 100.0 * near / n : 0.0);
+          const double steps = std::max(1.0, len / (g.resolution * 0.3));
+          for (int k = 0; k <= steps; ++k) {
+            const double x = l.x0 + (l.x1 - l.x0) * k / steps, y = l.y0 + (l.y1 - l.y0) * k / steps;
+            const long i = sonar_map_cell(sm, x, y);
+            if (i < 0) continue;
+            const int cx = static_cast<int>(i % W), cy = static_cast<int>(i / W);
+            for (int dy = -1; dy <= 1; ++dy)
+              for (int dx = -1; dx <= 1; ++dx)
+                if (std::abs(dx) + std::abs(dy) <= 1 && cx + dx >= 0 && cy + dy >= 0 && cx + dx < W && cy + dy < H) px(cx + dx, cy + dy, 20, 70, 230);
+          }
+        }
+      }
+      for (const auto& [x, y] : path) {
+        const long i = sonar_map_cell(sm, x, y);
+        if (i >= 0) px(static_cast<int>(i % W), static_cast<int>(i / W), 0, 160, 0);
+      }
+      char name[512];
+      std::snprintf(name, sizeof(name), "%s%s%s%s_fov%02.0f.png", sonar_map_out.c_str(), sonar_sensor.empty() ? "" : "_", sonar_sensor.c_str(),
+                    sonar_fuse && per.size() >= 2 ? "_fuse" : (sonar_rcd > 0.0 ? "_rcd" : ""), fov_used * 180 / M_PI);
+      if (!write_png(name, W * S, H * S, img)) std::fprintf(stderr, "그림을 못 씀: %s\n", name);
+      if (sonar_crop > 0.0 && !path.empty()) {
+        double cxm = 0, cym = 0;
+        for (const auto& [x, y] : path) cxm += x / path.size(), cym += y / path.size();
+        const long ci = sonar_map_cell(sm, cxm, cym);
+        if (ci >= 0) {
+          const int half = static_cast<int>(sonar_crop / g.resolution) * S;
+          tile_px = 2 * half;
+          const int px0 = static_cast<int>(ci % W) * S + S / 2 - half, py0 = (H - 1 - static_cast<int>(ci / W)) * S + S / 2 - half;
+          std::vector<uint8_t> t(static_cast<size_t>(tile_px) * tile_px * 3, 205);
+          for (int y = 0; y < tile_px; ++y)
+            for (int x = 0; x < tile_px; ++x) {
+              const int sx = px0 + x, sy = py0 + y;
+              if (sx < 0 || sy < 0 || sx >= W * S || sy >= H * S) continue;
+              for (int c = 0; c < 3; ++c) t[(static_cast<size_t>(y) * tile_px + x) * 3 + c] = img[(static_cast<size_t>(sy) * W * S + sx) * 3 + c];
+            }
+          tiles.push_back(std::move(t));
+        }
+      }
+      std::printf("  원뿔 %4.1f°: 메아리 %d 개 · 있음 칸 %d · 그중 라이다 벽 0.10 m 안 %.0f %% · 초음파가 닿은 라이다 벽 %d 칸 중 찾음 %.0f %% → %s\n",
+                  fov_used * 180 / M_PI, sm.echoes, n_occ, n_occ ? 100.0 * n_prec / n_occ : 0.0, n_wall_seen,
+                  n_wall_seen ? 100.0 * n_recall / n_wall_seen : 0.0, name);
+    }
+    if (!tiles.empty()) {
+      const int n = static_cast<int>(tiles.size()), cols = std::min(3, n), rows = (n + cols - 1) / cols, gap = 8;
+      const int GW = cols * tile_px + (cols + 1) * gap, GH = rows * tile_px + (rows + 1) * gap;
+      std::vector<uint8_t> grid(static_cast<size_t>(GW) * GH * 3, 40);
+      for (int k = 0; k < n; ++k) {
+        const int ox = gap + (k % cols) * (tile_px + gap), oy = gap + (k / cols) * (tile_px + gap);
+        for (int y = 0; y < tile_px; ++y)
+          std::copy_n(tiles[k].begin() + static_cast<size_t>(y) * tile_px * 3, tile_px * 3,
+                      grid.begin() + (static_cast<size_t>(oy + y) * GW + ox) * 3);
+      }
+      const std::string gname = sonar_map_out + (sonar_sensor.empty() ? "" : "_" + sonar_sensor) + "_grid.png";
+      if (write_png(gname, GW, GH, grid)) std::printf("  한 장에 나란히 (왼→오른, 위→아래 = 원뿔 폭 순서): %s\n", gname.c_str());
+    }
+    // ---- 라이다로 회전량 확인 (--spin-lidar): 정답(라이다 맞춤)이 있는 장마다 지도 방향을 이어 붙여(펼침) 처음부터 얼마나 돌았나, 같은 시각 EKF 와 견줌
+    if (spin_lidar) {
+      double lid0 = NAN, lid_prev = 0, lid_acc = 0, ekf_acc = 0, ekf_prev = NAN, t360 = NAN;
+      int n = 0;
+      double t_prev = NAN;
+      std::printf("라이다로 회전량 확인 (%.1f ~ %.1f s):\n  시각 s | 라이다 ° | EKF ° | 차 ° | 지도 방향 ° (라이다, +x = 0, 반시계 +)\n", w0 - t_begin, w1 - t_begin);
+      double next_print = w0;
+      for (size_t i = 0; i < truth_mo.t.size(); ++i) {
+        const double t = truth_mo.t[i];
+        if (t < w0 || t > w1) continue;
+        const auto ob = ekf.at(t, 0.1);
+        if (!ob) continue;
+        const double ly = compose(truth_mo.p[i], *ob).yaw, ey = ob->yaw;
+        if (std::isnan(lid0)) {
+          lid0 = ly;
+          lid_prev = ly;
+          ekf_prev = ey;
+          t_prev = t;
+          continue;
+        }
+        if (t - t_prev > 2.0) std::printf("  (라이다 정답 %.1f s 빔 — 그사이 회전은 이어 붙인 값이 틀릴 수 있음)\n", t - t_prev);
+        lid_acc += std::remainder(ly - lid_prev, 2 * M_PI);
+        ekf_acc += std::remainder(ey - ekf_prev, 2 * M_PI);
+        lid_prev = ly;
+        ekf_prev = ey;
+        t_prev = t;
+        ++n;
+        if (std::isnan(t360) && std::fabs(lid_acc) >= 2 * M_PI) t360 = t;
+        if (t >= next_print) {
+          std::printf("  %6.1f | %7.1f | %6.1f | %+5.1f | %+6.1f\n", t - t_begin, lid_acc * 180 / M_PI, ekf_acc * 180 / M_PI, (ekf_acc - lid_acc) * 180 / M_PI,
+                      std::remainder(ly, 2 * M_PI) * 180 / M_PI);
+          next_print = t + 1.0;
+        }
+      }
+      std::printf("  끝: 라이다 %.1f° · EKF %.1f° (차 %+.1f° = %.2f %%) · 정답 장 %d\n", lid_acc * 180 / M_PI, ekf_acc * 180 / M_PI,
+                  (ekf_acc - lid_acc) * 180 / M_PI, lid_acc != 0 ? 100 * (ekf_acc - lid_acc) / lid_acc : 0.0, n);
+      if (!std::isnan(t360)) std::printf("  라이다로 정확히 360° 된 시각: %.1f s → --sonar-window %.1f,%.1f\n", t360 - t_begin, w0 - t_begin, t360 - t_begin);
+      // 스캔끼리 회전 (scan_rotation.hpp — spin_exact 노드와 같은 함수): 지도 없이 이웃 두 장을 맞춰 이어 더함. IMU 증가분을 예상값으로, 못 믿는 장은 IMU 로
+      {
+        const ScanRotParams sp2;
+        std::vector<float> prev;
+        double t_prev2 = NAN, acc_scan = 0, acc_imu = 0, t360s = NAN;
+        int n_ok = 0, n_bad = 0;
+        for (const auto& s : scans) {
+          if (s.t < w0 || s.t > w1) continue;
+          auto cur = scan_bins(s.r, s.amin, s.inc, sp2, laser_tf->getOrigin().x(), laser_tf->getOrigin().y(), flat(*laser_tf).yaw);
+          if (!prev.empty()) {
+            const auto a = ekf.at(t_prev2, 0.1), b = ekf.at(s.t, 0.1);
+            const double g = a && b ? std::remainder(b->yaw - a->yaw, 2 * M_PI) : 0.0;
+            const ScanRotResult rr = scan_rotation(prev, cur, g, sp2);
+            acc_imu += g;
+            if (rr.ok) acc_scan += rr.dtheta, ++n_ok;
+            else acc_scan += g, ++n_bad;
+            if (std::isnan(t360s) && std::fabs(acc_scan) >= 2 * M_PI) t360s = s.t;
+          }
+          prev.swap(cur);
+          t_prev2 = s.t;
+        }
+        std::printf("  스캔끼리: %.1f° (IMU %.1f°, 차 %+.1f°) · 맞춘 장 %d · 못 믿어 IMU 로 %d", acc_scan * 180 / M_PI, acc_imu * 180 / M_PI,
+                    (acc_imu - acc_scan) * 180 / M_PI, n_ok, n_bad);
+        if (!std::isnan(t360s)) std::printf(" · 스캔끼리 360° 된 시각 %.1f s", t360s - t_begin);
+        std::printf("\n");
+      }
+      // 한 바퀴 닫기: IMU 가 350° 를 넘으면 지금 스캔을 돌기 시작한 첫 스캔과 바로 맞춰 "360° 까지 남은 각" 을 잰다 — 중간 오차가 안 쌓임.
+      // 남은 각이 0 을 지나는 시각 = 정확히 360°
+      {
+        const ScanRotParams sp3;
+        std::vector<float> first;
+        double t_first = NAN, t_close = NAN, last_res = NAN, last_t = NAN;
+        for (const auto& s : scans) {
+          if (s.t < w0 || s.t > w1) continue;
+          auto cur = scan_bins(s.r, s.amin, s.inc, sp3, laser_tf->getOrigin().x(), laser_tf->getOrigin().y(), flat(*laser_tf).yaw);
+          if (first.empty()) {
+            first = cur;
+            t_first = s.t;
+            continue;
+          }
+          const auto a = ekf.at(t_first, 0.1), b = ekf.at(s.t, 0.1);
+          if (!a || !b) continue;
+          double imu = 0;   // 처음부터 IMU 로 돈 양 (펼침)
+          {
+            double prev = a->yaw;
+            for (double tt = t_first; tt <= s.t; tt += 0.02) {
+              const auto q = ekf.at(std::min(tt, s.t), 0.1);
+              if (!q) continue;
+              imu += std::remainder(q->yaw - prev, 2 * M_PI);
+              prev = q->yaw;
+            }
+          }
+          if (imu < 2 * M_PI - 10 * M_PI / 180) continue;
+          const ScanRotResult rr = scan_rotation(first, cur, imu - 2 * M_PI, sp3);   // 첫 스캔에서 지금까지 회전 − 360°
+          if (!rr.ok) continue;
+          if (std::isnan(t_close) && !std::isnan(last_res) && last_res < 0 && rr.dtheta >= 0)
+            t_close = last_t + (s.t - last_t) * (-last_res) / (rr.dtheta - last_res);
+          if (std::isnan(t_close) && std::isnan(last_res) && rr.dtheta >= 0) t_close = s.t;
+          last_res = rr.dtheta;
+          last_t = s.t;
+        }
+        if (!std::isnan(t_close)) std::printf("  한 바퀴 닫기(첫 스캔과 바로 맞춤): 360° 된 시각 %.2f s\n", t_close - t_begin);
+        else std::printf("  한 바퀴 닫기: 못 찾음\n");
+      }
+    }
+    // ---- 장착 확인 (--sonar-calib): 센서마다 방향(yaw) · 앞뒤 · 좌우를 바꿔 가며, 라이다 정답 자세에서 메아리가 "지도로 보여야 할 거리" 와
+    // 얼마나 맞는지 잰다. 가까운 메아리(--sonar-max, 없으면 1.8 m — 원뿔 아래 끝이 바닥에 닿기 전)만. 높이 · 숙임(pitch)은 평면 지도로는 못 잰다.
+    // 맞음 = |잰 − 보여야 할 거리| ≤ 0.10 m 비율, 오차 = 0.25 m 안 메아리의 |차| 중앙값. 지금 TF(URDF CAD 값)와 가장 좋은 값을 나란히.
+    if (sonar_calib) {
+      const double rmax_use = sonar_max > 0.0 ? sonar_max : 1.8;
+      std::printf("초음파 장착 확인 (메아리 %.1f m 안, 원뿔 %d 광선):\n", rmax_use, cfg.tp.wp.rays);
+      for (const auto& [frame, mount] : sensor_base) {
+        if (!sonar_sensor.empty() && frame.find(sonar_sensor) == std::string::npos) continue;
+        struct E {
+          Pose2 mb;
+          double r, fov;
+        };
+        std::vector<E> es;
+        for (const auto& r : ranges) {
+          if (r.frame != frame || r.t < w0 || r.t > w1 || !std::isfinite(r.r) || r.r <= r.rmin || r.r > rmax_use) continue;
+          if (const auto mb = map_base(r.t)) es.push_back({*mb, r.r, r.fov});
+        }
+        const auto score = [&](double dyaw, double dx, double dy, double& ok, double& med) {
+          std::vector<double> err;
+          int n = 0, good = 0;
+          Pose2 sb = mount;
+          sb.x += dx;
+          sb.y += dy;
+          sb.yaw += dyaw;
+          for (const auto& e : es) {
+            const Pose2 ms = compose(e.mb, sb);
+            const double rexp = expected_range(g, ms.x, ms.y, ms.yaw, e.fov, cfg.tp.wp.rays, 4.0);
+            ++n;
+            if (!std::isfinite(rexp)) continue;
+            const double d = std::fabs(e.r - rexp);
+            if (d <= 0.10) ++good;
+            if (d <= 0.25) err.push_back(d);
+          }
+          ok = n ? static_cast<double>(good) / n : 0.0;
+          med = 0.0;
+          if (!err.empty()) {
+            std::nth_element(err.begin(), err.begin() + err.size() / 2, err.end());
+            med = err[err.size() / 2];
+          }
+        };
+        double ok0, med0;
+        score(0, 0, 0, ok0, med0);
+        // 거리 치우침: 지금 TF 에서 |잰 − 보여야 할| ≤ 0.25 m 인 메아리로 잰 = a · 보여야 할 + b (최소 제곱) 와 부호 차 중앙값
+        {
+          std::vector<double> sd;
+          double sx = 0, sy = 0, sxx = 0, sxy = 0;
+          for (const auto& e : es) {
+            const Pose2 ms = compose(e.mb, mount);
+            const double rexp = expected_range(g, ms.x, ms.y, ms.yaw, e.fov, cfg.tp.wp.rays, 4.0);
+            if (!std::isfinite(rexp) || std::fabs(e.r - rexp) > 0.25) continue;
+            sd.push_back(e.r - rexp);
+            sx += rexp, sy += e.r, sxx += rexp * rexp, sxy += rexp * e.r;
+          }
+          const double n = sd.size();
+          if (n >= 10) {
+            const double a = (n * sxy - sx * sy) / (n * sxx - sx * sx), b = (sy - a * sx) / n;
+            std::nth_element(sd.begin(), sd.begin() + sd.size() / 2, sd.end());
+            std::printf("  %s: 거리 치우침 (지금 TF, 맞는 메아리 %zu 개) 잰 − 보여야 할 중앙 %+.3f m · 잰 = %.3f × 보여야 할 %+.3f m\n", frame.c_str(),
+                        sd.size(), sd[sd.size() / 2], a, b);
+          }
+        }
+        double best_ok = -1, best_med = 0, by = 0, bx = 0, bly = 0;
+        for (int a = -15; a <= 15; ++a)
+          for (int ix = -4; ix <= 4; ix += 2)
+            for (int iy = -4; iy <= 4; iy += 2) {
+              double ok, med;
+              score(a * M_PI / 180, ix * 0.01, iy * 0.01, ok, med);
+              if (ok > best_ok + 1e-9 || (std::fabs(ok - best_ok) < 1e-9 && med < best_med)) {
+                best_ok = ok;
+                best_med = med;
+                by = a;
+                bx = ix * 0.01;
+                bly = iy * 0.01;
+              }
+            }
+        std::printf("  %s: 메아리 %zu 개 | 지금 TF (%.3f, %.3f) %+.1f°: 맞음 %.0f %% · 오차 중앙 %.3f m | 가장 좋음 %+d° · 앞 %+.2f · 왼 %+.2f m: 맞음 %.0f %% · 오차 %.3f m\n",
+                    frame.c_str(), es.size(), mount.x, mount.y, mount.yaw * 180 / M_PI, 100 * ok0, med0, static_cast<int>(by), bx, bly,
+                    100 * best_ok, best_med);
+        std::printf("    방향만 바꿈 (°→맞음 %%):");
+        for (int a = -15; a <= 15; a += 3) {
+          double ok, med;
+          score(a * M_PI / 180, 0, 0, ok, med);
+          std::printf(" %+d→%.0f", a, 100 * ok);
+        }
+        std::printf("\n");
+      }
+    }
+  }
+
   // ---- 제자리 한 바퀴 시작 자세 찾기 시험 (--spin) ----
   // 구간: --spin-window 로 준 것, 없으면 바퀴 + IMU 에서 제자리 회전(|ω| > 0.25 rad/s · 이동 < 0.05 m/s, 0.6 s 안 끊김은 이어 붙임,
   // 180° 넘게)을 찾는다. 구간 시작의 정답 자세를 정해 둔 만큼 틀어 놓고(노드가 받는 "틀린 사전") spin_localize 로 다시 찾는다.
@@ -762,6 +1423,8 @@ int main(int argc, char** argv) {
       struct OdomEcho {
         Pose2 s;
         double r, fov;
+        std::string frame;
+        double t;
       };
       std::vector<OdomEcho> oe;
       for (const auto& r : ranges) {
@@ -769,7 +1432,34 @@ int main(int argc, char** argv) {
         const auto it = sensor_base.find(r.frame);
         const auto ob = ekf.at(r.t + cfg.spin_stamp_offset, 0.1);
         if (it == sensor_base.end() || !ob) continue;
-        oe.push_back({compose(*ob, it->second), r.r, r.fov});
+        oe.push_back({compose(*ob, it->second), r.r, r.fov, r.frame, r.t});
+      }
+      // --spin-rcd: 센서마다 시각 순으로 같은 거리 무리(RCD)를 묶어 가운데 메아리 하나만 (원뿔 폭 0 — 정면으로 본 방향에 반사점). 혼자인 메아리는 버림
+      if (spin_rcd > 0.0) {
+        std::map<std::string, std::vector<const OdomEcho*>> by;
+        for (const auto& e : oe) by[e.frame].push_back(&e);
+        std::vector<OdomEcho> keep;
+        for (auto& [fr, v] : by) {
+          std::sort(v.begin(), v.end(), [](const OdomEcho* a, const OdomEcho* b) { return a->t < b->t; });
+          size_t i = 0;
+          while (i < v.size()) {
+            size_t j = i + 1;
+            double sum = v[i]->r;
+            while (j < v.size() && v[j]->t - v[j - 1]->t < 0.3 && std::fabs(v[j]->r - sum / (j - i)) <= spin_rcd) sum += v[j++]->r;
+            if (j - i >= 2) {
+              std::vector<double> rs;
+              for (size_t k = i; k < j; ++k) rs.push_back(v[k]->r);
+              std::nth_element(rs.begin(), rs.begin() + rs.size() / 2, rs.end());
+              OdomEcho m = *v[(i + j - 1) / 2];
+              m.r = rs[rs.size() / 2];
+              m.fov = 0.0;
+              keep.push_back(m);
+            }
+            i = j;
+          }
+        }
+        std::printf(" · RCD %.2f m: %zu 개 → 가운데 %zu 개", spin_rcd, oe.size(), keep.size());
+        oe.swap(keep);
       }
       std::printf(" · 메아리 %zu 개\n", oe.size());
       for (const auto& d : perturb) {

@@ -44,3 +44,5 @@ smoke/2013_gerardocastro_laser-radar-gp-fusion.pdf	curl	-	https://eprints.qut.ed
 exploration/2018_bircher_rh-nbvp-auro.pdf	browser	0279aa395505b96a51240363c19a22fbdc0687f396f8da761598d51b24d7a593	https://www.research-collection.ethz.ch/handle/20.500.11850/127860
 smoke/2016_fritsche_radar-lidar-fusion-low-visibility.pdf	browser	62c213c6f759374c362025cd7bbad48e3c7ad0e32238593fdb5b110038f57d17	https://doi.org/10.5220/0005960200300036
 smoke/2021_bystrov_radar-smoke.pdf	browser	036ee427b6851e853a4d629e06260c407d7bafc2daa8321f9ba9fc94aaf732db	https://www.mdpi.com/1424-8220/21/2/439
+sonar_lines/2024_somaslam_sparse-range-graph-slam.pdf	curl	ddd2eeecf92872e870ea3e28ef5017b15c817c83b2c6a454beaf7dfc4f76a342	https://arxiv.org/pdf/2409.15736
+sonar_lines/2024_ultrasonic-generative-odometry-mapping.pdf	curl	436262f4cebf6fe8d77465d3cee1277e9ab4e8bb05eced0629b79ee9ce3b4f57	https://arxiv.org/pdf/2412.17343

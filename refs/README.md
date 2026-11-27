@@ -10,6 +10,8 @@
 | `prof_BehaviorTreeROS2_tutorial` | BehaviorTree.CPP ROS 2 유틸·튜토리얼 | `git clone --depth 1 https://github.com/inmo-jang/BehaviorTreeROS2_tutorial.git refs/code/prof_BehaviorTreeROS2_tutorial` |
 | `prof_webots_ros2` | Webots ROS 2 패키지(교수님 포크, TurtleBot3 Nav2 실습) | `git clone --depth 1 https://github.com/inmo-jang/webots_ros2.git refs/code/prof_webots_ros2` |
 | `prof_rl_labs` | 강화학습 수업 실습 자료 | `git clone --depth 1 https://github.com/inmo-jang/rl_labs.git refs/code/prof_rl_labs` |
+| `sparse_gslam` | Zhou 외 IROS 2022 성긴 거리 그래프 SLAM (MIT, c772618) — 선분 추출기 `ls_extractor` | `git clone --depth 1 https://github.com/shiftlab-nanodrone/sparse-gslam.git refs/code/sparse_gslam` |
+| `somaslam` | SoMaSLAM (arXiv 2409.15736, 0d609e7) — 위의 후속 | `git clone --depth 1 https://github.com/ugrm/somaslam.git refs/code/somaslam` |
 
 LIMO Webots 시뮬(`webots_ros2_limo`)은 쓰는 코드라 `src/external/` 에 있다.
 
@@ -30,6 +32,7 @@ PDF 는 git 에 넣지 않는다. `refs/papers/fetch.sh` 가 `sources.tsv` 의 �
 | [`papers/launcher`](papers/launcher/README.md) | 탁구공 발사로 불 모양 표적 맞추기 — 조준·탄도(항력)·탄착 피드백·학습 보정·RL |
 | [`papers/exploration`](papers/exploration/README.md) | 실내 프론티어 탐사 — 고전 프론티어·NBV·계층 플래너·RL 탐사·지표 |
 | [`papers/smoke`](papers/smoke/README.md) | 연기 모드 — 연기 속 센서 실측·라이다 연기 거르기·저시정 융합·초음파 MCL·열화 주입 |
+| [`papers/sonar_lines`](papers/sonar_lines/README.md) | 초음파 호 → 벽 선 — RCD · Hough 공통 접선 · 성긴 거리 SLAM · 연기 속 초음파 SLAM (2026-11-27) |
 
 ## datasheets/
 부품 데이터시트(MLX90640, HLK-LD2450, HC-SR04 …).
