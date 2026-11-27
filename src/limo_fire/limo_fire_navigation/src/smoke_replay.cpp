@@ -13,7 +13,10 @@
 //   2 Hz 로 돌리고, 장마다 추정 map → base 와 정답의 차를 잰다. t0 는 녹화에서 움직이는 구간에 고르게 entries 개.
 // 메아리 분석: 정답 자세로 메아리마다 "지도로 보여야 할 거리"와의 차 — 맞음(|차| ≤ gate) · 짧음(지도에 없는 물체) · 긺 · 지도로는 안 보임.
 //   --sweep: 메아리 시각 밀기 · 장착 방향 · 원뿔 폭을 바꿔 맞음 비율이 어디서 가장 큰지 (실물 장착·시각 확인).
+// 제자리 한 바퀴 시작 자세 찾기 시험 (--spin, --spin-window 시작,끝 [s, 녹화 처음부터]): 녹화에서 제자리 회전 구간(바퀴 + IMU)을 찾아
+//   그 구간 메아리로 노드와 같은 spin_localize 를 돌린다. 시작 자세는 정답(라이다)을 정해 둔 만큼 틀어 놓고, 찾은 자세를 정답과 견준다.
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -38,6 +41,7 @@
 
 #include "limo_fire_navigation/entry_check.hpp"
 #include "limo_fire_navigation/sonar_memory.hpp"
+#include "limo_fire_navigation/spin_localize.hpp"
 #include "limo_fire_navigation/wall_tracker.hpp"
 
 using namespace limo_fire_navigation;
@@ -225,6 +229,8 @@ struct Cfg {
   double init_xy = 0.05, init_yaw = 0.03;
   double truth_min_ratio = 0.7;
   double truth_max_w = 0.3;   // rad/s
+  SpinParams sp;
+  double spin_stamp_offset = 0.09;   // s, 메아리 자세를 odom 의 이만큼 뒤 값으로 (smoke_mode.yaml spin_localize.stamp_offset)
 };
 
 void apply_kv(Cfg& c, const std::string& k, double v) {
@@ -259,7 +265,25 @@ void apply_kv(Cfg& c, const std::string& k, double v) {
   else if (k == "wall.health.jump_window") h.jump_window = v;
   else if (k == "wall.health.max_shift_xy") h.max_shift_xy = v;
   else if (k == "wall.health.max_shift_yaw") h.max_shift_yaw = v;
-  else if (k == "truth_min_ratio") c.truth_min_ratio = v;
+  else if (k == "spin_localize.stamp_offset") c.spin_stamp_offset = v;
+  else if (k == "spin_localize.search_xy") c.sp.search_xy = v;
+  else if (k == "spin_localize.search_yaw") c.sp.search_yaw = v;
+  else if (k == "spin_localize.coarse_xy") c.sp.coarse_xy = v;
+  else if (k == "spin_localize.coarse_yaw") c.sp.coarse_yaw = v;
+  else if (k == "spin_localize.fine_xy") c.sp.fine_xy = v;
+  else if (k == "spin_localize.fine_yaw") c.sp.fine_yaw = v;
+  else if (k == "spin_localize.arc_points") c.sp.arc_points = static_cast<int>(v);
+  else if (k == "spin_localize.gate") c.sp.gate = v;
+  else if (k == "spin_localize.inlier_dist") c.sp.inlier_dist = v;
+  else if (k == "spin_localize.max_echoes") c.sp.max_echoes = static_cast<int>(v);
+  else if (k == "spin_localize.min_echoes") c.sp.min_echoes = static_cast<int>(v);
+  else if (k == "spin_localize.min_turn") c.sp.min_turn = v;
+  else if (k == "spin_localize.min_ratio") c.sp.min_ratio = v;
+  else if (k == "spin_localize.min_inlier") c.sp.min_inlier = v;
+  else if (k == "spin_localize.alt_xy") c.sp.alt_xy = v;
+  else if (k == "spin_localize.alt_yaw") c.sp.alt_yaw = v;
+  else if (k.rfind("spin_localize.", 0) == 0) {   // 노드만 쓰는 값 (회전 속도·시간 등)
+  } else if (k == "truth_min_ratio") c.truth_min_ratio = v;
   else if (k == "truth_max_w") c.truth_max_w = v;
   else std::fprintf(stderr, "모르는 키 (무시): %s\n", k.c_str());
 }
@@ -272,7 +296,8 @@ void load_yaml(Cfg& c, const std::string& path) {
     for (const auto& kv : n) {
       const std::string k = pre.empty() ? kv.first.as<std::string>() : pre + "." + kv.first.as<std::string>();
       if (kv.second.IsMap()) walk(kv.second, k);
-      else if (kv.second.IsScalar() && k.rfind("wall.", 0) == 0 && k != "wall.range_topics") {
+      else if (kv.second.IsScalar() && (k.rfind("wall.", 0) == 0 || k.rfind("spin_localize.", 0) == 0) &&
+               k != "wall.range_topics") {
         const std::string s = kv.second.as<std::string>();
         if (s == "true" || s == "false") apply_kv(c, k, s == "true" ? 1.0 : 0.0);
         else {
@@ -301,7 +326,9 @@ int main(int argc, char** argv) {
   int entries = 10;
   double duration = 60.0;
   bool sweep = false;
-  bool entry_align = false;   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
+  bool entry_align = false;
+  bool spin = false;                                // 제자리 회전 구간을 찾아 시작 자세 찾기 시험
+  std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
   std::vector<std::string> range_topics = {"/ultrasonic/front_left", "/ultrasonic/front_right"};
@@ -321,6 +348,14 @@ int main(int argc, char** argv) {
     else if (k == "--odom-source" && i + 1 < argc) odom_source = argv[++i];
     else if (k == "--sweep") sweep = true;
     else if (k == "--entry-align") entry_align = true;
+    else if (k == "--spin") spin = true;
+    else if (k == "--spin-window" && i + 1 < argc) {
+      const std::string s = argv[++i];
+      const auto c = s.find(',');
+      if (c == std::string::npos) return 2;
+      spin_windows.emplace_back(std::stod(s.substr(0, c)), std::stod(s.substr(c + 1)));
+      spin = true;
+    }
     else if (k == "--map-before" && i + 1 < argc) map_before = std::stod(argv[++i]);
     else if (k == "--map-file" && i + 1 < argc) map_file = argv[++i];
     else if (bag.empty()) bag = k;
@@ -328,7 +363,8 @@ int main(int argc, char** argv) {
   }
   if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu")) {
     std::fprintf(stderr, "smoke_replay <녹화> [--params smoke_mode.yaml] [--set k=v] [--entries 10] [--duration 60] "
-                         "[--echo-csv f] [--trace f] [--truth-csv f] [--odom-source ekf|wheel_imu] [--sweep] [--map-before s]\n");
+                         "[--echo-csv f] [--trace f] [--truth-csv f] [--odom-source ekf|wheel_imu] [--sweep] [--map-before s] "
+                         "[--entry-align] [--map-file yaml] [--spin] [--spin-window a,b]\n");
     return 2;
   }
   Cfg cfg;
@@ -642,6 +678,113 @@ int main(int argc, char** argv) {
     }
   for (const auto& [f, p] : sensor_base)
     std::printf("장착 %s: (%.3f, %.3f) %.1f°\n", f.c_str(), p.x, p.y, p.yaw * 180 / M_PI);
+
+  // ---- 제자리 한 바퀴 시작 자세 찾기 시험 (--spin) ----
+  // 구간: --spin-window 로 준 것, 없으면 바퀴 + IMU 에서 제자리 회전(|ω| > 0.25 rad/s · 이동 < 0.05 m/s, 0.6 s 안 끊김은 이어 붙임,
+  // 180° 넘게)을 찾는다. 구간 시작의 정답 자세를 정해 둔 만큼 틀어 놓고(노드가 받는 "틀린 사전") spin_localize 로 다시 찾는다.
+  if (spin) {
+    std::vector<std::pair<double, double>> wins;
+    for (const auto& [a, b] : spin_windows) wins.emplace_back(t_begin + a, t_begin + b);
+    if (wins.empty()) {
+      double s0 = -1, last = -1;
+      for (size_t i = 1; i < ekf.t.size(); ++i) {
+        const double dt = ekf.t[i] - ekf.t[i - 1];
+        if (dt <= 0 || dt > 0.5) continue;
+        const double w = std::fabs(std::remainder(ekf.p[i].yaw - ekf.p[i - 1].yaw, 2 * M_PI)) / dt;
+        const double v = std::hypot(ekf.p[i].x - ekf.p[i - 1].x, ekf.p[i].y - ekf.p[i - 1].y) / dt;
+        if (w > 0.25 && v < 0.05) {
+          if (s0 < 0 || ekf.t[i] - last > 1.5) {
+            if (s0 >= 0) wins.emplace_back(s0, last);
+            s0 = ekf.t[i - 1];
+          }
+          last = ekf.t[i];
+        }
+      }
+      if (s0 >= 0) wins.emplace_back(s0, last);
+    }
+    // 틀기 (자리 m 동쪽 · 북쪽, 방향 °) — 0 과 노드가 실제로 만난 크기(11-27: 0.3 ~ 1.3 m · 20 ~ 38°)까지
+    const std::vector<std::array<double, 3>> perturb = {{0, 0, 0},       {0.3, 0, 10},     {0, -0.3, -10},  {0.6, 0.3, 20},
+                                                        {-0.5, -0.5, -20}, {1.0, 0, 30},   {0, 1.0, -30},   {-0.8, 0.6, 40},
+                                                        {0.7, -0.9, -40}, {1.2, 0.5, 0},   {0, 0, 40},      {-1.0, -0.8, 15}};
+    std::printf("제자리 한 바퀴 시험 (시각 밀기 %.2f s, 찾는 범위 ±%.1f m · ±%.0f°, 받아들임 2 등/1 등 ≥ %.2f · 맞음 ≥ %.0f %%):\n",
+                cfg.spin_stamp_offset, cfg.sp.search_xy, cfg.sp.search_yaw * 180 / M_PI, cfg.sp.min_ratio,
+                100 * cfg.sp.min_inlier);
+    int n_try = 0, n_acc = 0, n_acc_ok = 0, n_acc_bad = 0, n_ok_rej = 0;
+    for (const auto& [t0, t1] : wins) {
+      double turned = 0.0, moved = 0.0;
+      std::optional<Pose2> prev;
+      for (size_t i = 0; i < ekf.t.size(); ++i) {
+        if (ekf.t[i] < t0 || ekf.t[i] > t1) continue;
+        if (prev) {
+          turned += std::fabs(std::remainder(ekf.p[i].yaw - prev->yaw, 2 * M_PI));
+          moved += std::hypot(ekf.p[i].x - prev->x, ekf.p[i].y - prev->y);
+        }
+        prev = ekf.p[i];
+      }
+      // 시작 정답: 돌 땐 라이다 맞춤이 자주 빠지므로(truth_max_w) 구간 앞뒤 3 s 안 가장 가까운 정답 map → odom 을 쓴다 — 제자리 회전 동안 odom 은 거의 안 밀림
+      std::optional<Pose2> tb;
+      const auto ob0 = ekf.at(t0, 0.1);
+      {
+        double best_dt = 3.0;
+        for (size_t i = 0; i < truth_mo.t.size(); ++i) {
+          const double tt = truth_mo.t[i];
+          const double dt = tt < t0 ? t0 - tt : (tt > t1 ? tt - t1 : 0.0);
+          if (dt <= best_dt && ob0) {
+            best_dt = dt;
+            tb = compose(truth_mo.p[i], *ob0);
+          }
+        }
+      }
+      if (turned < 1.5) continue;   // 90° 도 안 돈 구간은 안 봄
+      std::printf("  구간 %.1f ~ %.1f s: 회전 %.0f° · %.0f°/s · odom 이동 %.2f m", t0 - t_begin, t1 - t_begin, turned * 180 / M_PI,
+                  turned * 180 / M_PI / std::max(0.1, t1 - t0), moved);
+      if (!tb || !ob0) {
+        std::printf(" — 시작 정답 없음, 건너뜀\n");
+        continue;
+      }
+      // odom 좌표 센서 자세 (메아리 시각 + 밀기)
+      struct OdomEcho {
+        Pose2 s;
+        double r, fov;
+      };
+      std::vector<OdomEcho> oe;
+      for (const auto& r : ranges) {
+        if (r.t < t0 || r.t > t1 || !std::isfinite(r.r) || r.r <= r.rmin || r.r >= cfg.echo_max_ratio * r.rmax) continue;
+        const auto it = sensor_base.find(r.frame);
+        const auto ob = ekf.at(r.t + cfg.spin_stamp_offset, 0.1);
+        if (it == sensor_base.end() || !ob) continue;
+        oe.push_back({compose(*ob, it->second), r.r, r.fov});
+      }
+      std::printf(" · 메아리 %zu 개\n", oe.size());
+      for (const auto& d : perturb) {
+        // 틀린 사전: 정답 로봇 자세를 자리 그대로 둘레로 돌리고 옮김 → map → odom
+        const Pose2 wrong{tb->x + d[0], tb->y + d[1], tb->yaw + d[2] * M_PI / 180};
+        const Pose2 mo = compose(wrong, inverse(*ob0));
+        std::vector<SonarHit> hits;
+        hits.reserve(oe.size());
+        for (const auto& e : oe) {
+          const Pose2 m = compose(mo, e.s);
+          hits.push_back({m.x, m.y, m.yaw, e.r, e.fov});
+        }
+        const SpinResult r = spin_localize(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp);
+        const double ex = wrong.x + r.dx - tb->x, ey = wrong.y + r.dy - tb->y;
+        const double eyaw = std::remainder(wrong.yaw + r.dyaw - tb->yaw, 2 * M_PI) * 180 / M_PI;
+        const bool good = std::hypot(ex, ey) <= 0.10 && std::fabs(eyaw) <= 3.0;
+        ++n_try;
+        if (r.accepted) {
+          ++n_acc;
+          (good ? n_acc_ok : n_acc_bad) += 1;
+        } else if (good) {
+          ++n_ok_rej;
+        }
+        std::printf("    틀어서 %.2f m · %+3.0f° → 찾음 %.2f m · %+5.1f° %s | 2 등/1 등 %.2f · 맞음 %.0f %% · %s\n",
+                    std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", r.ratio, 100 * r.inlier,
+                    r.accepted ? "받아들임" : ("안 받아들임: " + r.why).c_str());
+      }
+    }
+    std::printf("  모두 %d 번: 받아들임 %d (그중 정답 0.10 m · 3° 안 %d · 밖 %d) · 맞았는데 안 받아들임 %d\n", n_try, n_acc, n_acc_ok,
+                n_acc_bad, n_ok_rej);
+  }
 
   struct EchoStat {
     int n = 0, ok = 0, short_ = 0, long_ = 0, unseen = 0;

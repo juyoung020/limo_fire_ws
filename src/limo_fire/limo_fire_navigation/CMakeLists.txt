@@ -80,6 +80,8 @@ if(BUILD_TESTING)
   target_include_directories(test_entry_check PRIVATE include)
   ament_add_gtest(test_proc_scan test/test_proc_scan.cpp)
   target_include_directories(test_proc_scan PRIVATE include)
+  ament_add_gtest(test_spin_localize test/test_spin_localize.cpp)
+  target_include_directories(test_spin_localize PRIVATE include)
 endif()
 
 ament_package()
