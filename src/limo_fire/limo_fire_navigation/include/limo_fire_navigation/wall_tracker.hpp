@@ -87,25 +87,8 @@ class WallTracker {
     }
     const Pose2 mb = compose(map_odom, ob);
     const double cx = mb.x, cy = mb.y;
-    // 지난 맞추기 뒤 움직인 만큼 불확실성을 키운다 (칼만 예측). 오차 상태 = 지금 자리 둘레 (dx, dy, dyaw) in map.
-    // 방향 오차 δθ 는 그 뒤 움직인 만큼 자리 오차가 된다: δp += δθ × Δ (Δ = map 에서 본 이동) → P = F P Fᵀ + Q
-    const Pose2 step = compose(inverse(last_ob_), ob);
-    const double c = std::cos(map_odom.yaw), s = std::sin(map_odom.yaw);
-    const double ox = ob.x - last_ob_.x, oy = ob.y - last_ob_.y;
-    const double dmx = c * ox - s * oy, dmy = s * ox + c * oy;
+    const std::array<double, 9> P = predict(ob, map_odom.yaw);
     last_ob_ = ob;
-    const double dist = std::hypot(step.x, step.y);
-    const std::array<double, 9> F = {1, 0, -dmy, 0, 1, dmx, 0, 0, 1};
-    std::array<double, 9> FP{}, P{};
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 3; ++k) FP[3 * i + j] += F[3 * i + k] * cov_[3 * k + j];
-    for (int i = 0; i < 3; ++i)
-      for (int j = 0; j < 3; ++j)
-        for (int k = 0; k < 3; ++k) P[3 * i + j] += FP[3 * i + k] * F[3 * j + k];
-    P[0] += p_.q_xy * dist;
-    P[4] += p_.q_xy * dist;
-    P[8] += p_.q_yaw * std::fabs(step.yaw);
     cov_ = P;
     WallParams wp = p_.wp;
     wp.prior_cov = cov_;
@@ -133,6 +116,10 @@ class WallTracker {
     return out;
   }
 
+  // 지금 불확실성 (마지막 맞추기 뒤 움직인 만큼 키운 값, 상태는 안 바꿈) — 화면·추정 자세 공분산용.
+  // 메아리가 모자라 맞추기를 안 돈 동안에도 움직이면 커지고, 쉬는 동안(고침 안 함)에도 줄지 않는다
+  std::array<double, 9> predicted_cov(const Pose2& odom_base, double map_yaw) const { return predict(odom_base, map_yaw); }
+
   void set_map(const Grid* g, const DistField* f) {
     grid_ = g;
     dist_ = f;
@@ -142,6 +129,28 @@ class WallTracker {
   const TrackerParams& params() const { return p_; }
 
  private:
+  // 지난 맞추기 뒤 움직인 만큼 불확실성을 키운다 (칼만 예측). 오차 상태 = 지금 자리 둘레 (dx, dy, dyaw) in map.
+  // 방향 오차 δθ 는 그 뒤 움직인 만큼 자리 오차가 된다: δp += δθ × Δ (Δ = map 에서 본 이동) → P = F P Fᵀ + Q
+  std::array<double, 9> predict(const Pose2& ob, double map_yaw) const {
+    const Pose2 step = compose(inverse(last_ob_), ob);
+    const double c = std::cos(map_yaw), s = std::sin(map_yaw);
+    const double ox = ob.x - last_ob_.x, oy = ob.y - last_ob_.y;
+    const double dmx = c * ox - s * oy, dmy = s * ox + c * oy;
+    const double dist = std::hypot(step.x, step.y);
+    const std::array<double, 9> F = {1, 0, -dmy, 0, 1, dmx, 0, 0, 1};
+    std::array<double, 9> FP{}, P{};
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k) FP[3 * i + j] += F[3 * i + k] * cov_[3 * k + j];
+    for (int i = 0; i < 3; ++i)
+      for (int j = 0; j < 3; ++j)
+        for (int k = 0; k < 3; ++k) P[3 * i + j] += FP[3 * i + k] * F[3 * j + k];
+    P[0] += p_.q_xy * dist;
+    P[4] += p_.q_xy * dist;
+    P[8] += p_.q_yaw * std::fabs(step.yaw);
+    return P;
+  }
+
   struct Echo {
     double t;
     Pose2 odom_sensor;

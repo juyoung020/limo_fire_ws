@@ -30,6 +30,7 @@
 
 #include "limo_fire_base/serial_port.h"
 #include <fcntl.h>
+#include <sys/file.h>
 
 namespace AgileX {
 
@@ -40,6 +41,15 @@ int SerialPort::openPort() {
 
     if (fd_ == -1)
         return -1;
+
+    // 섀시 포트는 드라이버 하나만 연다(CLAUDE.md). 2026-11-27 실물: launch 를 끄지 않고 한 번 더 띄워 두 드라이버가 같은 포트를 읽어
+    // 프레임 체크섬이 계속 깨졌다. 이 드라이버끼리는 flock 으로 막는다 — 프로세스가 죽으면 저절로 풀려 다시 띄울 때 걸리지 않는다.
+    // (커널 전용 열기 TIOCEXCL 은 가짜 포트 시험에서 닫은 뒤에도 남아 다시 열지 못해 쓰지 않음. 대시보드 limo_base 처럼 flock 을 안 쓰는 프로그램은 못 막음)
+    if (flock(fd_, LOCK_EX | LOCK_NB) != 0) {
+        close(fd_);
+        fd_ = -1;
+        return -2;
+    }
 
     if ((fcntl(fd_, F_SETFL, 0)) < 0) {
         return -1;

@@ -153,7 +153,8 @@ void LimoDriver::connect(std::string dev_name, uint32_t bouadrate) {
     RCLCPP_INFO(this->get_logger(),"connet the serial port:'%s'",dev_name.c_str());
     port_ = std::shared_ptr<SerialPort>(new SerialPort(dev_name, bouadrate));
     
-    if (port_->openPort() == 0) {
+    const int opened = port_->openPort();
+    if (opened == 0) {
         // RCLCPP_INFO(this->get_logger(),"connet the serial port:1");
         // LimoDriver::readData();
         read_data_thread_ = std::shared_ptr<std::thread>(
@@ -162,6 +163,13 @@ void LimoDriver::connect(std::string dev_name, uint32_t bouadrate) {
         // std::thread read_data_thread(std::bind(&LimoDriver::readData, this));
         // read_data_thread.join();
         // RCLCPP_INFO(this->get_logger(),"connet the serial port success :");
+    }
+    else if (opened == -2) {
+        RCLCPP_FATAL(this->get_logger(),
+                     "섀시 포트 '%s' 를 다른 프로그램이 이미 쓰는 중 — launch 가 두 벌 떠 있거나 대시보드 limo_base 가 켜져 있음. "
+                     "먼저 끄고 다시 띄울 것 (확인: fuser %s)",
+                     port_->getDevPath().c_str(), port_->getDevPath().c_str());
+        exit(-1);
     }
     else {
             RCLCPP_ERROR(this->get_logger(),"Failed to open: '%s'",port_->getDevPath().c_str());

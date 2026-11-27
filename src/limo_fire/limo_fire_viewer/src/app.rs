@@ -1064,7 +1064,8 @@ impl App {
             let how = if s.fallback { format!("바퀴 + IMU 만 (벽 맞추기 쉼: {})", s.reason) } else if s.localization == "wall" { "바퀴 + IMU + 초음파 벽 맞추기".into() } else { "바퀴 + IMU 만".into() };
             ui.label(RichText::new(how).color(if s.fallback { theme::WARN } else { theme::INK })).on_hover_text("라이다·카메라는 주행에 안 씀, 속도 한도 걸림");
             if s.sigma_xy >= 0.0 {
-                ui.label(format!("위치 오차 약 {:.2} m, 방향 {:.0}°", s.sigma_xy, s.sigma_yaw.to_degrees()));
+                ui.label(format!("추정 오차 범위 약 ±{:.2} m, 방향 ±{:.0}°", s.sigma_xy, s.sigma_yaw.to_degrees()))
+                    .on_hover_text("실제 오차가 이 안에 들 가능성이 약 90 % (11-24·11-26 실물 녹화로 맞춤). 벽 맞추기가 고치는 동안은 천천히 커짐");
             }
         } else if s.pending.is_some() {
             // 켜는 중: 연기 모드 노드가 내는 까닭 글(예: 지도 얼리는 중)을 그대로

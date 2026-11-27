@@ -99,7 +99,10 @@ class SmokeModeNode : public rclcpp::Node {
     xy_sigma0_ = declare_parameter<double>("drift.xy_sigma0", 0.1);
     xy_per_m_ = declare_parameter<double>("drift.xy_per_m", 0.05);
     yaw_sigma0_ = declare_parameter<double>("drift.yaw_sigma0", 0.05);
-    yaw_per_rad_ = declare_parameter<double>("drift.yaw_per_rad", 0.02);
+    yaw_per_rad_ = declare_parameter<double>("drift.yaw_per_rad", 0.004);
+    wall_xy_per_m_ = declare_parameter<double>("drift.wall_xy_per_m", 0.03);
+    if (xy_sigma0_ < 0.0 || xy_per_m_ < 0.0 || yaw_sigma0_ < 0.0 || yaw_per_rad_ < 0.0 || wall_xy_per_m_ < 0.0)
+      throw std::invalid_argument("smoke_mode: drift.* 는 0 이상");
 
     // 연기 속 위치: hold = 들어갈 때 map → odom 을 붙잡고 바퀴 + IMU 만 따라감 · wall = 거기에 초음파 메아리를 저장 지도 벽에 맞춰 조금씩 고침.
     // 연기 모드가 꺼져 있을 때만 바꿀 수 있다.
@@ -379,6 +382,7 @@ class SmokeModeNode : public rclcpp::Node {
     smoke_ = true;
     last_odom_base_ = *ob;
     dist_m_ = 0.0;
+    dist_wall_m_ = 0.0;
     turn_rad_ = 0.0;
     // 갱신 지도(초음파로 더한 칸)는 지우지 않는다 — 앞서 연기 모드에서 찾은 장애물을 이어 쓴다. 지우기는 smoke_mode/clear_map
     wall_tried_ = wall_applied_ = 0;
@@ -579,6 +583,7 @@ class SmokeModeNode : public rclcpp::Node {
     if (!smoke_) return;
     if (set_map_pose(*msg, rclcpp::Time(0, 0, get_clock()->get_clock_type()))) {
       dist_m_ = 0.0;
+      dist_wall_m_ = 0.0;
       turn_rad_ = 0.0;
       // 사람이 준 자세는 정확하다고 본다(σ = wall.init). 공분산만큼 덜 믿게 해 보았으나(σ 0.5 m · 15°) 시연장 덕트호스 시뮬에서
       // 12° 틀린 자세를 준 3 판 중 2 판이 나란한 다른 호스에 맞춰 2 m 넘게 끌려가 되돌림(2026-11-26, benchmarks 결과 13) — 자세는 정확히 줄 것
@@ -761,14 +766,17 @@ class SmokeModeNode : public rclcpp::Node {
     // 연기 속 이동량을 쌓아 불확실성을 키운다
     if (const auto ob = odom_base()) {
       const tf2::Transform d = last_odom_base_.inverse() * *ob;
-      dist_m_ += std::hypot(d.getOrigin().x(), d.getOrigin().y());
+      const double step = std::hypot(d.getOrigin().x(), d.getOrigin().y());
+      dist_m_ += step;
+      if (localization_ == "wall" && !tracker_.health().fallback()) dist_wall_m_ += step;   // 벽 맞추기가 고치는 동안 간 거리
       turn_rad_ += std::fabs(tf2::getYaw(d.getRotation()));
       last_odom_base_ = *ob;
     }
     if (const auto est = estimate(now())) pose_pub_->publish(*est);
   }
 
-  // 연기 속 추정 자세: 붙잡은 map → odom · 지금 odom → base. 공분산은 이동·회전에 비례해 커진다 (잠정 계수, config)
+  // 연기 속 추정 자세: 붙잡은 map → odom · 지금 odom → base. 공분산은 이동·회전에 비례해 커진다 (계수는 실물 녹화로 맞춤, config drift)
+  // 벽 맞추기가 고치는 동안 간 거리는 wall_xy_per_m, 쉬거나 hold 로 간 거리는 xy_per_m 로 센다
   std::optional<geometry_msgs::msg::PoseWithCovarianceStamped> estimate(const rclcpp::Time& stamp) {
     if (!map_odom_) return std::nullopt;
     const auto ob = odom_base();
@@ -778,7 +786,8 @@ class SmokeModeNode : public rclcpp::Node {
     p.header.stamp = stamp;
     p.header.frame_id = global_frame_;
     tf2::toMsg(map_base, p.pose.pose);
-    const double sxy = std::max(xy_sigma0_, entry_sxy_) + xy_per_m_ * dist_m_;
+    const double sxy =
+        std::max(xy_sigma0_, entry_sxy_) + wall_xy_per_m_ * dist_wall_m_ + xy_per_m_ * (dist_m_ - dist_wall_m_);
     const double syaw = std::max(yaw_sigma0_, entry_syaw_) + yaw_per_rad_ * turn_rad_;
     p.pose.covariance[0] = sxy * sxy;     // x
     p.pose.covariance[7] = sxy * sxy;     // y
@@ -808,6 +817,14 @@ class SmokeModeNode : public rclcpp::Node {
     // 같은 저장 지도를 다시 받으면(map_server 다시 냄) 갱신 지도를 이어 쓰고, 다른 지도면 새로 시작한다
     const bool same = memory_.ready() && same_map(memory_.base(), g);
     if (!same) {
+      // 저장 지도 모드에서 돌아가는 중에 크기가 다른 지도가 오면 지도를 내는 곳이 둘일 수 있다(2026-11-27 실물: launch 를 두 벌 띄워
+      // 둘째 map_server 의 lab_1126 을 받아, 평상시 AMCL 지도와 달라진 채 진입 검사가 맞음 32 ~ 35 % 로 계속 떨어짐). 지도 만들기 중엔 지도가 늘 바뀌므로 안 봄
+      if (memory_.ready() && publish_map_odom_ &&
+          (memory_.base().width != g.width || memory_.base().height != g.height))
+        RCLCPP_WARN(get_logger(),
+                    "돌아가는 중에 다른 저장 지도가 옴 (%d × %d → %d × %d) — /map 을 내는 노드가 둘(launch 두 벌?)이면 AMCL 지도와 달라져 "
+                    "연기 모드 위치가 틀어짐. ros2 topic info /map 으로 발행자 수 확인",
+                    memory_.base().width, memory_.base().height, g.width, g.height);
       if (memory_.cells() > 0)
         RCLCPP_WARN(get_logger(), "다른 저장 지도를 받아 초음파로 더한 칸 %d 개를 버림 (저장하려면 바꾸기 전에 smoke_mode/save_map)",
                     memory_.cells());
@@ -994,7 +1011,7 @@ class SmokeModeNode : public rclcpp::Node {
   double tf_rate_, transform_tolerance_;
   double scan_rate_, scan_angle_min_, scan_angle_max_, scan_angle_inc_, scan_range_min_, scan_range_max_;
   int occupied_threshold_;
-  double speed_limit_, xy_sigma0_, xy_per_m_, yaw_sigma0_, yaw_per_rad_;
+  double speed_limit_, xy_sigma0_, xy_per_m_, yaw_sigma0_, yaw_per_rad_, wall_xy_per_m_;
 
   // 상태
   bool smoke_ = false;
@@ -1010,7 +1027,7 @@ class SmokeModeNode : public rclcpp::Node {
   double map_period_ = 1.0, save_free_ = 0.25, save_occ_ = 0.65, save_timeout_ = 10.0;
   double echo_tf_tolerance_ = 0.3;
   tf2::Transform last_odom_base_;
-  double dist_m_ = 0.0, turn_rad_ = 0.0;
+  double dist_m_ = 0.0, dist_wall_m_ = 0.0, turn_rad_ = 0.0;
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;

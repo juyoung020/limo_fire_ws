@@ -693,7 +693,7 @@ int main(int argc, char** argv) {
   chosen.erase(std::unique(chosen.begin(), chosen.end()), chosen.end());
 
   FILE* tr = trace.empty() ? nullptr : std::fopen(trace.c_str(), "w");
-  if (tr) std::fprintf(tr, "entry,t,mode,ex,ey,eyaw,fallback,applied,collected,used,rms0,rms,dx,dy,dyaw,reason\n");
+  if (tr) std::fprintf(tr, "entry,t,mode,ex,ey,eyaw,fallback,applied,collected,used,rms0,rms,dx,dy,dyaw,reason,sig_xy,sig_yaw,dist,turn\n");
   struct Agg {
     std::vector<double> mean_xy, end_xy, max_xy, mean_yaw, end_yaw;
     int tried = 0, applied = 0, falls = 0;
@@ -720,6 +720,8 @@ int main(int argc, char** argv) {
       double fb_since = 0;
       Agg& A = agg[mode];
       TrackerTick last{};
+      double dist_m = 0.0, turn_rad = 0.0;   // 들어간 뒤 바퀴 + IMU 로 잰 이동·회전 (노드 화면 불확실성 식과 같은 양)
+      std::optional<Pose2> prev_ob = ekf.at(t0, 0.1);
       for (double t = t0 + 0.5; t <= t0 + duration + 1e-9; t += 1.0 / cfg.tp.rate) {
         while (ri < ord.size() && ranges[ord[ri]].t <= t) {
           const auto& r = ranges[ord[ri++]];
@@ -753,11 +755,20 @@ int main(int argc, char** argv) {
         exy.push_back(std::hypot(ex, ey));
         eyaw.push_back(std::fabs(ea));
         emax = std::max(emax, exy.back());
+        if (prev_ob) {
+          const Pose2 d = compose(inverse(*prev_ob), *ob);
+          dist_m += std::hypot(d.x, d.y);
+          turn_rad += std::fabs(d.yaw);
+        }
+        prev_ob = *ob;
+        // 지금 불확실성(노드가 화면·추정 자세에 쓰는 값과 같은 predicted_cov) — 실제 오차를 몇 배로 덮나 재려고
+        const auto Pc = wt.predicted_cov(*ob, mo.yaw);
+        const double sig_xy = std::sqrt(std::max(Pc[0], Pc[4])), sig_yaw = std::sqrt(Pc[8]);
         if (tr)
-          std::fprintf(tr, "%zu,%.2f,%s,%.3f,%.3f,%.4f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.4f,%d\n", ei, t - t0, names[mode], ex, ey,
+          std::fprintf(tr, "%zu,%.2f,%s,%.3f,%.3f,%.4f,%d,%d,%d,%d,%.3f,%.3f,%.3f,%.3f,%.4f,%d,%.4f,%.5f,%.3f,%.3f\n", ei, t - t0, names[mode], ex, ey,
                        ea, mode == 1 && wt.health().fallback() ? 1 : 0, applied ? 1 : 0, last.tick.collected, last.tick.used,
                        last.tick.rms0, last.tick.rms, last.m.dx, last.m.dy, last.m.dyaw,
-                       static_cast<int>(wt.health().reason()));
+                       static_cast<int>(wt.health().reason()), sig_xy, sig_yaw, dist_m, turn_rad);
       }
       if (was_fb) A.fall_time += t0 + duration - fb_since;
       A.total += duration;

@@ -135,12 +135,16 @@ smoke_mode:
     # 상자 16 판 닿음 0 (benchmarks 결과 9). 실물 초음파 잡음은 아직 안 쟀다 — 실물 첫 시험은 낮게 시작
     speed_limit: 0.70
 
-    # 연기 속 추정 자세의 불확실성 (1σ). 잠정: 바퀴 오도메트리 주행 오차는 아직 안 쟀다(hardware.md "확인할 것")
-    #   xy = xy_sigma0 + xy_per_m × 이동 거리,  yaw = yaw_sigma0 + yaw_per_rad × 회전량
-    # 나올 때 이 값을 /initialpose 공분산으로 AMCL 에 넘긴다
+    # 연기 속 추정 자세의 불확실성 — 운용 화면 "추정 오차 범위", /smoke_mode/pose 공분산, 나올 때 AMCL 에 넘기는 /initialpose 공분산.
+    #   xy = xy_sigma0 + wall_xy_per_m × (벽 맞추기가 고치는 동안 간 거리) + xy_per_m × (쉬거나 hold 로 간 거리),  yaw = yaw_sigma0 + yaw_per_rad × 회전량
+    # 2026-11-27 실물 녹화로 맞춤(smoke_replay, 60 s × 20 번 들어가기): 1124_explore_spin3(맞추기)에서 실제 오차의 90 % 를 덮는 가장 작은 값 근처로,
+    #   1126_1839_smoke_demo(확인)에서 wall 자리 90 % · 방향 91 %, hold 자리 100 % · 방향 95 % 를 덮음.
+    #   예전 yaw_per_rad 0.02 는 실측의 7 ~ 10 배라 11-26 시연 판(실제 방향 오차 평균 1.1°)에서 화면이 21 ~ 27° 를 보였다(새 값 8°).
+    #   xy_per_m 0.05 는 hold 에서 맞추기 91 % 라 그대로. 11-27 제자리 회전 녹화도 방향은 자이로가 라이다와 평균 0.4° 안(바퀴는 1.5°)
     drift:
       xy_sigma0: 0.1
       xy_per_m: 0.05
+      wall_xy_per_m: 0.03
       yaw_sigma0: 0.05
-      yaw_per_rad: 0.02
+      yaw_per_rad: 0.004
 
