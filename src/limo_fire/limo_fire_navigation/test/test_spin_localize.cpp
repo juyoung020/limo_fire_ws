@@ -2,6 +2,7 @@
 // 덜 돌았거나 메아리가 적으면 안 받아들임, 지도에 없는 물체가 조금 섞여도 찾음
 #include <gtest/gtest.h>
 
+#include <array>
 #include <cmath>
 #include <vector>
 
@@ -149,4 +150,71 @@ TEST(SpinLocalize, RejectsShortTurnAndFewEchoes) {
   const SpinResult r = spin_localize(f, g, few, cx, cy, 2 * M_PI + 0.3, SpinParams{});
   EXPECT_FALSE(r.accepted);
   EXPECT_EQ(r.echoes, 20);
+}
+
+// ---- 지도 전체 찾기 (spin_localize_global): 사전이 방 반대편 · 뒤돌아 있어도 찾고, 대칭인 방은 안 받아들임 ----
+namespace {
+SpinParams global_params() {
+  SpinParams p;
+  p.free_margin = 0.15;
+  return p;
+}
+// 귀퉁이 기둥 · 턱이 없는 6 × 4 m 빈 방 — 180° 돌린 자리가 똑같다
+Grid bare_room() {
+  Grid g = make(120, 80);
+  fill(g, 0, 0, 0.2, 4);
+  fill(g, 5.8, 0, 6, 4);
+  fill(g, 0, 0, 6, 0.2);
+  fill(g, 0, 3.8, 6, 4);
+  return g;
+}
+}  // namespace
+
+TEST(SpinLocalizeGlobal, FindsPoseWithoutPrior) {
+  const Grid g = room();
+  const DistField f = make_dist_field(g, 1.0);
+  const Truth t{2.3, 1.7, 0.4};
+  for (const auto& e : std::vector<std::array<double, 3>>{{0.0, 0.0, 0.0}, {2.5, 1.0, 150.0}, {-1.5, 1.8, -100.0}}) {
+    double cx, cy;
+    const double eyaw = e[2] * M_PI / 180.0;
+    const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, e[0], e[1], eyaw, cx, cy);
+    const SpinResult r = spin_localize_global(f, g, hits, cx, cy, 2 * M_PI + 0.3, global_params());
+    EXPECT_TRUE(r.accepted) << r.why;
+    EXPECT_GE(r.ratio, 1.3);
+    check_near(r, t, cx, cy, eyaw, 0.06, 2.0 * M_PI / 180.0);
+  }
+}
+
+TEST(SpinLocalizeGlobal, ToleratesClutter) {
+  const Grid g = room();
+  const DistField f = make_dist_field(g, 1.0);
+  const Truth t{2.0, 2.4, 2.5};
+  double cx, cy;
+  const double eyaw = 120.0 * M_PI / 180.0;
+  auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 1.5, -0.8, eyaw, cx, cy);
+  for (size_t i = 0; i < hits.size(); i += 5) hits[i].r = std::max(0.2, hits[i].r - 0.5 - 0.1 * (i % 6));
+  const SpinResult r = spin_localize_global(f, g, hits, cx, cy, 2 * M_PI + 0.3, global_params());
+  EXPECT_TRUE(r.accepted) << r.why;
+  check_near(r, t, cx, cy, eyaw, 0.08, 2.0 * M_PI / 180.0);
+}
+
+TEST(SpinLocalizeGlobal, RejectsSymmetricRoom) {
+  const Grid g = bare_room();
+  const DistField f = make_dist_field(g, 1.0);
+  const Truth t{2.0, 1.5, 0.3};
+  double cx, cy;
+  const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 0.0, 0.0, 0.0, cx, cy);
+  const SpinResult r = spin_localize_global(f, g, hits, cx, cy, 2 * M_PI + 0.3, global_params());
+  EXPECT_FALSE(r.accepted);
+  EXPECT_LT(r.ratio, 1.3);
+  EXPECT_GE(r.basins, 2);
+}
+
+TEST(SpinLocalizeGlobal, RejectsAmbiguousCorridor) {
+  const Grid g = corridor();
+  const DistField f = make_dist_field(g, 1.0);
+  const Truth t{10.0, 1.0, 0.1};
+  double cx, cy;
+  const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 0.0, 0.0, 0.0, cx, cy);
+  EXPECT_FALSE(spin_localize_global(f, g, hits, cx, cy, 2 * M_PI + 0.3, global_params()).accepted);
 }

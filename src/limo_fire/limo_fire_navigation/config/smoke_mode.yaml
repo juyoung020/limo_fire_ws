@@ -96,6 +96,7 @@ smoke_mode:
     spin_localize:
       enabled: true
       when: uncertain        # uncertain: 시작 자세가 불확실할 때만 · always: 들어갈 때마다 (자세가 맞아도 다시 확인)
+      search: global         # global: 지도 전체 · 모든 방향에서 찾음(AMCL 자세 없이도 켤 수 있음, 애매하면 사전이 있을 때 local 로 다시) · local: 지금 추정 ±search_xy · ±search_yaw 만
       cmd_vel_topic: /cmd_vel
       angular_speed: 0.6     # rad/s (spin_scan 실험 0.5 ~ 0.7 — 초음파 10 Hz 에 3 ~ 4° 마다 하나)
       angle: 6.6             # rad, 이만큼 돌면 멈춤 (378° — min_turn 330° 에 여유)
@@ -122,6 +123,17 @@ smoke_mode:
       alt_yaw: 0.175         # rad (10°)
       result_xy: 0.10        # m, 찾은 자세의 시작 σ (spin_scan 실험 0.08 m)
       result_yaw: 0.05       # rad
+      # 지도 전체 찾기 (spin_localize_global — 가지치기, Hess 2016 Cartographer 방법을 벽 거리 비용에 맞춤)
+      global_yaw: 0.0        # rad, 방향 칸 — 0 이면 가장 먼 메아리 끝이 지도 한 칸 넘게 안 뛰는 간격 (5 cm · 4 m 면 약 0.7°)
+      global_echoes: 120     # 가지치기 훑기에 쓰는 메아리 수 (마지막 다듬기는 max_echoes 전부)
+      global_depth: 6        # 2^6 칸(3.2 m) 묶음부터 나눔
+      global_enum: 2.0       # 1 등 비용의 이 배 안 후보에서 따로 떨어진 골(2 등)을 찾음
+      global_keep: 8         # 곱게 다듬는 골 수
+      min_clear: 0.15        # m, 로봇이 설 자리 = 알려진 빈 칸 · 벽에서 이만큼 (Nav2 footprint 반폭 0.11 m + 여유)
+      # 빈 곳 증거 (빔 모델): 메아리 가운데 줄 위 센서 앞 free_start ~ (잰 거리 − free_margin) 에 벽 칸이 있으면 그 메아리는 안 맞음.
+      #   없으면 벽이 많은 어수선한 곳이 좋게 나와 1124 spin3 에서 지도 전체 찾기가 8.2 m 떨어진 곳을 골랐다(1124 맞추기 녹화, smoke_mode_plan.md)
+      free_margin: 0.15      # m (1124 맞추기 녹화: 0.15 · 0.30 둘 다 16/16 정답 0.11 m 안, 0.15 가 뚜렷함 1.47 ~ 1.52 로 조금 큼)
+      free_start: 0.10       # m, 센서 바로 앞(범퍼)은 안 봄
     # 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그려 가상 스캔(장애물 지도)이 보게 한다.
     # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm).
     # 기억은 저장 지도 + 더한 칸 = 갱신 지도(/smoke_mode/map). 연기 모드에서 나와도 남고(장애물 지도엔 연기 모드 동안만), 지우기는 /smoke_mode/clear_map.

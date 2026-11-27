@@ -18,6 +18,7 @@
 //     시작 불확실성을 크게 잡고 상태(smoke_mode/status entry_uncertain)에 알린다 — 사람이 /initialpose 로 고칠 수 있다.
 //   제자리 한 바퀴 시작 자세 찾기 (spin_localize.hpp): 시작 자세가 불확실하면 그 자리에서 한 바퀴 돌며(/cmd_vel) 초음파 메아리를
 //     모아 저장 지도에 맞춘다. 찾으면 시작 자세를 고치고 불확실을 푼다. 도는 동안 벽 맞추기·장애물 기억은 쉰다.
+//     search: global 이면 지도 전체 · 모든 방향에서 찾아(spin_localize_global) AMCL 자세 없이도 켤 수 있다 — 찾기 전엔 벽 맞추기·장애물 기억을 멈춘다.
 //   갱신 지도: 초음파로 찾은 지도에 없는 장애물을 저장 지도에 더해(sonar_memory.hpp) smoke_mode/map 으로 낸다.
 //     연기 모드에서 나와도 유지, smoke_mode/clear_map 으로 지움, smoke_mode/save_map 으로 원본과 다른 파일에 저장(Nav2 map_saver).
 //     연기 모드 밖에서는 장애물 지도에 넣지 않는다(라이다가 본다).
@@ -29,6 +30,7 @@
 #include <array>
 #include <chrono>
 #include <cmath>
+#include <cstring>
 #include <cstdio>
 #include <ctime>
 #include <deque>
@@ -242,13 +244,24 @@ class SmokeModeNode : public rclcpp::Node {
     sp_.alt_yaw = declare_parameter<double>("spin_localize.alt_yaw", sp_.alt_yaw);
     spin_result_xy_ = declare_parameter<double>("spin_localize.result_xy", 0.10);
     spin_result_yaw_ = declare_parameter<double>("spin_localize.result_yaw", 0.05);
+    spin_search_ = declare_parameter<std::string>("spin_localize.search", "local");
+    sp_.global_yaw = declare_parameter<double>("spin_localize.global_yaw", sp_.global_yaw);
+    sp_.global_echoes = declare_parameter<int>("spin_localize.global_echoes", sp_.global_echoes);
+    sp_.global_depth = declare_parameter<int>("spin_localize.global_depth", sp_.global_depth);
+    sp_.global_enum = declare_parameter<double>("spin_localize.global_enum", sp_.global_enum);
+    sp_.global_keep = declare_parameter<int>("spin_localize.global_keep", sp_.global_keep);
+    sp_.min_clear = declare_parameter<double>("spin_localize.min_clear", sp_.min_clear);
+    sp_.free_margin = declare_parameter<double>("spin_localize.free_margin", sp_.free_margin);
+    sp_.free_start = declare_parameter<double>("spin_localize.free_start", sp_.free_start);
     if ((spin_when_ != "uncertain" && spin_when_ != "always") || spin_speed_ <= 0.0 || spin_angle_ <= 0.0 ||
         spin_timeout_ <= 0.0 || spin_rate_ <= 0.0 || spin_max_drift_ <= 0.0 || spin_stop_range_ < 0.0 ||
         sp_.search_xy < 0.0 || sp_.search_yaw < 0.0 || sp_.coarse_xy <= 0.0 || sp_.coarse_yaw <= 0.0 || sp_.fine_xy <= 0.0 ||
         sp_.fine_yaw <= 0.0 || sp_.arc_points < 1 || sp_.gate <= 0.0 || sp_.inlier_dist <= 0.0 || sp_.max_echoes < sp_.min_echoes ||
         sp_.min_echoes < 1 || sp_.min_ratio < 1.0 || sp_.min_inlier < 0.0 || sp_.min_inlier > 1.0 || sp_.alt_xy <= 0.0 ||
-        sp_.alt_yaw <= 0.0 || spin_result_xy_ <= 0.0 || spin_result_yaw_ <= 0.0)
-      throw std::invalid_argument("smoke_mode: spin_localize.* 파라미터 확인 (when 은 uncertain 또는 always, min_ratio ≥ 1)");
+        sp_.alt_yaw <= 0.0 || spin_result_xy_ <= 0.0 || spin_result_yaw_ <= 0.0 || (spin_search_ != "local" && spin_search_ != "global") ||
+        sp_.global_yaw < 0.0 || sp_.global_echoes < 1 || sp_.global_depth < 0 || sp_.global_enum < 1.0 || sp_.global_keep < 1 ||
+        sp_.min_clear < 0.0 || sp_.free_margin < 0.0 || sp_.free_start < 0.0)
+      throw std::invalid_argument("smoke_mode: spin_localize.* 파라미터 확인 (when 은 uncertain 또는 always, search 는 local 또는 global, min_ratio ≥ 1)");
     // 지도에 없는 장애물 기억 → 갱신 지도 (sonar_memory.hpp). 초음파는 앞면만 봐서 두께 depth 만큼 덧그린다
     obs_enabled_ = declare_parameter<bool>("sonar_obstacles.enabled", true);
     MemoryParams mp;
@@ -416,7 +429,9 @@ class SmokeModeNode : public rclcpp::Node {
       why = "SLAM(지도 만들기) 중에는 연기 모드를 쓸 수 없음 — 저장 지도 위에서만";
       return false;
     }
-    if (!map_odom_) {
+    // 지도 전체 찾기(spin_localize.search: global)면 AMCL 자세 없이도 들어가 제자리 한 바퀴로 자세를 찾는다
+    const bool global_spin = spin_enabled_ && spin_search_ == "global";
+    if (!map_odom_ && !global_spin) {
       why = "아직 위치를 모름 (AMCL 자세를 한 번도 못 받음)";
       return false;
     }
@@ -429,7 +444,18 @@ class SmokeModeNode : public rclcpp::Node {
       why = odom_frame_ + " → " + base_frame_ + " TF 없음";
       return false;
     }
-    entry_start();   // 진입 전 자세 검사 — 떨어져도 들어간다(시작 불확실성을 키우고 알림)
+    spin_prior_known_ = map_odom_.has_value();
+    if (spin_prior_known_) {
+      entry_start();   // 진입 전 자세 검사 — 떨어져도 들어간다(시작 불확실성을 키우고 알림)
+    } else {
+      // 사전 없음: 아무 자세(map = odom)로 두고 불확실 — 한 바퀴 돌아 지도 전체에서 찾을 때까지 벽 맞추기는 쉰다(돌기 중)
+      map_odom_ = tf2::Transform::getIdentity();
+      entry_uncertain_ = true;
+      entry_note_ = "AMCL 자세 없이 켬 — 제자리 한 바퀴 초음파로 지도 전체에서 찾음";
+      entry_sxy_ = 1.0;
+      entry_syaw_ = M_PI;
+      RCLCPP_WARN(get_logger(), "%s", entry_note_.c_str());
+    }
     smoke_ = true;
     last_odom_base_ = *ob;
     dist_m_ = 0.0;
@@ -562,16 +588,29 @@ class SmokeModeNode : public rclcpp::Node {
     spin_cx_ = c.x();
     spin_cy_ = c.y();
     spin_ = Spin::kSolving;
+    // global: 지도 전체에서 찾고, 답이 뚜렷하지 않으면(대칭인 방) 사전이 있을 때만 지금 추정 둘레(local)로 다시 본다
     spin_future_ = std::async(std::launch::async, [f = *dist_, g = *grid_, hits = std::move(hits), cx = spin_cx_, cy = spin_cy_,
-                                                   turned = spin_turned_, p = sp_]() mutable {
-      return spin_localize(f, g, std::move(hits), cx, cy, turned, p);
+                                                   turned = spin_turned_, p = sp_, global = spin_search_ == "global",
+                                                   prior = spin_prior_known_]() mutable {
+      if (!global) return spin_localize(f, g, std::move(hits), cx, cy, turned, p);
+      SpinResult r = spin_localize_global(f, g, hits, cx, cy, turned, p);
+      if (r.accepted) {
+        r.why = "지도 전체";
+        return r;
+      }
+      if (!prior) return r;
+      SpinResult l = spin_localize(f, g, std::move(hits), cx, cy, turned, p);
+      l.why = l.accepted ? "지도 전체로는 " + r.why + " → 지금 추정 둘레" : "지도 전체: " + r.why + " · 둘레: " + l.why;
+      return l;
     });
   }
 
   void spin_finish(const SpinResult& r) {
-    char buf[240];
+    char buf[400];
     if (!r.accepted) {
       std::snprintf(buf, sizeof(buf), "초음파 한 바퀴로 시작 자세를 못 찾음: %s (메아리 %d 개)", r.why.c_str(), r.echoes);
+      if (!spin_prior_known_)
+        std::snprintf(buf + std::strlen(buf), sizeof(buf) - std::strlen(buf), " — 자세를 모름: 벽 맞추기·장애물 기억 멈춤, 2D Pose Estimate 필요");
       entry_note_ = spin_note_prev_.empty() ? std::string(buf) : spin_note_prev_ + " · " + buf;
       RCLCPP_WARN(get_logger(), "%s", buf);
       publish_status();
@@ -587,10 +626,12 @@ class SmokeModeNode : public rclcpp::Node {
     entry_sxy_ = spin_result_xy_;
     entry_syaw_ = spin_result_yaw_;
     entry_uncertain_ = false;
+    spin_prior_known_ = true;
     dist_m_ = dist_wall_m_ = turn_rad_ = 0.0;   // 불확실성을 찾은 자세에서 새로 센다
     if (const auto ob = odom_base()) tracker_.reset(entry_sxy_, entry_syaw_, flat(*ob));
-    std::snprintf(buf, sizeof(buf), "초음파 한 바퀴로 시작 자세 고침 (%.2f m · %.1f° 옮김, 맞음 %.0f %%, 뚜렷함 %.2f, 메아리 %d 개)",
-                  std::hypot(r.dx, r.dy), r.dyaw * 180 / M_PI, 100 * r.inlier, r.ratio, r.echoes);
+    std::snprintf(buf, sizeof(buf), "초음파 한 바퀴로 시작 자세 고침%s%s%s (%.2f m · %.1f° 옮김, 맞음 %.0f %%, 뚜렷함 %.2f, 메아리 %d 개)",
+                  r.why.empty() ? "" : " [", r.why.c_str(), r.why.empty() ? "" : "]", std::hypot(r.dx, r.dy), r.dyaw * 180 / M_PI,
+                  100 * r.inlier, r.ratio, r.echoes);
     entry_note_ = buf;
     RCLCPP_WARN(get_logger(), "%s", buf);
     publish_status();
@@ -818,6 +859,7 @@ class SmokeModeNode : public rclcpp::Node {
       entry_sxy_ = wall_init_xy_;
       entry_syaw_ = wall_init_yaw_;
       if (entry_uncertain_) entry_note_ = "사람이 시작 자세를 고침";
+      spin_prior_known_ = true;
       entry_uncertain_ = false;
       tracker_.reset_cov(entry_sxy_, entry_syaw_);
       publish_status();
@@ -852,7 +894,7 @@ class SmokeModeNode : public rclcpp::Node {
 
   // 메아리 하나를 그 시각 odom 에서 본 센서 자세와 함께 모은다. 메아리 없음(최대 거리 근처)은 버린다 — 비스듬한 벽은 메아리를 잃어 정보가 아니다
   void on_range(const sensor_msgs::msg::Range::SharedPtr m) {
-    const bool want_wall = localization_ == "wall", want_obs = obs_enabled_ && memory_.ready() && map_odom_;
+    const bool want_wall = localization_ == "wall", want_obs = obs_enabled_ && memory_.ready() && map_odom_ && spin_prior_known_;
     if (!smoke_ || (!want_wall && !want_obs && spin_ != Spin::kTurning)) return;
     const double r = m->range;
     if (!std::isfinite(r) || r <= m->min_range || r >= wall_echo_ratio_ * m->max_range) return;
@@ -928,7 +970,7 @@ class SmokeModeNode : public rclcpp::Node {
   }
 
   void on_wall_tick() {
-    if (!smoke_ || localization_ != "wall" || !dist_ || !grid_ || !map_odom_ || spin_ != Spin::kIdle) return;
+    if (!smoke_ || localization_ != "wall" || !dist_ || !grid_ || !map_odom_ || spin_ != Spin::kIdle || !spin_prior_known_) return;
     const rclcpp::Time t = now();
     tracker_.set_map(&*grid_, &*dist_);
     const auto ob = odom_base();
@@ -1326,7 +1368,8 @@ class SmokeModeNode : public rclcpp::Node {
     double r, fov;
   };
   bool spin_enabled_ = false;
-  std::string spin_when_, spin_cmd_topic_;
+  std::string spin_when_, spin_cmd_topic_, spin_search_;
+  bool spin_prior_known_ = true;   // false: AMCL 자세 없이 들어와 사전이 아무 값 (지도 전체 찾기만 뜻이 있음)
   double spin_speed_ = 0.6, spin_angle_ = 6.6, spin_timeout_ = 25.0, spin_rate_ = 20.0, spin_max_drift_ = 0.15;
   double spin_stop_range_ = 0.12, spin_stamp_offset_ = 0.09, spin_result_xy_ = 0.10, spin_result_yaw_ = 0.05;
   SpinParams sp_;

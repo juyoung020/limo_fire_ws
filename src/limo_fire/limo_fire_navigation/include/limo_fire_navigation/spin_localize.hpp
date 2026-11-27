@@ -17,9 +17,12 @@
 
 #include <algorithm>
 #include <cmath>
+#include <array>
 #include <cstdio>
+#include <functional>
 #include <limits>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 #include "limo_fire_navigation/entry_check.hpp"
@@ -44,6 +47,17 @@ struct SpinParams {
   double min_inlier = 0.4;     // 찾은 자세에서 맞는 메아리 비율 문턱
   double alt_xy = 0.3;         // m, 애매함을 셀 때 "다른 답" 으로 보는 거리
   double alt_yaw = 0.175;      // rad (10°)
+  // 지도 전체 찾기 (spin_localize_global) — 사전 없이 지도의 모든 빈 칸 · 모든 방향
+  double global_yaw = 0.0;     // rad, 방향 칸. 0 이면 지도 칸 크기와 가장 먼 메아리로 정함 (먼 끝이 한 칸 넘게 안 뛰게)
+  int global_echoes = 120;     // 가지치기 훑기에 쓰는 메아리 수 (고르게 솎음 — 마지막 다듬기는 max_echoes 전부)
+  int global_depth = 6;        // 가지치기 칸 묶음 깊이 (2^6 = 64 칸 = 3.2 m 묶음부터 나눔)
+  double global_enum = 2.0;    // 1 등 비용의 이 배 안 후보를 모두 모아 따로 떨어진 골(2 등)을 찾음
+  int global_keep = 8;         // 곱게 다듬는 따로 떨어진 골 수 (1 등 포함)
+  double min_clear = 0.15;     // m, 로봇 자리 = 알려진 빈 칸 · 벽에서 이만큼 떨어진 곳만 (로봇 반지름 정도)
+  // 빈 곳 증거 (빔 모델): 메아리 가운데 줄 위 센서 앞 free_start ~ (잰 거리 − free_margin) 에 벽이 있으면 그 메아리는 안 맞음(비용 gate).
+  // 0 이면 안 씀. 벽 가까이만 보는 비용은 벽이 많은 어수선한 곳을 좋게 쳐서 지도 전체 찾기에서 엉뚱한 곳을 골랐다
+  double free_margin = 0.0;    // m
+  double free_start = 0.10;    // m
 };
 
 struct SpinResult {
@@ -54,24 +68,38 @@ struct SpinResult {
   double inlier = 0.0;                      // 찾은 자세에서 맞는 메아리 비율
   double cost = 0.0;                        // 찾은 자세의 메아리 평균 비용 (m²)
   double ratio = 0.0;                       // 애매함 (2 등 / 1 등, 둘 다 곱게 훑은 비용)
+  int basins = 0;                           // 지도 전체 찾기: 1 등 비용 global_enum 배 안의 따로 떨어진 골 수
 };
 
 namespace detail {
 // 메아리 하나의 호 점들 — (cx, cy) 를 기준으로 한 상대 좌표
 struct SpinArc {
-  std::vector<double> x, y;   // 메아리 수 × arc_points
+  std::vector<double> x, y;     // 메아리 수 × arc_points
+  // 빈 곳 점: 메아리 가운데 줄 위 센서 앞 free_start ~ (r − free_margin) — 여기 벽이 있으면 더 짧게 들렸어야 한다 (빔 모델의 빈 곳 증거)
+  std::vector<double> fx, fy;   // 메아리마다 이어 붙임
+  std::vector<size_t> fs;       // 메아리 e 의 빈 곳 점 = [fs[e], fs[e + 1])
 };
 
-inline SpinArc spin_arcs(const std::vector<SonarHit>& hits, double cx, double cy, int k) {
+// free_margin > 0 이면 빈 곳 점도 만든다 (step 간격 — 지도 칸 크기)
+inline SpinArc spin_arcs(const std::vector<SonarHit>& hits, double cx, double cy, int k, double free_margin = 0.0,
+                         double free_start = 0.10, double step = 0.05) {
   SpinArc a;
   a.x.reserve(hits.size() * k);
   a.y.reserve(hits.size() * k);
-  for (const auto& h : hits)
+  a.fs.push_back(0);
+  for (const auto& h : hits) {
     for (int i = 0; i < k; ++i) {
       const double th = h.yaw + (k == 1 ? 0.0 : -0.5 * h.fov + h.fov * i / (k - 1));
       a.x.push_back(h.x - cx + h.r * std::cos(th));
       a.y.push_back(h.y - cy + h.r * std::sin(th));
     }
+    if (free_margin > 0.0 && step > 0.0)
+      for (double t = free_start; t <= h.r - free_margin; t += step) {
+        a.fx.push_back(h.x - cx + t * std::cos(h.yaw));
+        a.fy.push_back(h.y - cy + t * std::sin(h.yaw));
+      }
+    a.fs.push_back(a.fx.size());
+  }
   return a;
 }
 
@@ -87,6 +115,19 @@ inline void spin_min_dist(const DistField& f, const SpinArc& a, int k, double cx
       const double px = cx + dx + c * a.x[j] - s * a.y[j], py = cy + dy + s * a.x[j] + c * a.y[j];
       out[e] = std::min(out[e], std::fabs(f.at(px, py)));
     }
+  // 가운데 줄 앞쪽에 벽이 있으면 이 자세와 안 맞는 메아리 (비용 = gate). 가장 가까운 칸의 부호 거리 < 0 = 벽
+  if (a.fx.empty()) return;
+  const double gc = std::cos(-f.origin_yaw) / f.resolution, gs = std::sin(-f.origin_yaw) / f.resolution;
+  const double ox = cx + dx - f.origin_x, oy = cy + dy - f.origin_y;
+  for (size_t e = 0; e + 1 < a.fs.size() && e < n; ++e)
+    for (size_t j = a.fs[e]; j < a.fs[e + 1]; ++j) {
+      const double px = ox + c * a.fx[j] - s * a.fy[j], py = oy + s * a.fx[j] + c * a.fy[j];
+      const int u = static_cast<int>(std::lround(gc * px - gs * py - 0.5)), v = static_cast<int>(std::lround(gs * px + gc * py - 0.5));
+      if (f.cell(u, v) < 0.0) {
+        out[e] = std::numeric_limits<double>::infinity();
+        break;
+      }
+    }
 }
 
 inline double spin_cost(const std::vector<double>& md, double gate) {
@@ -95,14 +136,32 @@ inline double spin_cost(const std::vector<double>& md, double gate) {
   for (double d : md) s += std::pow(std::min(d, gate), 2);
   return s / md.size();
 }
-}  // namespace detail
 
-// hits: 한 바퀴 동안 메아리 — 센서 자세는 지금 추정(사전 map → odom)으로 지도에 놓은 것. (cx, cy) = 돌기 시작한 로봇 자리(같은 추정).
-// grid 는 로봇 자리가 벽 칸에 떨어지는 후보를 빼는 데만 쓴다. turned = 실제로 돈 양 (rad, 절댓값 합)
-inline SpinResult spin_localize(const DistField& f, const Grid& grid, std::vector<SonarHit> hits, double cx, double cy,
-                                double turned, const SpinParams& p) {
-  SpinResult res;
-  // 고르게 솎기
+// (x0, y0, a0) 둘레 ±hxy · ±hyaw 를 fine 칸으로 겹선형 훑기. ok(x, y): 로봇이 설 수 있는 자리(지도 좌표)인가
+struct SpinFine {
+  double cost = std::numeric_limits<double>::infinity(), x = 0, y = 0, a = 0;
+};
+template <class Ok>
+inline SpinFine spin_refine(const DistField& f, const SpinArc& arc, int k, double cx, double cy, double x0, double y0,
+                            double a0, double hxy, double hyaw, const SpinParams& p, Ok ok) {
+  SpinFine best;
+  std::vector<double> md;
+  const int fx = p.fine_xy > 0 ? static_cast<int>(std::round(hxy / p.fine_xy)) : 0;
+  const int fa = p.fine_yaw > 0 ? static_cast<int>(std::round(hyaw / p.fine_yaw)) : 0;
+  for (int ia = -fa; ia <= fa; ++ia)
+    for (int ix = -fx; ix <= fx; ++ix)
+      for (int iy = -fx; iy <= fx; ++iy) {
+        const double dx = x0 + ix * p.fine_xy, dy = y0 + iy * p.fine_xy, da = a0 + ia * p.fine_yaw;
+        if (!ok(cx + dx, cy + dy)) continue;
+        spin_min_dist(f, arc, k, cx, cy, dx, dy, da, md);
+        const double c = spin_cost(md, p.gate);
+        if (c < best.cost) best = {c, dx, dy, da};
+      }
+  return best;
+}
+
+// 고르게 솎고 돈 양·메아리 수를 본다. 못 쓰면 res.why 를 채우고 false
+inline bool spin_prepare(std::vector<SonarHit>& hits, double turned, const SpinParams& p, SpinResult& res) {
   if (p.max_echoes > 0 && static_cast<int>(hits.size()) > p.max_echoes) {
     std::vector<SonarHit> keep;
     keep.reserve(p.max_echoes);
@@ -110,20 +169,54 @@ inline SpinResult spin_localize(const DistField& f, const Grid& grid, std::vecto
     hits.swap(keep);
   }
   res.echoes = static_cast<int>(hits.size());
+  char buf[96];
   if (turned < p.min_turn) {
-    char buf[96];
     std::snprintf(buf, sizeof(buf), "한 바퀴를 다 못 돎 (%.0f° < %.0f°)", turned * 180 / M_PI, p.min_turn * 180 / M_PI);
     res.why = buf;
-    return res;
+    return false;
   }
   if (res.echoes < p.min_echoes) {
-    char buf[96];
     std::snprintf(buf, sizeof(buf), "메아리가 너무 적음 (%d < %d 개)", res.echoes, p.min_echoes);
     res.why = buf;
-    return res;
+    return false;
   }
+  return true;
+}
+
+// 찾은 자세 (bx, by, ba) 의 맞음·비용을 재고 애매함(ratio, 미리 채움)·맞음 문턱으로 받아들일지 정한다
+inline void spin_judge(const DistField& f, const SpinArc& arc, int k, double cx, double cy, double bx, double by, double ba,
+                       const SpinParams& p, SpinResult& res) {
+  std::vector<double> md;
+  spin_min_dist(f, arc, k, cx, cy, bx, by, ba, md);
+  res.cost = spin_cost(md, p.gate);
+  res.inlier = md.empty() ? 0.0
+                          : static_cast<double>(std::count_if(md.begin(), md.end(), [&](double d) { return d <= p.inlier_dist; })) /
+                                static_cast<double>(md.size());
+  res.dx = bx;
+  res.dy = by;
+  res.dyaw = std::remainder(ba, 2 * M_PI);
+  char buf[128];
+  if (res.ratio < p.min_ratio) {
+    std::snprintf(buf, sizeof(buf), "답이 뚜렷하지 않음 (2 등 / 1 등 %.2f < %.2f)", res.ratio, p.min_ratio);
+    res.why = buf;
+  } else if (res.inlier < p.min_inlier) {
+    std::snprintf(buf, sizeof(buf), "찾은 자세에서도 지도와 맞는 메아리가 적음 (%.0f %% < %.0f %%)", 100 * res.inlier,
+                  100 * p.min_inlier);
+    res.why = buf;
+  } else {
+    res.accepted = true;
+  }
+}
+}  // namespace detail
+
+// hits: 한 바퀴 동안 메아리 — 센서 자세는 지금 추정(사전 map → odom)으로 지도에 놓은 것. (cx, cy) = 돌기 시작한 로봇 자리(같은 추정).
+// grid 는 로봇 자리가 벽 칸에 떨어지는 후보를 빼는 데만 쓴다. turned = 실제로 돈 양 (rad, 절댓값 합)
+inline SpinResult spin_localize(const DistField& f, const Grid& grid, std::vector<SonarHit> hits, double cx, double cy,
+                                double turned, const SpinParams& p) {
+  SpinResult res;
+  if (!detail::spin_prepare(hits, turned, p, res)) return res;
   const int k = std::max(1, p.arc_points);
-  const detail::SpinArc arc = detail::spin_arcs(hits, cx, cy, k);
+  const detail::SpinArc arc = detail::spin_arcs(hits, cx, cy, k);   // 지역 찾기는 빈 곳 증거를 안 씀 (11-24 녹화: 쓰면 방향이 0.2° → ±4° 로 흩어짐)
   const size_t n = hits.size();
 
   // ---- 거친 훑기: 가장 가까운 칸 값으로 빠르게 ----
@@ -207,54 +300,320 @@ inline SpinResult spin_localize(const DistField& f, const Grid& grid, std::vecto
       }
 
   // ---- 고운 훑기: 거친 후보 둘레 거친 칸 ± 안을 겹선형으로 (1 등·2 등 둘 다 — 같은 곱기로 견줘야 애매함이 고르다) ----
-  std::vector<double> mdist;
-  const int fx = p.fine_xy > 0 ? static_cast<int>(std::round(p.coarse_xy / p.fine_xy)) : 0;
-  const int fa = p.fine_yaw > 0 ? static_cast<int>(std::round(p.coarse_yaw / p.fine_yaw)) : 0;
-  struct Fine {
-    double cost = std::numeric_limits<double>::infinity(), x = 0, y = 0, a = 0;
-  };
+  const auto free_cell = [&](double x, double y) { return !occupied(grid, x, y); };
   const auto refine = [&](size_t ci) {
-    Fine best;
     const double cbx = (static_cast<int>((ci / side) % side) - nxy) * p.coarse_xy;
     const double cby = (static_cast<int>(ci % side) - nxy) * p.coarse_xy;
     const double cba = (static_cast<int>(ci / (static_cast<size_t>(side) * side)) - nyaw) * p.coarse_yaw;
-    for (int ia = -fa; ia <= fa; ++ia)
-      for (int ix = -fx; ix <= fx; ++ix)
-        for (int iy = -fx; iy <= fx; ++iy) {
-          const double dx = cbx + ix * p.fine_xy, dy = cby + iy * p.fine_xy, da = cba + ia * p.fine_yaw;
-          if (occupied(grid, cx + dx, cy + dy)) continue;
-          detail::spin_min_dist(f, arc, k, cx, cy, dx, dy, da, mdist);
-          const double c = detail::spin_cost(mdist, p.gate);
-          if (c < best.cost) best = {c, dx, dy, da};
-        }
-    return best;
+    return detail::spin_refine(f, arc, k, cx, cy, cbx, cby, cba, p.coarse_xy, p.coarse_yaw, p, free_cell);
   };
-  const Fine b1 = refine(best_i);
-  const double bx = b1.x, by = b1.y, ba = b1.a;
+  const detail::SpinFine b1 = refine(best_i);
   if (second_i < costs.size()) {
-    const Fine b2 = refine(second_i);
+    const detail::SpinFine b2 = refine(second_i);
     res.ratio = b1.cost > 0.0 ? b2.cost / b1.cost : std::numeric_limits<double>::infinity();
   } else {
     res.ratio = std::numeric_limits<double>::infinity();   // 다른 후보가 없음 (찾는 범위가 alt 보다 좁음)
   }
-  detail::spin_min_dist(f, arc, k, cx, cy, bx, by, ba, mdist);
-  res.cost = detail::spin_cost(mdist, p.gate);
-  res.inlier = static_cast<double>(std::count_if(mdist.begin(), mdist.end(), [&](double d) { return d <= p.inlier_dist; })) /
-               static_cast<double>(n);
-  res.dx = bx;
-  res.dy = by;
-  res.dyaw = ba;
-  char buf[128];
-  if (res.ratio < p.min_ratio) {
-    std::snprintf(buf, sizeof(buf), "답이 뚜렷하지 않음 (2 등 / 1 등 %.2f < %.2f)", res.ratio, p.min_ratio);
-    res.why = buf;
-  } else if (res.inlier < p.min_inlier) {
-    std::snprintf(buf, sizeof(buf), "찾은 자세에서도 지도와 맞는 메아리가 적음 (%.0f %% < %.0f %%)", 100 * res.inlier,
-                  100 * p.min_inlier);
-    res.why = buf;
-  } else {
-    res.accepted = true;
+  detail::spin_judge(f, arc, k, cx, cy, b1.x, b1.y, b1.a, p, res);
+  return res;
+}
+
+// ---- 지도 전체 찾기: 사전 없이 지도의 모든 빈 칸 · 모든 방향에서 가장 잘 맞는 자세 ----
+// 라이다 2D Pose Estimate 없이 연기 모드를 시작하려면 "지금 추정 둘레" 가 아니라 지도 전체를 봐야 한다.
+// 그냥 다 훑으면 (지도 수천 칸 × 방향 수백 × 메아리 수백) 너무 많아 가지치기(branch and bound)로 찾는다 —
+// Cartographer 의 빠른 상관 스캔 맞추기(Hess · Kohler · Rapp · Andor, "Real-Time Loop Closure in 2D LIDAR SLAM", ICRA 2016,
+// cartographer/mapping/internal/2d/scan_matching/fast_correlative_scan_matcher_2d.cc, Apache-2.0)의 방법을 우리 비용에 맞춰 옮김:
+//   - 방향은 칸으로 나눠 다 본다(가장 먼 메아리 끝이 한 칸 넘게 안 뛰는 간격, 같은 논문 식).
+//   - 자리는 2^h 칸 묶음 단위로 나눠 간다. 묶음 안 어느 자리에서든 비용이 이보다 작을 수 없는 "하한" 을 미리 만든 표로 바로 잰다:
+//     표 M_h(x, y) = [x, x+2^h) × [y, y+2^h) 안 벽 거리의 최솟값 → 메아리마다 호 점들의 M_h 최솟값으로 비용을 내면 묶음 안 모든 자리 비용 이하.
+//     (Cartographer 는 점수 최댓값 표, 우리는 벽 거리 비용이라 최솟값 표 — 같은 뜻)
+//   - 하한이 지금까지 찾은 것보다 나쁜 묶음은 통째로 버리고, 좋은 묶음부터 4 조각으로 나눈다. 버린 것 중에 더 좋은 답은 없으므로 다 훑은 것과 같은 답.
+// 애매함: 1 등 비용 × global_enum 안의 칸 후보를 모두 모아 그중 따로 떨어진 골(둘레보다 낮은 칸, 1 등에서 alt 넘게)을 2 등으로 —
+//   지역 찾기(spin_localize)와 같은 뜻. 1 등 · 2 등 둘레를 곱게(겹선형) 다듬어 견준다. 대칭인 방은 여기서 안 받아들임.
+// 결과는 spin_localize 와 같은 꼴: 사전(hits 를 놓은 추정)의 (cx, cy) 둘레로 dyaw 돌리고 (dx, dy) 옮김. 사전은 아무 값이어도 된다(답에 영향 없음).
+inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std::vector<SonarHit> hits, double cx, double cy,
+                                       double turned, const SpinParams& p) {
+  SpinResult res;
+  if (!detail::spin_prepare(hits, turned, p, res)) return res;
+  const int k = std::max(1, p.arc_points);
+  const detail::SpinArc arc = detail::spin_arcs(hits, cx, cy, k, p.free_margin, p.free_start, f.resolution);
+  const size_t n = hits.size();
+  const int W = f.width, H = f.height;
+  const double res_m = f.resolution;
+
+  // 가지치기에 쓸 메아리 (고르게 솎음)
+  const size_t ne = std::min(n, static_cast<size_t>(std::max(1, p.global_echoes)));
+  double rmax = 0.0;
+  for (const auto& h : hits) rmax = std::max(rmax, std::hypot(h.x - cx, h.y - cy) + h.r);
+  // 방향 칸: 가장 먼 점이 한 칸 넘게 안 뛰게 (Hess 2016: δθ = acos(1 − r² / 2 d²))
+  const double dth = p.global_yaw > 0 ? p.global_yaw
+                                       : std::acos(std::clamp(1.0 - res_m * res_m / (2.0 * rmax * rmax), -1.0, 1.0));
+  const int na = std::max(1, static_cast<int>(std::ceil(2 * M_PI / std::max(dth, 1e-3))));
+  const double step = 2 * M_PI / na;
+
+  // 벽 거리 최솟값 표 (지도 둘레를 메아리가 닿는 만큼 넓힘 — 지도 밖은 가장자리 값, DistField::cell 과 같음)
+  const int D = std::clamp(p.global_depth, 0, 12);
+  const int P = static_cast<int>(std::ceil(rmax / res_m)) + 2;
+  const int EW = W + 2 * P, EH = H + 2 * P;
+  std::vector<std::vector<float>> M(D + 1, std::vector<float>(static_cast<size_t>(EW) * EH));
+  for (int y = 0; y < EH; ++y)
+    for (int x = 0; x < EW; ++x) M[0][static_cast<size_t>(y) * EW + x] = static_cast<float>(std::fabs(f.cell(x - P, y - P)));
+  for (int h = 1; h <= D; ++h) {
+    const int s = 1 << (h - 1);
+    const auto& A = M[h - 1];
+    auto& B = M[h];
+    for (int y = 0; y < EH; ++y)
+      for (int x = 0; x < EW; ++x) {
+        const int x2 = std::min(x + s, EW - 1), y2 = std::min(y + s, EH - 1);
+        B[static_cast<size_t>(y) * EW + x] = std::min(std::min(A[static_cast<size_t>(y) * EW + x], A[static_cast<size_t>(y) * EW + x2]),
+                                                      std::min(A[static_cast<size_t>(y2) * EW + x], A[static_cast<size_t>(y2) * EW + x2]));
+      }
   }
+  // 로봇이 설 수 있는 칸 (알려진 빈 칸 · 벽에서 min_clear 넘게) — 묶음 안에 하나라도 있나 표
+  std::vector<std::vector<char>> S(D + 1, std::vector<char>(static_cast<size_t>(W) * H, 0));
+  for (int y = 0; y < H; ++y)
+    for (int x = 0; x < W; ++x) {
+      const int v = grid.data[static_cast<size_t>(y) * W + x];
+      S[0][static_cast<size_t>(y) * W + x] = v >= 0 && v < grid.occupied_threshold && f.cell(x, y) >= p.min_clear;
+    }
+  for (int h = 1; h <= D; ++h) {
+    const int s = 1 << (h - 1);
+    for (int y = 0; y < H; ++y)
+      for (int x = 0; x < W; ++x) {
+        const auto at = [&](int xx, int yy) { return xx < W && yy < H && S[h - 1][static_cast<size_t>(yy) * W + xx]; };
+        S[h][static_cast<size_t>(y) * W + x] = at(x, y) || at(x + s, y) || at(x, y + s) || at(x + s, y + s);
+      }
+  }
+
+  // 방향마다 호 점의 격자 칸 어긋남 (로봇 자리 칸 기준, 지도 → 격자 축)
+  const double gc = std::cos(-f.origin_yaw) / res_m, gs = std::sin(-f.origin_yaw) / res_m;
+  std::vector<std::vector<int>> offs(na);
+  for (int ia = 0; ia < na; ++ia) {
+    const double a = ia * step, c = std::cos(a), s = std::sin(a);
+    auto& o = offs[ia];
+    o.reserve(ne * k * 2);
+    for (size_t i = 0; i < ne; ++i) {
+      const size_t e = i * n / ne;
+      for (int j = 0; j < k; ++j) {
+        const size_t q = e * k + j;
+        const double qx = c * arc.x[q] - s * arc.y[q], qy = s * arc.x[q] + c * arc.y[q];
+        o.push_back(static_cast<int>(std::lround(gc * qx - gs * qy)) + P);
+        o.push_back(static_cast<int>(std::lround(gs * qx + gc * qy)) + P);
+      }
+    }
+  }
+  // 빈 곳 점의 칸 어긋남 (가지치기 메아리만) — 칸 하나(h = 0)의 비용에만 쓴다. 묶음 하한은 이것을 빼고 재므로(비용을 늘리기만 함) 여전히 하한
+  std::vector<std::vector<int>> foffs(na);
+  std::vector<size_t> fst(ne + 1, 0);
+  std::vector<char> wall_ext(static_cast<size_t>(EW) * EH);
+  for (int y = 0; y < EH; ++y)
+    for (int x = 0; x < EW; ++x) wall_ext[static_cast<size_t>(y) * EW + x] = f.cell(x - P, y - P) < 0.0;
+  for (int ia = 0; ia < na; ++ia) {
+    const double a = ia * step, c = std::cos(a), s = std::sin(a);
+    auto& o = foffs[ia];
+    for (size_t i = 0; i < ne; ++i) {
+      const size_t e = i * n / ne;
+      for (size_t q = arc.fs[e]; q < arc.fs[e + 1]; ++q) {
+        const double qx = c * arc.fx[q] - s * arc.fy[q], qy = s * arc.fx[q] + c * arc.fy[q];
+        o.push_back(static_cast<int>(std::lround(gc * qx - gs * qy)) + P);
+        o.push_back(static_cast<int>(std::lround(gs * qx + gc * qy)) + P);
+      }
+      if (ia == 0) fst[i + 1] = o.size() / 2;
+    }
+  }
+  const float gate2 = static_cast<float>(p.gate * p.gate);
+  // 묶음 (ia, x, y, h) 의 하한 — h = 0 이면 그 칸의 비용 그대로
+  const auto bound = [&](int ia, int x, int y, int h) {
+    const auto& o = offs[ia];
+    const auto& m = M[h];
+    float sum = 0.0f;
+    for (size_t i = 0; i < ne; ++i) {
+      float best = std::numeric_limits<float>::infinity();
+      for (int j = 0; j < k; ++j) {
+        const size_t q = (i * k + j) * 2;
+        const int u = std::clamp(x + o[q], 0, EW - 1), v = std::clamp(y + o[q + 1], 0, EH - 1);
+        best = std::min(best, m[static_cast<size_t>(v) * EW + u]);
+      }
+      sum += std::min(best * best, gate2);
+    }
+    return sum / static_cast<float>(ne);
+  };
+  // 칸 하나의 비용 = 하한(h = 0) + 빈 곳 증거
+  const auto leaf_cost = [&](int ia, int x, int y) {
+    const auto& o = offs[ia];
+    const auto& fo = foffs[ia];
+    const auto& m = M[0];
+    float sum = 0.0f;
+    for (size_t i = 0; i < ne; ++i) {
+      bool blocked = false;
+      for (size_t q = fst[i]; q < fst[i + 1] && !blocked; ++q) {
+        const int u = std::clamp(x + fo[2 * q], 0, EW - 1), v = std::clamp(y + fo[2 * q + 1], 0, EH - 1);
+        blocked = wall_ext[static_cast<size_t>(v) * EW + u];
+      }
+      if (blocked) {
+        sum += gate2;
+        continue;
+      }
+      float best = std::numeric_limits<float>::infinity();
+      for (int j = 0; j < k; ++j) {
+        const size_t q = (i * k + j) * 2;
+        const int u = std::clamp(x + o[q], 0, EW - 1), v = std::clamp(y + o[q + 1], 0, EH - 1);
+        best = std::min(best, m[static_cast<size_t>(v) * EW + u]);
+      }
+      sum += std::min(best * best, gate2);
+    }
+    return sum / static_cast<float>(ne);
+  };
+
+  // 두 걸음: ① 벽 가까움 비용만으로 가지치기해 1 등 × global_enum 안 칸을 모두 모으고 ② 그 칸들만 빈 곳 증거를 더한 비용으로 다시 잰다.
+  // 빈 곳 증거를 가지치기 안에서 칸마다 재면 하한과 차이가 커져 너무 많은 칸을 열었다(1124 녹화 10 분 넘음).
+  // 빈 곳 증거는 비용을 늘리기만 하므로 ② 비용 ≤ 문턱 인 칸은 모두 ① 에서 모였다 — 문턱이 모자라면 문턱을 올려 ① 을 다시 한다.
+  struct Leaf {
+    float cost;
+    int ia, x, y;
+  };
+  std::vector<Leaf> leaves;
+  float best = std::numeric_limits<float>::infinity(), tau_fixed = -1.0f;
+  const float ratio_enum = static_cast<float>(std::max(1.0, p.global_enum));
+  const auto tau = [&] {
+    if (tau_fixed > 0.0f) return tau_fixed;
+    return std::isfinite(best) ? best * ratio_enum : std::numeric_limits<float>::infinity();
+  };
+  struct Node {
+    float b;
+    int x, y;
+  };
+  std::function<void(int, int, int, int, float)> visit = [&](int ia, int x, int y, int h, float b) {
+    if (b > tau()) return;
+    if (h == 0) {
+      leaves.push_back({b, ia, x, y});
+      best = std::min(best, b);
+      return;
+    }
+    const int s = 1 << (h - 1);
+    Node ch[4];
+    int nc = 0;
+    for (const auto& d : {std::array<int, 2>{0, 0}, {s, 0}, {0, s}, {s, s}}) {
+      const int xx = x + d[0], yy = y + d[1];
+      if (xx >= W || yy >= H || !S[h - 1][static_cast<size_t>(yy) * W + xx]) continue;
+      ch[nc++] = {bound(ia, xx, yy, h - 1), xx, yy};
+    }
+    std::sort(ch, ch + nc, [](const Node& a, const Node& b2) { return a.b < b2.b; });
+    for (int i = 0; i < nc; ++i) visit(ia, ch[i].x, ch[i].y, h - 1, ch[i].b);
+  };
+  struct Top {
+    float b;
+    int ia, x, y;
+  };
+  std::vector<Top> tops;
+  const int B = 1 << D;
+  for (int ia = 0; ia < na; ++ia)
+    for (int y = 0; y < H; y += B)
+      for (int x = 0; x < W; x += B)
+        if (S[D][static_cast<size_t>(y) * W + x]) tops.push_back({bound(ia, x, y, D), ia, x, y});
+  std::sort(tops.begin(), tops.end(), [](const Top& a, const Top& b2) { return a.b < b2.b; });
+  // ① → ② : kept = ① 문턱 안 칸의 ② 비용, t_end = 그 문턱
+  std::vector<Leaf> kept;
+  float t_end = 0.0f;
+  const auto run = [&] {
+    leaves.clear();
+    for (const auto& t : tops) visit(t.ia, t.x, t.y, D, t.b);
+    t_end = tau();
+    kept.clear();
+    for (const auto& l : leaves)
+      if (l.cost <= t_end) kept.push_back({arc.fx.empty() ? l.cost : leaf_cost(l.ia, l.x, l.y), l.ia, l.x, l.y});
+  };
+  run();
+  if (kept.empty()) {
+    res.why = "지도에 로봇이 설 수 있는 빈 칸이 없음";
+    return res;
+  }
+  float best2 = std::numeric_limits<float>::infinity();
+  for (const auto& l : kept) best2 = std::min(best2, l.cost);
+  // ② 1 등 × global_enum 안의 칸은 다 봐야 2 등을 놓치지 않는다
+  if (best2 * ratio_enum > t_end) {
+    tau_fixed = best2 * ratio_enum;
+    run();
+  }
+  t_end = std::min(t_end, best2 * ratio_enum);
+
+  // 1 등 비용 × global_enum 안 칸들 중 따로 떨어진 골 (둘레 26 칸 — 방향은 한 바퀴 이어짐 — 보다 낮거나 같음)
+  std::unordered_map<long long, float> cost_of;
+  const auto key = [&](int ia, int x, int y) { return (static_cast<long long>(ia) * H + y) * W + x; };
+  for (const auto& l : kept) cost_of[key(l.ia, l.x, l.y)] = l.cost;
+  std::vector<Leaf> minima;
+  for (const auto& l : kept) {
+    if (l.cost > t_end) continue;
+    bool is_min = true;
+    for (int da = -1; da <= 1 && is_min; ++da)
+      for (int dx = -1; dx <= 1 && is_min; ++dx)
+        for (int dy = -1; dy <= 1 && is_min; ++dy) {
+          if (!da && !dx && !dy) continue;
+          const int a = (l.ia + da + na) % na, x = l.x + dx, y = l.y + dy;
+          if (x < 0 || y < 0 || x >= W || y >= H) continue;
+          const auto it = cost_of.find(key(a, x, y));
+          if (it != cost_of.end() && it->second < l.cost) is_min = false;   // 없는 칸은 비용이 t_end 보다 큼 (가지치기로 버림)
+        }
+    if (is_min) minima.push_back(l);
+  }
+  std::sort(minima.begin(), minima.end(), [](const Leaf& a, const Leaf& b2) { return a.cost < b2.cost; });
+  // 칸 → 사전 기준 (dx, dy, dyaw)
+  const double co = std::cos(f.origin_yaw), si = std::sin(f.origin_yaw);
+  const auto cell_xy = [&](int x, int y, double& mx, double& my) {
+    const double lx = (x + 0.5) * res_m, ly = (y + 0.5) * res_m;
+    mx = f.origin_x + co * lx - si * ly;
+    my = f.origin_y + si * lx + co * ly;
+  };
+  const auto far = [&](double x1, double y1, double a1, double x2, double y2, double a2) {
+    return std::hypot(x1 - x2, y1 - y2) > p.alt_xy || std::fabs(std::remainder(a1 - a2, 2 * M_PI)) > p.alt_yaw;
+  };
+  struct Basin {
+    double x, y, a;
+  };
+  std::vector<Basin> basins;
+  for (const auto& l : minima) {
+    double mx, my;
+    cell_xy(l.x, l.y, mx, my);
+    const Basin b{mx - cx, my - cy, l.ia * step};
+    bool distinct = true;
+    for (const auto& o : basins)
+      if (!far(b.x, b.y, b.a, o.x, o.y, o.a)) distinct = false;
+    if (!distinct) continue;
+    basins.push_back(b);
+    if (static_cast<int>(basins.size()) >= std::max(1, p.global_keep)) break;
+  }
+  res.basins = static_cast<int>(basins.size());
+  // 골마다 칸 ± · 방향 칸 ± 를 곱게 (메아리 전부, 겹선형) → 1 등 · 2 등
+  const auto standable = [&](double x, double y) {
+    const long i = cell_index(grid, x, y);
+    if (i < 0) return false;
+    const int v = grid.data[static_cast<size_t>(i)];
+    return v >= 0 && v < grid.occupied_threshold && f.at(x, y) >= p.min_clear;
+  };
+  std::vector<detail::SpinFine> fine;
+  for (const auto& b : basins) fine.push_back(detail::spin_refine(f, arc, k, cx, cy, b.x, b.y, b.a, res_m, step, p, standable));
+  size_t i1 = 0;
+  for (size_t i = 1; i < fine.size(); ++i)
+    if (fine[i].cost < fine[i1].cost) i1 = i;
+  if (!std::isfinite(fine[i1].cost)) {
+    res.why = "지도에 로봇이 설 수 있는 빈 칸이 없음";
+    return res;
+  }
+  double c2 = std::numeric_limits<double>::infinity();
+  for (size_t i = 0; i < fine.size(); ++i)
+    if (i != i1 && far(fine[i].x, fine[i].y, fine[i].a, fine[i1].x, fine[i1].y, fine[i1].a)) c2 = std::min(c2, fine[i].cost);
+  // 다른 골이 1 등 × global_enum 안에 없으면 애매함은 그보다 크다 (무한으로 적음)
+  res.ratio = fine[i1].cost > 0.0 ? c2 / fine[i1].cost : std::numeric_limits<double>::infinity();
+  // 마지막 다듬기는 빈 곳 증거 없이 (지역 찾기와 같은 비용) — 빈 곳 증거는 "어느 골인가" 를 가리는 데만 쓴다.
+  // 11-24 녹화: 빈 곳 증거로 다듬으면 방향이 정답과 1 ~ 5° 어긋났고(가장 가까운 칸으로 보는 거친 검사), 없이 다듬은 지역 찾기는 0.2° 안팎
+  detail::SpinArc arc0 = arc;
+  arc0.fx.clear();
+  arc0.fy.clear();
+  arc0.fs.clear();
+  const detail::SpinFine pol = detail::spin_refine(f, arc0, k, cx, cy, fine[i1].x, fine[i1].y, fine[i1].a, 2 * res_m,
+                                                   std::max(2 * step, p.alt_yaw * 0.5), p, standable);
+  const detail::SpinFine& fin = std::isfinite(pol.cost) ? pol : fine[i1];
+  detail::spin_judge(f, arc0, k, cx, cy, fin.x, fin.y, fin.a, p, res);
   return res;
 }
 

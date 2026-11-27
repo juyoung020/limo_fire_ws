@@ -15,8 +15,10 @@
 //   --sweep: 메아리 시각 밀기 · 장착 방향 · 원뿔 폭을 바꿔 맞음 비율이 어디서 가장 큰지 (실물 장착·시각 확인).
 // 제자리 한 바퀴 시작 자세 찾기 시험 (--spin, --spin-window 시작,끝 [s, 녹화 처음부터]): 녹화에서 제자리 회전 구간(바퀴 + IMU)을 찾아
 //   그 구간 메아리로 노드와 같은 spin_localize 를 돌린다. 시작 자세는 정답(라이다)을 정해 둔 만큼 틀어 놓고, 찾은 자세를 정답과 견준다.
+//   --spin-global: 같은 시험을 지도 전체 찾기(spin_localize_global — 사전 없이)로. 방 반대편 · 뒤돌아선 사전 넷을 더 본다.
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cmath>
 #include <cstdio>
 #include <cstring>
@@ -282,6 +284,14 @@ void apply_kv(Cfg& c, const std::string& k, double v) {
   else if (k == "spin_localize.min_inlier") c.sp.min_inlier = v;
   else if (k == "spin_localize.alt_xy") c.sp.alt_xy = v;
   else if (k == "spin_localize.alt_yaw") c.sp.alt_yaw = v;
+  else if (k == "spin_localize.global_yaw") c.sp.global_yaw = v;
+  else if (k == "spin_localize.global_echoes") c.sp.global_echoes = static_cast<int>(v);
+  else if (k == "spin_localize.global_depth") c.sp.global_depth = static_cast<int>(v);
+  else if (k == "spin_localize.global_enum") c.sp.global_enum = v;
+  else if (k == "spin_localize.global_keep") c.sp.global_keep = static_cast<int>(v);
+  else if (k == "spin_localize.min_clear") c.sp.min_clear = v;
+  else if (k == "spin_localize.free_margin") c.sp.free_margin = v;
+  else if (k == "spin_localize.free_start") c.sp.free_start = v;
   else if (k.rfind("spin_localize.", 0) == 0) {   // 노드만 쓰는 값 (회전 속도·시간 등)
   } else if (k == "truth_min_ratio") c.truth_min_ratio = v;
   else if (k == "truth_max_w") c.truth_max_w = v;
@@ -328,6 +338,7 @@ int main(int argc, char** argv) {
   bool sweep = false;
   bool entry_align = false;
   bool spin = false;                                // 제자리 회전 구간을 찾아 시작 자세 찾기 시험
+  bool spin_global = false;                         // --spin-global: 지도 전체 찾기(spin_localize_global) — 사전 없이
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
@@ -349,6 +360,7 @@ int main(int argc, char** argv) {
     else if (k == "--sweep") sweep = true;
     else if (k == "--entry-align") entry_align = true;
     else if (k == "--spin") spin = true;
+    else if (k == "--spin-global") spin = spin_global = true;
     else if (k == "--spin-window" && i + 1 < argc) {
       const std::string s = argv[++i];
       const auto c = s.find(',');
@@ -364,7 +376,7 @@ int main(int argc, char** argv) {
   if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu")) {
     std::fprintf(stderr, "smoke_replay <녹화> [--params smoke_mode.yaml] [--set k=v] [--entries 10] [--duration 60] "
                          "[--echo-csv f] [--trace f] [--truth-csv f] [--odom-source ekf|wheel_imu] [--sweep] [--map-before s] "
-                         "[--entry-align] [--map-file yaml] [--spin] [--spin-window a,b]\n");
+                         "[--entry-align] [--map-file yaml] [--spin] [--spin-global] [--spin-window a,b]\n");
     return 2;
   }
   Cfg cfg;
@@ -703,11 +715,15 @@ int main(int argc, char** argv) {
       if (s0 >= 0) wins.emplace_back(s0, last);
     }
     // 틀기 (자리 m 동쪽 · 북쪽, 방향 °) — 0 과 노드가 실제로 만난 크기(11-27: 0.3 ~ 1.3 m · 20 ~ 38°)까지
-    const std::vector<std::array<double, 3>> perturb = {{0, 0, 0},       {0.3, 0, 10},     {0, -0.3, -10},  {0.6, 0.3, 20},
+    std::vector<std::array<double, 3>> perturb = {{0, 0, 0},       {0.3, 0, 10},     {0, -0.3, -10},  {0.6, 0.3, 20},
                                                         {-0.5, -0.5, -20}, {1.0, 0, 30},   {0, 1.0, -30},   {-0.8, 0.6, 40},
                                                         {0.7, -0.9, -40}, {1.2, 0.5, 0},   {0, 0, 40},      {-1.0, -0.8, 15}};
-    std::printf("제자리 한 바퀴 시험 (시각 밀기 %.2f s, 찾는 범위 ±%.1f m · ±%.0f°, 받아들임 2 등/1 등 ≥ %.2f · 맞음 ≥ %.0f %%):\n",
-                cfg.spin_stamp_offset, cfg.sp.search_xy, cfg.sp.search_yaw * 180 / M_PI, cfg.sp.min_ratio,
+    // 지도 전체 찾기는 사전과 상관없어야 한다 — 방 반대편 · 뒤돌아선 사전도 본다
+    if (spin_global) perturb.insert(perturb.end(), {{3.0, -2.0, 120}, {-2.0, 4.0, 180}, {5.0, 0.0, -90}, {-4.0, -3.0, -150}});
+    char range_txt[64];
+    std::snprintf(range_txt, sizeof(range_txt), "±%.1f m · ±%.0f°", cfg.sp.search_xy, cfg.sp.search_yaw * 180 / M_PI);
+    std::printf("제자리 한 바퀴 시험 (시각 밀기 %.2f s, 찾는 범위 %s, 받아들임 2 등/1 등 ≥ %.2f · 맞음 ≥ %.0f %%):\n",
+                cfg.spin_stamp_offset, spin_global ? "지도 전체 · 모든 방향" : range_txt, cfg.sp.min_ratio,
                 100 * cfg.sp.min_inlier);
     int n_try = 0, n_acc = 0, n_acc_ok = 0, n_acc_bad = 0, n_ok_rej = 0;
     for (const auto& [t0, t1] : wins) {
@@ -766,7 +782,20 @@ int main(int argc, char** argv) {
           const Pose2 m = compose(mo, e.s);
           hits.push_back({m.x, m.y, m.yaw, e.r, e.fov});
         }
-        const SpinResult r = spin_localize(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp);
+        const auto c0 = std::chrono::steady_clock::now();
+        const SpinResult r = spin_global ? spin_localize_global(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp)
+                                         : spin_localize(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp);
+        const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
+        // 정답 자세의 같은 비용 (찾은 답이 정답보다 지도에 더 잘 맞으면 메아리만으로는 못 가림)
+        double truth_cost = 0.0, truth_in = 0.0;
+        {
+          const detail::SpinArc arc = detail::spin_arcs(hits, wrong.x, wrong.y, std::max(1, cfg.sp.arc_points));   // 받아들임 판정과 같은 비용 (빈 곳 증거 없음)
+          std::vector<double> md;
+          detail::spin_min_dist(dist, arc, std::max(1, cfg.sp.arc_points), wrong.x, wrong.y, tb->x - wrong.x, tb->y - wrong.y,
+                                tb->yaw - wrong.yaw, md);
+          truth_cost = detail::spin_cost(md, cfg.sp.gate);
+          for (double v : md) truth_in += v <= cfg.sp.inlier_dist ? 1.0 / md.size() : 0.0;
+        }
         const double ex = wrong.x + r.dx - tb->x, ey = wrong.y + r.dy - tb->y;
         const double eyaw = std::remainder(wrong.yaw + r.dyaw - tb->yaw, 2 * M_PI) * 180 / M_PI;
         const bool good = std::hypot(ex, ey) <= 0.10 && std::fabs(eyaw) <= 3.0;
@@ -777,8 +806,8 @@ int main(int argc, char** argv) {
         } else if (good) {
           ++n_ok_rej;
         }
-        std::printf("    틀어서 %.2f m · %+3.0f° → 찾음 %.2f m · %+5.1f° %s | 2 등/1 등 %.2f · 맞음 %.0f %% · %s\n",
-                    std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", r.ratio, 100 * r.inlier,
+        std::printf("    틀어서 %.2f m · %+3.0f° → 찾음 %.2f m · %+5.1f° %s | 2 등/1 등 %.2f · 맞음 %.0f %% · 골 %d · 비용 %.4f (정답 %.4f · 맞음 %.0f %%) · %.0f ms · %s\n",
+                    std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", r.ratio, 100 * r.inlier, r.basins, r.cost, truth_cost, 100 * truth_in, ms,
                     r.accepted ? "받아들임" : ("안 받아들임: " + r.why).c_str());
       }
     }
