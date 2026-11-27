@@ -301,6 +301,7 @@ int main(int argc, char** argv) {
   int entries = 10;
   double duration = 60.0;
   bool sweep = false;
+  bool entry_align = false;   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
   std::vector<std::string> range_topics = {"/ultrasonic/front_left", "/ultrasonic/front_right"};
@@ -319,6 +320,7 @@ int main(int argc, char** argv) {
     else if (k == "--truth-csv" && i + 1 < argc) truth_csv = argv[++i];
     else if (k == "--odom-source" && i + 1 < argc) odom_source = argv[++i];
     else if (k == "--sweep") sweep = true;
+    else if (k == "--entry-align") entry_align = true;
     else if (k == "--map-before" && i + 1 < argc) map_before = std::stod(argv[++i]);
     else if (k == "--map-file" && i + 1 < argc) map_file = argv[++i];
     else if (bag.empty()) bag = k;
@@ -586,6 +588,50 @@ int main(int argc, char** argv) {
     if (!mo || !ob) return std::nullopt;
     return compose(*mo, *ob);
   };
+
+  // ---- 진입 자세 고치기 시험 (--entry-align) ----
+  // 녹화의 map → odom(평상시 AMCL · 연기 모드 추정)으로 스캔을 지도에 놓고, 노드와 같은 값(entry_check.align_* 기본)으로 맞춘다.
+  // 고친 자세를 정답(라이다 맞춤, 있으면)과 견준다. 이미 맞는 자세(비율 ≥ 0.6)는 노드에선 고치지 않지만 여기선 얼마나 옮기는지도 봄
+  if (entry_align) {
+    EntryCheckParams ep;
+    std::printf("진입 자세 고치기 시험 (±%.1f m · ±%.0f°):\n", ep.align_xy, ep.align_yaw * 180 / M_PI);
+    double next = t_begin;
+    for (const auto& s : scans) {
+      if (s.t < next) continue;
+      const auto mo = carto.at(s.t, 0.5);
+      const auto ob = ekf.at(s.t, 0.1);
+      if (!mo || !ob) continue;
+      next = s.t + 10.0;
+      const Pose2 mb = compose(*mo, *ob);
+      std::vector<std::pair<double, double>> all;
+      for (size_t i = 0; i < s.r.size(); ++i) {
+        const double d = s.r[i];
+        if (!std::isfinite(d) || d < s.rmin || d > std::min<double>(s.rmax, ep.range_max)) continue;
+        const double a = s.amin + i * s.inc;
+        const tf2::Vector3 p = *laser_tf * tf2::Vector3(d * std::cos(a), d * std::sin(a), 0.0);
+        all.emplace_back(mb.x + std::cos(mb.yaw) * p.x() - std::sin(mb.yaw) * p.y(),
+                         mb.y + std::sin(mb.yaw) * p.x() + std::cos(mb.yaw) * p.y());
+      }
+      const size_t n = all.size(), keep = std::min(n, static_cast<size_t>(ep.max_points));
+      std::vector<std::pair<double, double>> pts;
+      for (size_t i = 0; i < keep; ++i) pts.push_back(all[i * n / keep]);
+      const ScanFit before = scan_fit(dist_truth, pts, ep.inlier_dist);
+      const Align a = align_scan(dist_truth, pts, mb.x, mb.y, ep.align_xy, ep.align_yaw, ep.align_step_xy, ep.align_step_yaw,
+                                 ep.inlier_dist);
+      const bool take = before.ratio < ep.min_inlier_ratio && a.fit.ratio >= ep.min_inlier_ratio && a.fit.rms <= ep.max_rms &&
+                        a.fit.ratio - before.ratio >= ep.align_min_gain;
+      std::printf("  %5.1f s: 맞음 %.0f → %.0f %% · %.2f m · %+.1f° 옮김 %s", s.t - t_begin, 100 * before.ratio, 100 * a.fit.ratio,
+                  std::hypot(a.dx, a.dy), a.dyaw * 180 / M_PI, take ? "→ 고침" : (before.ratio >= ep.min_inlier_ratio ? "(이미 맞음)" : "(못 고침)"));
+      if (const auto tb = truth_base(s.t)) {
+        double qx, qy;
+        align_apply(mb.x, mb.y, a.dx, a.dy, a.dyaw, mb.x, mb.y, qx, qy);
+        std::printf(" | 정답과: 전 %.2f m · %.1f° → 후 %.2f m · %.1f°", std::hypot(mb.x - tb->x, mb.y - tb->y),
+                    std::fabs(std::remainder(mb.yaw - tb->yaw, 2 * M_PI)) * 180 / M_PI, std::hypot(qx - tb->x, qy - tb->y),
+                    std::fabs(std::remainder(mb.yaw + a.dyaw - tb->yaw, 2 * M_PI)) * 180 / M_PI);
+      }
+      std::printf("\n");
+    }
+  }
 
   // ---- 메아리 분석 ----
   std::map<std::string, Pose2> sensor_base;

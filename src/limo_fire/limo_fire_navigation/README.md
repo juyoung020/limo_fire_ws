@@ -88,6 +88,9 @@ ros2 topic echo /smoke_mode/active                                        # 지�
   - 들어갈 때: 지금 검사가 통과면 그대로(시작 σ = max(`wall.init`, AMCL σ)). 떨어지면 10 s(`good_max_age`) 안에 통과한 자세로 되돌려 시작(연기가 먼저 껴 라이다가 흐려진 경우 — 그 뒤 움직임은 바퀴 + IMU 가 이어 줌).
     그것도 없으면 **거부하지 않고** 그대로 들어가되 시작 σ 를 0.3 m · 0.15 rad 로 키우고 `smoke_mode/status` `entry_uncertain`·WARN 로그로 알린다(2026-11-25 사용자 결정). 사람이 `2D Pose Estimate` 로 고치면 풀린다.
   - 같이 지도가 둘레 3 m 안에서 거의 비어 있으면(채워진 칸 < 0.35, `map_radius`·`min_known_fraction`) "지도가 거의 비어 있음" 을 붙여 알린다 — 지도 만들기를 켜자마자 들어가면 그렇게 된다(2026-11-25 실물).
+  - 들어갈 때 "라이다가 지도와 안 맞음" 이면 그 마지막 스캔을 지도에 맞춰 시작 자세를 고쳐 본다(±0.5 m · ±30° 훑기 → 점-면 맞추기, `entry_check.align_*`).
+    고친 자세가 통과 기준을 넘고 맞는 비율이 0.15 넘게 좋아질 때만 그 자세로 들어가고 "라이다로 시작 자세 고침 (… m · …° 옮김, 맞음 a → b %)" 을 알린다.
+    못 고치면 예전처럼 10 s 안 통과 자세 → 시작 자세 불확실. 계산은 `entry_check.hpp` `align_scan`(smoke_replay 정답·`--entry-align` 시험과 같은 함수).
   - 결과 한 줄은 `/smoke_mode/set` 답에도 붙는다. `smoke_mode/entry_check`(`std_msgs/Float64MultiArray`: 지도 안 끝점 · 맞는 점 · 비율 · rms · σxy · σyaw · 통과 · 까닭 번호 · 진입 순간)는 녹화해 기준값을 정하는 데 쓴다 — `debug:=true` 일 때만 냄(검사 자체는 늘 돈다).
   - 지도 만들기 중(handover)엔 얼린 지도가 들어갈 때 오므로 들어가는 순간 검사만 하고, Cartographer 자세는 σ 0 이라 라이다 맞춤만 본다.
 - 초음파는 Nav2 초음파 층(`range_layer`)을 쓰지 않는다 — 원뿔을 호로 찍어 상자 옆 통로를 막았다(2026-11-20). 장애물은 위 갱신 지도로만 들어간다.

@@ -78,6 +78,15 @@ smoke_mode:
       #   실험실 저장 지도 0.59 ~ 0.90 → 0.35 (잠정, include/limo_fire_navigation/entry_check.hpp known_fraction)
       map_radius: 3.0
       min_known_fraction: 0.35
+      # 들어갈 때 검사가 "안 맞음" 이면 연기 직전 마지막 라이다 스캔을 지도에 맞춰 시작 자세를 고친다(±align_xy · ±align_yaw 훑기 → 점-면 맞추기).
+      #   고친 자세가 통과 기준(min_inlier_ratio · max_rms)을 넘고 맞는 비율이 align_min_gain 넘게 좋아질 때만. 2026-11-27 실물 13:46 판:
+      #   AMCL 이 0.3 m · 21° 틀린 채(맞음 30 %) 켜져 사람이 7 번 손으로 고쳤다. 값은 잠정(범위는 손으로 대충 찍은 자세를 덮게)
+      align_enabled: true
+      align_xy: 0.5
+      align_yaw: 0.52
+      align_step_xy: 0.05
+      align_step_yaw: 0.035
+      align_min_gain: 0.15
     # 지도에 없는 장애물 기억: 초음파가 저장 지도보다 min_gap 넘게 가까이 잰 곳을 두께 depth 만큼 덧그려 가상 스캔(장애물 지도)이 보게 한다.
     # 초음파는 앞면만 보므로 그대로면 지나가며 옆·뒤 모서리를 스쳤다(2026-11-20 상자 시험 0.20 m/s, 6 판 중 1 판 닿음·간격 0~3 cm).
     # 기억은 저장 지도 + 더한 칸 = 갱신 지도(/smoke_mode/map). 연기 모드에서 나와도 남고(장애물 지도엔 연기 모드 동안만), 지우기는 /smoke_mode/clear_map.

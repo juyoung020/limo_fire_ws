@@ -131,3 +131,19 @@ TEST(EntryCheck, KnownFraction) {
   EXPECT_GT(edge, 0.15);
   EXPECT_LT(edge, 0.4);
 }
+
+// 진입 자세 고치기: 참 자세 스캔을 0.3 m · 20° 틀린 자세로 놓으면 맞추기가 되돌려 비율이 올라간다
+TEST(EntryCheck, AlignRecoversWrongPose) {
+  const Grid g = room();
+  const DistField f = make_dist_field(g, 1.0);
+  const double tx = 2.0, ty = 1.5, tyaw = 0.3;          // 참 자세
+  const double ex = tx + 0.25, ey = ty - 0.15, eyaw = tyaw + 0.35;   // 틀린 자세 (0.29 m · 20°)
+  const auto pts = scan_points(g, tx, ty, tyaw, ex - tx, ey - ty, eyaw - tyaw);
+  const ScanFit before = scan_fit(f, pts, 0.10);
+  const Align a = align_scan(f, pts, ex, ey, 0.5, 0.52, 0.05, 0.035, 0.10);
+  EXPECT_LT(before.ratio, 0.5);
+  EXPECT_GT(a.fit.ratio, 0.9);
+  EXPECT_NEAR(ex + a.dx, tx, 0.05);
+  EXPECT_NEAR(ey + a.dy, ty, 0.05);
+  EXPECT_NEAR(eyaw + a.dyaw, tyaw, 0.03);
+}

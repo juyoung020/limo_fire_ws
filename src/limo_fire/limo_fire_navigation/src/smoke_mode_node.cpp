@@ -189,6 +189,15 @@ class SmokeModeNode : public rclcpp::Node {
     ep_.good_max_age = declare_parameter<double>("entry_check.good_max_age", ep_.good_max_age);
     ep_.uncertain_init_xy = declare_parameter<double>("entry_check.uncertain_init_xy", ep_.uncertain_init_xy);
     ep_.uncertain_init_yaw = declare_parameter<double>("entry_check.uncertain_init_yaw", ep_.uncertain_init_yaw);
+    ep_.align_enabled = declare_parameter<bool>("entry_check.align_enabled", ep_.align_enabled);
+    ep_.align_xy = declare_parameter<double>("entry_check.align_xy", ep_.align_xy);
+    ep_.align_yaw = declare_parameter<double>("entry_check.align_yaw", ep_.align_yaw);
+    ep_.align_step_xy = declare_parameter<double>("entry_check.align_step_xy", ep_.align_step_xy);
+    ep_.align_step_yaw = declare_parameter<double>("entry_check.align_step_yaw", ep_.align_step_yaw);
+    ep_.align_min_gain = declare_parameter<double>("entry_check.align_min_gain", ep_.align_min_gain);
+    if (ep_.align_xy < 0.0 || ep_.align_yaw < 0.0 || ep_.align_step_xy <= 0.0 || ep_.align_step_yaw <= 0.0 ||
+        ep_.align_min_gain < 0.0)
+      throw std::invalid_argument("smoke_mode: entry_check.align_* 는 0 이상 (step 은 0 보다 큼)");
     ep_.map_radius = declare_parameter<double>("entry_check.map_radius", ep_.map_radius);
     ep_.min_known_fraction = declare_parameter<double>("entry_check.min_known_fraction", ep_.min_known_fraction);
     if (ep_.rate <= 0.0 || ep_.scan_max_age <= 0.0 || ep_.range_max <= 0.0 || ep_.min_points < 1 ||
@@ -405,6 +414,8 @@ class SmokeModeNode : public rclcpp::Node {
     EntryReason reason = EntryReason::kNoScan;
     ScanFit fit;
     double sxy = 0.0, syaw = 0.0;
+    std::vector<std::pair<double, double>> pts;   // 검사에 쓴 끝점 (지도 좌표) — 진입 자세 고치기가 다시 씀
+    double cx = 0.0, cy = 0.0;                    // 그때 라이다 자리 (지도) — 고치기의 회전 중심
   };
 
   // 마지막 라이다 스캔 끝점을 map_odom 으로 지도에 놓고 벽에 맞는지 본다 (+ 마지막 평상시 자세 σ)
@@ -435,6 +446,9 @@ class SmokeModeNode : public rclcpp::Node {
         pts.reserve(keep);
         for (size_t i = 0; i < keep; ++i) pts.push_back(all[i * n / keep]);
         r.fit = scan_fit(*dist_, pts, ep_.inlier_dist);
+        r.pts = std::move(pts);
+        r.cx = ml.getOrigin().x();
+        r.cy = ml.getOrigin().y();
       }
     }
     r.reason = judge_entry(scan_ok, r.fit, r.sxy, r.syaw, ep_);
@@ -523,6 +537,31 @@ class SmokeModeNode : public rclcpp::Node {
       entry_note_ = "시작 자세 확인 (" + entry_detail(r) + ")";
       RCLCPP_INFO(get_logger(), "%s", entry_note_.c_str());
       return;
+    }
+    // 안 맞으면 연기 직전 마지막 라이다 스캔을 지도에 맞춰 시작 자세를 고쳐 본다 (±align_xy · ±align_yaw).
+    // 2026-11-27 실물: AMCL 이 아직 못 잡은 채(맞음 30 %) 켜서 0.3 m · 21° 틀린 채 시작 — 사람이 7 번 손으로 고침
+    if (r.reason == EntryReason::kMismatch && ep_.align_enabled && !r.pts.empty()) {
+      const Align a = align_scan(*dist_, r.pts, r.cx, r.cy, ep_.align_xy, ep_.align_yaw, ep_.align_step_xy,
+                                 ep_.align_step_yaw, ep_.inlier_dist);
+      if (a.fit.points >= ep_.min_points && a.fit.ratio >= ep_.min_inlier_ratio && a.fit.rms <= ep_.max_rms &&
+          a.fit.ratio - r.fit.ratio >= ep_.align_min_gain) {
+        // 지도에서 (cx, cy) 둘레로 dyaw 돌리고 (dx, dy) 옮김 → map → odom 앞에 곱한다
+        tf2::Quaternion q;
+        q.setRPY(0, 0, a.dyaw);
+        const tf2::Transform rot(q, tf2::Vector3(0, 0, 0));
+        const tf2::Transform to_c(tf2::Quaternion::getIdentity(), tf2::Vector3(r.cx, r.cy, 0));
+        const tf2::Transform shift(tf2::Quaternion::getIdentity(), tf2::Vector3(a.dx, a.dy, 0));
+        map_odom_ = shift * to_c * rot * to_c.inverse() * *map_odom_;
+        char buf[200];
+        std::snprintf(buf, sizeof(buf), "라이다로 시작 자세 고침 (%.2f m · %.1f° 옮김, 맞음 %.0f → %.0f %%)",
+                      std::hypot(a.dx, a.dy), a.dyaw * 180.0 / M_PI, 100.0 * r.fit.ratio, 100.0 * a.fit.ratio);
+        entry_note_ = buf;
+        RCLCPP_WARN(get_logger(), "%s", buf);
+        publish_entry(entry_check(*map_odom_), true);
+        return;
+      }
+      RCLCPP_WARN(get_logger(), "라이다로 시작 자세를 고치지 못함 (맞음 %.0f → 가장 좋은 자리 %.0f %%)", 100.0 * r.fit.ratio,
+                  100.0 * a.fit.ratio);
     }
     const double age = last_good_ ? (now() - last_good_->t).seconds() : -1.0;
     if (last_good_ && age <= ep_.good_max_age) {
