@@ -50,6 +50,7 @@ recorder:
       - /map_reset/status
       - /perception/objects
       - /perception/detection_depth
+      - /perception/detections   # 2D 탐지(상자·점수) — 발사대 재관측 실패를 검출·깊이·ID 중 어디서 났는지 가르려고 (2026-11-28, 작음)
       # 연기 모드 (record.launch.xml 과 같은 묶음 + 추정 자세) — 2026-11-24 실물 연기 모드 두 번은 녹화가 없어 정확도·벽 맞추기 쉼 까닭을 못 봄
       - /smoke_mode/status
       - /smoke_mode/active
