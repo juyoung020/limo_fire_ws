@@ -226,6 +226,7 @@ class SmokeModeNode : public rclcpp::Node {
     spin_max_drift_ = declare_parameter<double>("spin_localize.max_drift", 0.15);
     spin_stop_range_ = declare_parameter<double>("spin_localize.stop_range", 0.12);
     spin_stamp_offset_ = declare_parameter<double>("spin_localize.stamp_offset", 0.09);
+    spin_imu_scale_ = declare_parameter<double>("spin_localize.imu_scale", 1.0);
     sp_.search_xy = declare_parameter<double>("spin_localize.search_xy", sp_.search_xy);
     sp_.search_yaw = declare_parameter<double>("spin_localize.search_yaw", sp_.search_yaw);
     sp_.coarse_xy = declare_parameter<double>("spin_localize.coarse_xy", sp_.coarse_xy);
@@ -260,8 +261,8 @@ class SmokeModeNode : public rclcpp::Node {
         sp_.min_echoes < 1 || sp_.min_ratio < 1.0 || sp_.min_inlier < 0.0 || sp_.min_inlier > 1.0 || sp_.alt_xy <= 0.0 ||
         sp_.alt_yaw <= 0.0 || spin_result_xy_ <= 0.0 || spin_result_yaw_ <= 0.0 || (spin_search_ != "local" && spin_search_ != "global") ||
         sp_.global_yaw < 0.0 || sp_.global_echoes < 1 || sp_.global_depth < 0 || sp_.global_enum < 1.0 || sp_.global_keep < 1 ||
-        sp_.min_clear < 0.0 || sp_.free_margin < 0.0 || sp_.free_start < 0.0)
-      throw std::invalid_argument("smoke_mode: spin_localize.* 파라미터 확인 (when 은 uncertain 또는 always, search 는 local 또는 global, min_ratio ≥ 1)");
+        sp_.min_clear < 0.0 || sp_.free_margin < 0.0 || sp_.free_start < 0.0 || spin_imu_scale_ < 0.9 || spin_imu_scale_ > 1.1)
+      throw std::invalid_argument("smoke_mode: spin_localize.* 파라미터 확인 (when 은 uncertain 또는 always, search 는 local 또는 global, min_ratio ≥ 1, imu_scale 0.9 ~ 1.1)");
     // 지도에 없는 장애물 기억 → 갱신 지도 (sonar_memory.hpp). 초음파는 앞면만 봐서 두께 depth 만큼 덧그린다
     obs_enabled_ = declare_parameter<bool>("sonar_obstacles.enabled", true);
     MemoryParams mp;
@@ -497,6 +498,8 @@ class SmokeModeNode : public rclcpp::Node {
     spin_ob0_ = ob;
     spin_last_yaw_ = tf2::getYaw(ob.getRotation());
     spin_turned_ = 0.0;
+    spin_conv_yaw_ = spin_last_yaw_;
+    spin_conv_turn_ = 0.0;
     spin_raw_.clear();
     spin_hits_odom_.clear();
     spin_note_prev_ = entry_note_;
@@ -534,9 +537,16 @@ class SmokeModeNode : public rclcpp::Node {
       const rclcpp::Time te = e.t + rclcpp::Duration::from_seconds(spin_stamp_offset_);
       try {
         const auto ts = tf_buffer_->lookupTransform(odom_frame_, e.frame, te);
-        tf2::Transform os;
+        const auto tb = tf_buffer_->lookupTransform(odom_frame_, base_frame_, te);
+        tf2::Transform os, ob;
         tf2::fromMsg(ts.transform, os);
-        spin_hits_odom_.push_back({flat(os), e.r, e.fov});
+        tf2::fromMsg(tb.transform, ob);
+        // 돈 양 고치기 (spin_scaled_base): 시작 방향에서 펼쳐 센 돈 양을 imu_scale 배로. 메아리 사이는 짧아 ±180° 안이라 순서가 바뀌어도 맞음
+        const Pose2 b = flat(ob);
+        spin_conv_turn_ += std::remainder(b.yaw - spin_conv_yaw_, 2 * M_PI);
+        spin_conv_yaw_ = b.yaw;
+        const Pose2 bs = spin_scaled_base(b, tf2::getYaw(spin_ob0_.getRotation()), spin_conv_turn_, spin_imu_scale_);
+        spin_hits_odom_.push_back({compose(bs, compose(inverse(b), flat(os))), e.r, e.fov});
       } catch (const tf2::TransformException&) {
         if (!all && (t_now - te).seconds() < 1.0) spin_raw_[keep++] = e;   // 아직 TF 가 안 왔을 수 있음 — 다음에
       }
@@ -577,6 +587,17 @@ class SmokeModeNode : public rclcpp::Node {
     else RCLCPP_INFO(get_logger(), "제자리 돌기 끝: %.0f° · %.1f s · 메아리 %zu 개", spin_turned_ * 180 / M_PI, el, spin_hits_odom_.size());
     // 지금 추정(사전) map → odom 으로 메아리를 지도에 놓는다. 고침은 이 사전에 적용한다 (돌기 중엔 벽 맞추기가 쉬어 안 바뀜)
     spin_prior_ = *map_odom_;
+    // 고친 돈 양으로 놓은 메아리는 시작 때 odom 틀에 맞는다. 지금 odom 은 그만큼 더 돈 것으로 알고 있으니 받아들일 때 그 차(몸 자리 둘레 회전)를 뒤에 곱한다
+    spin_scale_fix_.setIdentity();
+    if (ob) {
+      const Pose2 b = flat(*ob);
+      const double turn = spin_conv_turn_ + std::remainder(b.yaw - spin_conv_yaw_, 2 * M_PI);
+      const Pose2 bs = spin_scaled_base(b, tf2::getYaw(spin_ob0_.getRotation()), turn, spin_imu_scale_);
+      const Pose2 fix = compose(bs, inverse(b));
+      tf2::Quaternion q;
+      q.setRPY(0, 0, fix.yaw);
+      spin_scale_fix_ = tf2::Transform(q, tf2::Vector3(fix.x, fix.y, 0));
+    }
     const Pose2 mo = flat(spin_prior_);
     std::vector<SonarHit> hits;
     hits.reserve(spin_hits_odom_.size());
@@ -622,7 +643,7 @@ class SmokeModeNode : public rclcpp::Node {
     const tf2::Transform rot(q, tf2::Vector3(0, 0, 0));
     const tf2::Transform to_c(tf2::Quaternion::getIdentity(), tf2::Vector3(spin_cx_, spin_cy_, 0));
     const tf2::Transform shift(tf2::Quaternion::getIdentity(), tf2::Vector3(r.dx, r.dy, 0));
-    map_odom_ = shift * to_c * rot * to_c.inverse() * spin_prior_;
+    map_odom_ = shift * to_c * rot * to_c.inverse() * spin_prior_ * spin_scale_fix_;
     entry_sxy_ = spin_result_xy_;
     entry_syaw_ = spin_result_yaw_;
     entry_uncertain_ = false;
@@ -1376,8 +1397,9 @@ class SmokeModeNode : public rclcpp::Node {
   Spin spin_ = Spin::kIdle;
   bool spin_discard_ = false, spin_too_close_ = false;
   rclcpp::Time spin_t0_;
-  tf2::Transform spin_ob0_, spin_prior_;
+  tf2::Transform spin_ob0_, spin_prior_, spin_scale_fix_;
   double spin_last_yaw_ = 0.0, spin_turned_ = 0.0, spin_cx_ = 0.0, spin_cy_ = 0.0;
+  double spin_imu_scale_ = 1.0, spin_conv_yaw_ = 0.0, spin_conv_turn_ = 0.0;   // 돈 양 고치기 (spin_scaled_base)
   std::vector<SpinEcho> spin_raw_;           // 아직 자세로 안 바꾼 메아리
   std::vector<SpinHitOdom> spin_hits_odom_;
   std::string spin_note_prev_;

@@ -127,6 +127,39 @@ TEST(SpinLocalize, ToleratesClutter) {
   check_near(r, t, cx, cy, eyaw, 0.08, 2.0 * M_PI / 180.0);
 }
 
+// 자이로가 돈 양을 많이 세면(odom 방향 = 시작 + over × 참 돈 양) 메아리가 한 바퀴 동안 번진다 —
+// spin_scaled_base 로 1 / over 배 하면 참 방향으로 돌아오고, 찾은 방향 오차가 그대로 둔 것보다 작다
+TEST(SpinLocalize, ScaledTurnUndoesGyroOvercount) {
+  const Grid g = room();
+  const DistField f = make_dist_field(g, 1.0);
+  const Truth t{2.3, 1.7, 0.4};
+  const double over = 1.02, turn = 2 * M_PI + 0.3;
+  auto hits_for = [&](double scale) {
+    std::vector<SonarHit> out;
+    for (double a = 0.0; a <= turn; a += 3.0 * M_PI / 180.0)
+      for (int side : {1, -1}) {
+        const double ryaw = t.yaw + a;   // 참 몸 방향 — 메아리는 이 방향으로 잰다
+        const Pose2 mount{0.167, 0.025 * side, 10.0 * M_PI / 180.0 * side};
+        const Pose2 s_true = compose(Pose2{t.x, t.y, ryaw}, mount);
+        const double r = expected_range(g, s_true.x, s_true.y, s_true.yaw, kFov, 7, 3.8);
+        if (!std::isfinite(r) || r >= 3.8) continue;
+        const Pose2 odom{t.x, t.y, t.yaw + over * a};   // odom 이 아는 몸 자세 (map = odom, 사전 = 참 시작 자세)
+        const Pose2 s = compose(spin_scaled_base(odom, t.yaw, over * a, scale), mount);
+        out.push_back({s.x, s.y, s.yaw, r, kFov});
+      }
+    return out;
+  };
+  const Pose2 b = spin_scaled_base(Pose2{1.0, 2.0, 0.4 + over * 3.0}, 0.4, over * 3.0, 1.0 / over);
+  EXPECT_NEAR(b.yaw, 3.4, 1e-12);
+  EXPECT_DOUBLE_EQ(b.x, 1.0);
+  const SpinResult raw = spin_localize(f, g, hits_for(1.0), t.x, t.y, turn, SpinParams{});
+  const SpinResult fixed = spin_localize(f, g, hits_for(1.0 / over), t.x, t.y, turn, SpinParams{});
+  EXPECT_TRUE(fixed.accepted) << fixed.why;
+  EXPECT_LT(std::hypot(fixed.dx, fixed.dy), 0.03);
+  EXPECT_LT(std::fabs(fixed.dyaw), 0.6 * M_PI / 180.0);
+  EXPECT_LT(std::fabs(fixed.dyaw), std::fabs(raw.dyaw));
+}
+
 TEST(SpinLocalize, RejectsAmbiguousCorridor) {
   const Grid g = corridor();
   const DistField f = make_dist_field(g, 1.0);

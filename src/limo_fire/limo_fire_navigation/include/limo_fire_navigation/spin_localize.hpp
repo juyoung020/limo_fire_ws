@@ -27,6 +27,7 @@
 
 #include "limo_fire_navigation/entry_check.hpp"
 #include "limo_fire_navigation/sonar_wall.hpp"
+#include "limo_fire_navigation/wall_tracker.hpp"
 
 namespace limo_fire_navigation {
 
@@ -70,6 +71,13 @@ struct SpinResult {
   double ratio = 0.0;                       // 애매함 (2 등 / 1 등, 둘 다 곱게 훑은 비용)
   int basins = 0;                           // 지도 전체 찾기: 1 등 비용 global_enum 배 안의 따로 떨어진 골 수
 };
+
+// 돈 양 고치기: odom 방향은 IMU 자이로를 적분한 것이라 한 바퀴에 0.7 % 쯤 많이 센다(11-27 녹화, spin_exact imu_scale).
+//   메아리를 그대로 odom 으로 놓으면 한 바퀴 동안 2 ~ 3° 번진다 → 돌기 시작 방향 yaw0 에서 돈 양(부호 있음 · 펼친 값)만
+//   imu_scale 배로 줄인 몸 자세를 쓴다. 자리는 그대로(제자리 회전이라 거의 안 움직임). imu_scale = 1 이면 그대로.
+inline Pose2 spin_scaled_base(const Pose2& odom_base, double yaw0, double turned_signed, double imu_scale) {
+  return {odom_base.x, odom_base.y, yaw0 + imu_scale * turned_signed};
+}
 
 namespace detail {
 // 메아리 하나의 호 점들 — (cx, cy) 를 기준으로 한 상대 좌표

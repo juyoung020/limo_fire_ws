@@ -297,6 +297,7 @@ struct Cfg {
   double truth_max_w = 0.3;   // rad/s
   SpinParams sp;
   double spin_stamp_offset = 0.09;   // s, 메아리 자세를 odom 의 이만큼 뒤 값으로 (smoke_mode.yaml spin_localize.stamp_offset)
+  double spin_imu_scale = 1.0;       // 돈 양 고치기 (smoke_mode.yaml spin_localize.imu_scale, spin_scaled_base)
 };
 
 void apply_kv(Cfg& c, const std::string& k, double v) {
@@ -332,6 +333,7 @@ void apply_kv(Cfg& c, const std::string& k, double v) {
   else if (k == "wall.health.max_shift_xy") h.max_shift_xy = v;
   else if (k == "wall.health.max_shift_yaw") h.max_shift_yaw = v;
   else if (k == "spin_localize.stamp_offset") c.spin_stamp_offset = v;
+  else if (k == "spin_localize.imu_scale") c.spin_imu_scale = v;
   else if (k == "spin_localize.search_xy") c.sp.search_xy = v;
   else if (k == "spin_localize.search_yaw") c.sp.search_yaw = v;
   else if (k == "spin_localize.coarse_xy") c.sp.coarse_xy = v;
@@ -1398,25 +1400,46 @@ int main(int argc, char** argv) {
         }
         prev = ekf.p[i];
       }
-      // 시작 정답: 돌 땐 라이다 맞춤이 자주 빠지므로(truth_max_w) 구간 앞뒤 3 s 안 가장 가까운 정답 map → odom 을 쓴다 — 제자리 회전 동안 odom 은 거의 안 밀림
-      std::optional<Pose2> tb;
+      // 시작 정답: 돌기 시작 전 3 s 안 마지막 정답 map → odom. 도는 동안 odom 방향이 IMU 만큼 더 세어(0.7 %) 정답 map → odom 이
+      //   한 바퀴에 2 ~ 3° 바뀐다 — 돌다 끝날 무렵 정답을 쓰면 시작 자세와 그만큼 다르다(11-28 확인: 최대 1.9° · 0.12 m).
+      //   찾는 답은 시작 때 odom 틀(돈 양을 고친 메아리)의 자세다. 돌기 앞 정답이 없으면 시험하지 않는다
+      std::optional<Pose2> tb, mo_pre, mo_post;
       const auto ob0 = ekf.at(t0, 0.1);
+      for (size_t i = 0; i < truth_mo.t.size(); ++i) {
+        const double tt = truth_mo.t[i];
+        if (tt <= t0 && t0 - tt <= 3.0) mo_pre = truth_mo.p[i];
+        if (tt >= t1 && tt - t1 <= 3.0 && !mo_post) mo_post = truth_mo.p[i];
+      }
+      if (mo_pre && ob0) tb = compose(*mo_pre, *ob0);
+      // 시작부터 돈 양(부호 있음 · 펼침) — EKF 샘플을 이어 셈. 메아리 자세의 돈 양 고치기에 쓴다
+      std::vector<std::pair<double, double>> turn_at;
       {
-        double best_dt = 3.0;
-        for (size_t i = 0; i < truth_mo.t.size(); ++i) {
-          const double tt = truth_mo.t[i];
-          const double dt = tt < t0 ? t0 - tt : (tt > t1 ? tt - t1 : 0.0);
-          if (dt <= best_dt && ob0) {
-            best_dt = dt;
-            tb = compose(truth_mo.p[i], *ob0);
-          }
+        double cum = 0.0;
+        std::optional<double> last;
+        for (size_t i = 0; i < ekf.t.size(); ++i) {
+          if (ekf.t[i] < t0 - 0.5 || ekf.t[i] > t1 + 0.5) continue;
+          if (last) cum += std::remainder(ekf.p[i].yaw - *last, 2 * M_PI);
+          last = ekf.p[i].yaw;
+          turn_at.emplace_back(ekf.t[i], cum);
         }
       }
+      auto turned_since_t0 = [&](double t) {
+        if (turn_at.empty()) return 0.0;
+        auto interp = [&](double q) {
+          const auto it = std::lower_bound(turn_at.begin(), turn_at.end(), std::make_pair(q, -1e300));
+          if (it == turn_at.begin()) return it->second;
+          if (it == turn_at.end()) return turn_at.back().second;
+          const auto& a = *(it - 1);
+          const auto& b = *it;
+          return a.second + (b.second - a.second) * (q - a.first) / std::max(1e-9, b.first - a.first);
+        };
+        return interp(t) - interp(t0);
+      };
       if (turned < 1.5) continue;   // 90° 도 안 돈 구간은 안 봄
       std::printf("  구간 %.1f ~ %.1f s: 회전 %.0f° · %.0f°/s · odom 이동 %.2f m", t0 - t_begin, t1 - t_begin, turned * 180 / M_PI,
                   turned * 180 / M_PI / std::max(0.1, t1 - t0), moved);
       if (!tb || !ob0) {
-        std::printf(" — 시작 정답 없음, 건너뜀\n");
+        std::printf(" — 시작 정답 없음(돌기 전 3 s 안 라이다 정답 없음), 건너뜀\n");
         continue;
       }
       // odom 좌표 센서 자세 (메아리 시각 + 밀기)
@@ -1430,9 +1453,11 @@ int main(int argc, char** argv) {
       for (const auto& r : ranges) {
         if (r.t < t0 || r.t > t1 || !std::isfinite(r.r) || r.r <= r.rmin || r.r >= cfg.echo_max_ratio * r.rmax) continue;
         const auto it = sensor_base.find(r.frame);
-        const auto ob = ekf.at(r.t + cfg.spin_stamp_offset, 0.1);
+        const double te = r.t + cfg.spin_stamp_offset;
+        const auto ob = ekf.at(te, 0.1);
         if (it == sensor_base.end() || !ob) continue;
-        oe.push_back({compose(*ob, it->second), r.r, r.fov, r.frame, r.t});
+        const Pose2 bs = spin_scaled_base(*ob, ob0->yaw, turned_since_t0(te), cfg.spin_imu_scale);
+        oe.push_back({compose(bs, it->second), r.r, r.fov, r.frame, r.t});
       }
       // --spin-rcd: 센서마다 시각 순으로 같은 거리 무리(RCD)를 묶어 가운데 메아리 하나만 (원뿔 폭 0 — 정면으로 본 방향에 반사점). 혼자인 메아리는 버림
       if (spin_rcd > 0.0) {
@@ -1462,6 +1487,13 @@ int main(int argc, char** argv) {
         oe.swap(keep);
       }
       std::printf(" · 메아리 %zu 개\n", oe.size());
+      // 정답 map → odom 이 돌기 앞 → 뒤 얼마나 돌았나 vs imu_scale 로 예상한 값 (odom 이 더 센 만큼 반대로)
+      if (mo_post) {
+        const double t_turn = turned_since_t0(t1);
+        std::printf("    정답 map → odom 방향 돌기 앞 → 뒤 %+.2f° · imu_scale %.4f 로 예상 %+.2f°\n",
+                    std::remainder(mo_post->yaw - mo_pre->yaw, 2 * M_PI) * 180 / M_PI, cfg.spin_imu_scale,
+                    -(1.0 - cfg.spin_imu_scale) * t_turn * 180 / M_PI);
+      }
       for (const auto& d : perturb) {
         // 틀린 사전: 정답 로봇 자세를 자리 그대로 둘레로 돌리고 옮김 → map → odom
         const Pose2 wrong{tb->x + d[0], tb->y + d[1], tb->yaw + d[2] * M_PI / 180};
