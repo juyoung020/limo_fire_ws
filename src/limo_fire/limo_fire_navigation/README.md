@@ -84,6 +84,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
     (`navigation.launch.xml smoke_map_dir`, 기본 `~/limo_fire_maps`; Nav2 `map_saver` 가 씀). 원본은 덮어쓰지 않고, 같은 이름이 있으면 `_2`·`_3` 을 붙인다.
     다음 주행에 쓰려면 `map:=<저장한 yaml>`.
 - **진입 전 자세 검사** (`include/limo_fire_navigation/entry_check.hpp`, 값은 `entry_check.*`, 모두 잠정, 2026-11-25): 연기 속에선 들어갈 때 자세를 바퀴 + IMU 가 끝까지 이어 가므로 시작 자세가 맞는지 본다.
+  - **2026-11-28 부터 기본 꺼짐** (`entry_check.enabled`·`align_enabled: false`): 자기 자리 찾기는 라이다가 아니라 초음파로 한다(사용자 결정) — 들어갈 때마다 아래 제자리 한 바퀴(`spin_localize.when: always`)로 찾는다. 아래는 켰을 때의 동작.
   - 평상시 1 Hz: 마지막 라이다 스캔(0.5 s 안) 끝점을 지금 자세로 저장 지도에 놓고 벽 면까지 거리를 잰다. 지도 안 끝점 60 개 이상 · 벽 0.10 m 안 비율 60 % 이상 · 그 rms 0.05 m 이하 · AMCL σ 0.15 m · 5° 이하면 통과, 통과한 `map → odom` 을 기억한다. 통과 ↔ 실패가 바뀌면 로그.
   - 들어갈 때: 지금 검사가 통과면 그대로(시작 σ = max(`wall.init`, AMCL σ)). 떨어지면 10 s(`good_max_age`) 안에 통과한 자세로 되돌려 시작(연기가 먼저 껴 라이다가 흐려진 경우 — 그 뒤 움직임은 바퀴 + IMU 가 이어 줌).
     그것도 없으면 **거부하지 않고** 그대로 들어가되 시작 σ 를 0.3 m · 0.15 rad 로 키우고 `smoke_mode/status` `entry_uncertain`·WARN 로그로 알린다(2026-11-25 사용자 결정). 사람이 `2D Pose Estimate` 로 고치면 풀린다.

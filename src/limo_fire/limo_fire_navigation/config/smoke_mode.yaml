@@ -59,7 +59,8 @@ smoke_mode:
     #   통과한 자세로 시작, 그것도 없으면 그대로 들어가되 시작 불확실성을 uncertain_init 으로 키우고 smoke_mode/status 에 알린다(사용자 결정: 거부 안 함).
     #   결과는 smoke_mode/entry_check 로 냄(녹화됨). 값은 모두 잠정 — 실물 녹화의 비율·rms 분포로 정할 것
     entry_check:
-      enabled: true          # false 면 검사 없이 예전처럼 (시작 σ = wall.init)
+      # 2026-11-28 사용자 결정: 자기 자리 찾기는 라이다가 아니라 초음파로 → 끔. 들어갈 때마다 제자리 한 바퀴 초음파(spin_localize.when: always)로 찾는다
+      enabled: false         # false 면 검사 없이 예전처럼 (시작 σ = wall.init)
       rate: 1.0              # Hz, 평상시 검사 주기
       scan_max_age: 0.5      # s, 이보다 오래된 스캔이면 검사 못 함 (라이다 10 Hz 의 5 번)
       range_max: 8.0         # m, 이보다 먼 빔은 안 씀 (먼 점은 각도 오차가 크게 번짐)
@@ -81,7 +82,7 @@ smoke_mode:
       # 들어갈 때 검사가 "안 맞음" 이면 연기 직전 마지막 라이다 스캔을 지도에 맞춰 시작 자세를 고친다(±align_xy · ±align_yaw 훑기 → 점-면 맞추기).
       #   고친 자세가 통과 기준(min_inlier_ratio · max_rms)을 넘고 맞는 비율이 align_min_gain 넘게 좋아질 때만. 2026-11-27 실물 13:46 판:
       #   AMCL 이 0.3 m · 21° 틀린 채(맞음 30 %) 켜져 사람이 7 번 손으로 고쳤다. 값은 잠정(범위는 손으로 대충 찍은 자세를 덮게)
-      align_enabled: true
+      align_enabled: false   # 라이다로 시작 자세 고치기 — 위 결정으로 끔 (enabled: false 면 어차피 안 돎)
       align_xy: 0.5
       align_yaw: 0.52
       align_step_xy: 0.05
@@ -95,7 +96,7 @@ smoke_mode:
     #   값은 그 실험에서 옮김(잠정), smoke_replay --spin 으로 11-27 녹화에서 확인 (README "연기 모드" 시작 자세)
     spin_localize:
       enabled: true
-      when: uncertain        # uncertain: 시작 자세가 불확실할 때만 · always: 들어갈 때마다 (자세가 맞아도 다시 확인)
+      when: always           # uncertain: 시작 자세가 불확실할 때만 · always: 들어갈 때마다 (2026-11-28 사용자 결정: 자리 찾기는 초음파로)
       search: global         # global: 지도 전체 · 모든 방향에서 찾음(AMCL 자세 없이도 켤 수 있음, 애매하면 사전이 있을 때 local 로 다시) · local: 지금 추정 ±search_xy · ±search_yaw 만
       cmd_vel_topic: /cmd_vel
       angular_speed: 0.6     # rad/s (spin_scan 실험 0.5 ~ 0.7 — 초음파 10 Hz 에 3 ~ 4° 마다 하나)
