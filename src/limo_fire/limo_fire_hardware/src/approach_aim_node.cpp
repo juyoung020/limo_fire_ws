@@ -108,6 +108,24 @@ class ApproachAim : public rclcpp::Node {
         RCLCPP_WARN(get_logger(), "보정 각 파일 %s 를 못 읽음 — 설정 파일 값", bias_store_.c_str());
       }
     }
+    // 정지 거리도 같은 방식 (괄호 사격에서 거리를 바꿀 때마다 다시 켜지 않게)
+    {
+      const char* home = std::getenv("HOME");
+      distance_store_ = p<std::string>("desired_distance_store",
+                                       std::string(home ? home : "/tmp") + "/.ros/limo_fire_aim_desired_distance_m");
+    }
+    if (!distance_store_.empty()) {
+      std::ifstream f(distance_store_);
+      double v = NAN;
+      if (f >> v && distance_ok(v)) {
+        RCLCPP_INFO(get_logger(), "저장된 정지 거리 %.3f m 를 씀 (설정 파일 %.3f m 대신) — %s, 지우면 설정 파일 값", v, distance_,
+                    distance_store_.c_str());
+        distance_ = v;
+        set_parameter(rclcpp::Parameter("desired_distance_m", v));
+      } else if (f.is_open()) {
+        RCLCPP_WARN(get_logger(), "정지 거리 파일 %s 를 못 읽음 — 설정 파일 값", distance_store_.c_str());
+      }
+    }
     max_travel_ = p<double>("max_travel_m", 10.0);
     require_auto_ = p<bool>("require_remote_auto", true);
     auto_mode_ = static_cast<int>(p<int64_t>("remote_auto_control_mode", 1));
@@ -173,24 +191,33 @@ class ApproachAim : public rclcpp::Node {
     param_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& ps) {
       rcl_interfaces::msg::SetParametersResult res;
       res.successful = true;
-      std::optional<double> bias;
+      std::optional<double> bias, dist;
       for (const auto& q : ps) {
-        if (q.get_name() != "aim_yaw_bias_deg") continue;
+        const bool is_bias = q.get_name() == "aim_yaw_bias_deg", is_dist = q.get_name() == "desired_distance_m";
+        if (!is_bias && !is_dist) continue;
         const double v = q.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE ? q.as_double() : NAN;
-        if (!std::isfinite(v) || std::fabs(v) > 10.0) {
-          res.successful = false;
-          res.reason = "aim_yaw_bias_deg 는 -10 ~ 10° 실수";
-        } else if (active_) {
+        if (active_) {
           res.successful = false;
           res.reason = "조준 중에는 못 바꿈 — 끝난 뒤에";
+        } else if (is_bias && (!std::isfinite(v) || std::fabs(v) > 10.0)) {
+          res.successful = false;
+          res.reason = "aim_yaw_bias_deg 는 -10 ~ 10° 실수";
+        } else if (is_dist && !distance_ok(v)) {
+          res.successful = false;
+          res.reason = "desired_distance_m 는 0.5 ~ 3.0 m 실수 (시선 여유 sight_target_margin_m 보다 커야 함)";
         } else {
-          bias = v;
+          (is_bias ? bias : dist) = v;
         }
       }
       if (res.successful && bias) {
         aim_bias_ = rad(*bias);
         RCLCPP_INFO(get_logger(), "보정 각 aim_yaw_bias_deg → %+.2f° (다음 조준부터)", *bias);
-        save_bias(*bias);
+        save_value(bias_store_, *bias, "보정 각");
+      }
+      if (res.successful && dist) {
+        distance_ = *dist;
+        RCLCPP_INFO(get_logger(), "정지 거리 desired_distance_m → %.3f m (다음 조준부터)", *dist);
+        save_value(distance_store_, *dist, "정지 거리");
       }
       return res;
     });
@@ -222,8 +249,8 @@ class ApproachAim : public rclcpp::Node {
   template <class T>
   T p(const std::string& name, const T& def) {
     rcl_interfaces::msg::ParameterDescriptor d;
-    // 장치 설정은 한 번 실행 동안 고정 — 바꾸려면 다시 켠다. 보정 각만 실행 중에 바꿈(아래 param_cb_, 다음 조준부터)
-    d.read_only = name != "aim_yaw_bias_deg";
+    // 장치 설정은 한 번 실행 동안 고정 — 바꾸려면 다시 켠다. 보정 각·정지 거리만 실행 중에 바꿈(param_cb_, 다음 조준부터)
+    d.read_only = name != "aim_yaw_bias_deg" && name != "desired_distance_m";
     return declare_parameter<T>(name, def, d);
   }
 
@@ -365,13 +392,14 @@ class ApproachAim : public rclcpp::Node {
     aim_yaw_ = mount_yaw_ + aim_bias_;
   }
   // 적용한 보정 각을 파일로 (다시 켜도 씀). 못 쓰면 알리기만 — 이번 실행에는 이미 적용됨
-  void save_bias(double v) {
-    if (bias_store_.empty()) return;
+  void save_value(const std::string& path, double v, const char* what) {
+    if (path.empty()) return;
     std::error_code ec;
-    std::filesystem::create_directories(std::filesystem::path(bias_store_).parent_path(), ec);
-    std::ofstream f(bias_store_, std::ios::trunc);
-    if (!(f << v << "\n")) RCLCPP_WARN(get_logger(), "보정 각을 %s 에 못 남김 — 다시 켜면 설정 파일 값", bias_store_.c_str());
+    std::filesystem::create_directories(std::filesystem::path(path).parent_path(), ec);
+    std::ofstream f(path, std::ios::trunc);
+    if (!(f << v << "\n")) RCLCPP_WARN(get_logger(), "%s 을 %s 에 못 남김 — 다시 켜면 설정 파일 값", what, path.c_str());
   }
+  bool distance_ok(double v) const { return std::isfinite(v) && v >= 0.5 && v <= 3.0 && v > sight_margin_; }
   bool launcher_usable() const { return launcher_state_ == "ready" || launcher_state_ == "off"; }
 
   // ---------------- 상태 알림
@@ -927,7 +955,7 @@ class ApproachAim : public rclcpp::Node {
   rclcpp::Service<Trigger>::SharedPtr start_srv_, cancel_srv_;
   rclcpp::TimerBase::SharedPtr timer_;
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
-  std::string bias_store_;
+  std::string bias_store_, distance_store_;
   // 상태
   std::string phase_ = "idle", terminal_ = "cancelled", terminal_reason_, launcher_state_ = "unknown";
   bool active_ = false, after_alignment_ = false, cmd_owned_ = false;

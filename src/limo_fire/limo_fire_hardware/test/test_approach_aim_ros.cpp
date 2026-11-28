@@ -15,6 +15,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include LF_FIRMWARE_CONFIG   // 펌웨어 레버 각 kLeverCock · kLeverFire · kLeverTravelDeg
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -333,7 +334,8 @@ class AimRos : public ::testing::Test {
                                      "-p", "yaw_rate_drive_mode_verified:=true",   // 가짜 로봇은 차동(motion_mode 0)
                                      "-p", "max_travel_m:=5.0",   // 시험 표적은 원점에서 2 m — 접근 0.8 m
                                      "-p", "plan_timeout_s:=2.0", "-p", "navigation_timeout_s:=6.0", "-p",
-                                     "reacquire_timeout_s:=3.0", "-p", "aim_yaw_bias_store:=" + dir_ + "/bias.txt"};
+                                     "reacquire_timeout_s:=3.0", "-p", "aim_yaw_bias_store:=" + dir_ + "/bias.txt",
+                                     "-p", "desired_distance_store:=" + dir_ + "/distance.txt"};
     for (const auto& p : aim_params) argv.insert(argv.end(), {"-p", p});
     aim_pid_ = spawn(argv, dir_ + "/aim.log");
     ASSERT_TRUE(start_->wait_for_service(10s)) << slurp(dir_ + "/aim.log");
@@ -503,6 +505,41 @@ TEST_F(AimRos, AimYawBiasCanBeChangedWhileRunning) {
   EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
   EXPECT_NEAR(robot_->yaw_deg(), -2.0, 0.5) << slurp(dir_ + "/aim.log");
   EXPECT_NEAR(std::stod(slurp(dir_ + "/bias.txt")), 2.0, 1e-9);   // 다시 켜도 쓰게 남김
+}
+
+// 정지 거리를 실행 중에 바꿈(괄호 사격): 범위 밖 거절, 바꾼 값은 남기고 다음 조준부터 씀
+TEST_F(AimRos, DesiredDistanceCanBeChangedWhileRunning) {
+  aim_params = {"motion_enabled:=true"};
+  start_fixture();
+  auto pc = std::make_shared<rclcpp::AsyncParametersClient>(probe_, "/launcher/approach_aim");
+  ASSERT_TRUE(pc->wait_for_service(5s));
+  auto set = [&](double v) {
+    auto f = pc->set_parameters({rclcpp::Parameter("desired_distance_m", v)});
+    if (f.wait_for(3s) != std::future_status::ready) return rcl_interfaces::msg::SetParametersResult();
+    return f.get().at(0);
+  };
+  EXPECT_FALSE(set(0.2).successful);
+  EXPECT_FALSE(set(3.5).successful);
+  const auto ok = set(1.0);
+  ASSERT_TRUE(ok.successful) << ok.reason;
+  EXPECT_NEAR(std::stod(slurp(dir_ + "/distance.txt")), 1.0, 1e-9);
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_FALSE(set(1.2).successful);   // 조준 중
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_NE(slurp(dir_ + "/aim.log").find("정지 거리 desired_distance_m → 1.000"), std::string::npos);
+}
+
+// 다시 켰을 때: 남겨 둔 정지 거리를 설정 파일 값 대신 쓴다
+TEST_F(AimRos, StoredDesiredDistanceIsUsedAfterRestart) {
+  {
+    std::ofstream f(dir_ + "/distance.txt");
+    f << 1.0 << "\n";
+  }
+  aim_params = {"motion_enabled:=true"};
+  start_fixture();
+  ASSERT_TRUE(call(start_).success);
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_NE(slurp(dir_ + "/aim.log").find("저장된 정지 거리 1.000"), std::string::npos) << slurp(dir_ + "/aim.log");
 }
 
 // 다시 켰을 때: 남겨 둔 보정 각을 설정 파일 값(0) 대신 쓴다
@@ -695,7 +732,10 @@ TEST_F(AimRos, TerminalDrivesRealBridgeAndFirmwareOnce) {
     if (kind == "attach" && pin == "5") tilt_attached = true;
   }
   ASSERT_FALSE(lever.empty());
-  EXPECT_LT(*std::min_element(lever.begin(), lever.end()), 900);    // 장전 30° → 833 µs
-  EXPECT_GT(*std::max_element(lever.begin(), lever.end()), 1850);   // 발사 125° → 1889 µs
+  // 장전·발사 각까지 갔는가 — 펄스 500~2500 µs = 0~180° (펌웨어 launcher.h write_deg), 각은 config.h 에서
+  auto us = [](float deg) { return 500 + static_cast<int>(2000.0f * deg / kLeverTravelDeg + 0.5f); };
+  const int lo = us(std::min(kLeverCock, kLeverFire)), hi = us(std::max(kLeverCock, kLeverFire));
+  EXPECT_LE(*std::min_element(lever.begin(), lever.end()), lo + 5);
+  EXPECT_GE(*std::max_element(lever.begin(), lever.end()), hi - 5);
   EXPECT_FALSE(tilt_attached);                                      // 각도 서보는 없음(15° 고정)
 }

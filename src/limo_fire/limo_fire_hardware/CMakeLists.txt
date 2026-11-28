@@ -48,6 +48,9 @@ if(BUILD_TESTING)
   find_package(ament_index_cpp REQUIRED)
   ament_add_gtest(test_approach_aim_ros test/test_approach_aim_ros.cpp TIMEOUT 240)
   target_include_directories(test_approach_aim_ros PRIVATE include)
+  # 펌웨어 레버 각(config.h)에서 기대 펄스를 계산 — 실물에서 각을 다시 맞춰도 시험을 안 고치게
+  target_compile_definitions(test_approach_aim_ros PRIVATE
+    LF_FIRMWARE_CONFIG="${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/limo_fire_esp32/include/config.h")
   ament_target_dependencies(test_approach_aim_ros rclcpp rclcpp_action limo_fire_msgs limo_msgs nav2_msgs nav_msgs
     geometry_msgs std_msgs std_srvs tf2_ros visualization_msgs ament_index_cpp)
   target_compile_definitions(test_approach_aim_ros PRIVATE

@@ -63,6 +63,8 @@ pub struct App {
     browser_open: bool,
     /// 발사 기록 칸에서 고치는 중인 보정 각 (None = 조준 노드가 쓰는 값을 따라감)
     bias_edit: Option<f64>,
+    /// 발사 기록 칸에서 고치는 중인 정지 거리 (None = 조준 노드 값)
+    dist_edit: Option<f64>,
     left_open: bool,
     toast: Option<(String, Instant)>,
     cpu: (u64, Instant, f32),
@@ -95,6 +97,7 @@ impl App {
             right_top: 0.0,
             browser_open: false,
             bias_edit: None,
+            dist_edit: None,
             left_open: true,
             toast: None,
             cpu: (0, Instant::now(), 0.0),
@@ -990,9 +993,94 @@ impl App {
         );
     }
 
+    /// 시험 단계 (다음에 쏘는 발에 붙음) + 이 단계 명중률·신뢰 하한 + 다음 발 추천
+    fn stage_row(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
+        let mut pick: Option<&str> = None;
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("시험 단계").font(font(12.0, true)));
+            for (k, ko) in [("bracket", "괄호 사격"), ("fixed20", "고정 20 발"), ("feedback", "탄착 피드백"), ("", "정하지 않음")] {
+                let on = l.stage == k;
+                if small_btn(ui, &format!("{}{ko}", if on { "● " } else { "" }), !on).tap(ui) {
+                    pick = Some(k);
+                }
+            }
+        });
+        if let Some(k) = pick {
+            self.scene.lock().unwrap().launcher.stage = k.to_string();
+        }
+        if !l.stage.is_empty() {
+            let (h, n, lb90, lb95) = crate::shots::stats(&l.shots, &l.stage);
+            let rate = if n > 0 { format!("{:.0} %", 100.0 * h as f64 / n as f64) } else { "—".into() };
+            ui.label(
+                RichText::new(format!("이 단계 명중 {h}/{n} ({rate}) · 한쪽 하한 90 % {:.1} % · 95 % {:.1} % (유효 발사만, 방출 안 됨은 뺌)", 100.0 * lb90, 100.0 * lb95))
+                    .font(font(12.0, true))
+                    .color(theme::PATH),
+            );
+        }
+        let now_d = l.metrics.as_ref().map(|(_, m)| m.desired_distance_m);
+        let now_b = l.metrics.as_ref().map(|(_, m)| m.aim_yaw_bias_deg);
+        if l.stage == "bracket" {
+            if let Some(d) = now_d {
+                let (next, why) = crate::shots::bracket_next(&l.shots, d);
+                ui.horizontal_wrapped(|ui| {
+                    ui.label(RichText::new(format!("다음 거리 추천 {next:.2} m — {why}")).font(font(12.0, false)));
+                    if (next - d).abs() > 0.004 && small_btn(ui, "거리 칸에 넣기", true).tap(ui) {
+                        self.dist_edit = Some(next);
+                    }
+                });
+            }
+        }
+        if l.stage == "feedback" {
+            if let (Some(d), Some(b)) = (now_d, now_b) {
+                match crate::shots::feedback_next(&l.shots, b, d) {
+                    Some((nb, nd, why)) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(format!("다음 발: 보정 {nb:+.2}° · 거리 {nd:.3} m — {why}")).font(font(12.0, false)));
+                            if small_btn(ui, "칸에 넣기", true).tap(ui) {
+                                self.bias_edit = Some((nb * 10.0).round() / 10.0);
+                                self.dist_edit = Some((nd * 100.0).round() / 100.0);
+                            }
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new("마지막 발이 명중이거나 결과 전 — 고치지 않음").font(font(12.0, false)).color(theme::MUTED));
+                    }
+                }
+            }
+        }
+    }
+
+    /// 정지 거리 바꾸기: 값을 넣고 "적용" → 조준 노드 desired_distance_m (다음 조준부터, 남아서 다시 켜도 씀)
+    fn distance_row(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
+        let now = l.metrics.as_ref().map(|(_, m)| m.desired_distance_m);
+        let mut v = self.dist_edit.or(now).unwrap_or(1.2);
+        let (mut edited, mut apply) = (false, false);
+        ui.horizontal_wrapped(|ui| {
+            ui.label(RichText::new("정지 거리").font(font(12.0, true)));
+            if ui.add(egui::DragValue::new(&mut v).clamp_range(0.5..=3.0).speed(0.01).fixed_decimals(2).suffix(" m")).changed() {
+                edited = true;
+            }
+            if small_btn(ui, "적용", now.is_some()).tap(ui) {
+                apply = true;
+            }
+            if let Some(d) = now {
+                ui.label(RichText::new(format!("지금 {d:.2} m")).font(font(12.0, false)).color(theme::MUTED));
+            }
+        });
+        if edited {
+            self.dist_edit = Some(v);
+        }
+        if apply {
+            let _ = self.tx.send(Cmd::AimDistance(v));
+            self.dist_edit = None;
+        }
+    }
+
     fn shot_log(&mut self, ui: &mut egui::Ui, l: &crate::scene::LauncherState) {
         Self::title(ui, "발사 기록");
+        self.stage_row(ui, l);
         self.bias_row(ui, l);
+        self.distance_row(ui, l);
         if l.shots.is_empty() {
             ui.label(RichText::new(format!("이 화면을 켠 뒤 쏜 발이 없음. 쏘면 그때 거리·좌우·영상이 남고 결과를 넣을 수 있음 ({})", crate::shots::dir().display())).font(font(12.0, false)).color(theme::MUTED));
             return;
@@ -1004,7 +1092,13 @@ impl App {
                 Some((k, _)) => k.ko().to_string(),
             };
             let geo = if s.geometry { format!("{:.3} m · {:+.1}°", s.distance_m, s.lateral_deg) } else { "수치 없음".into() };
-            ui.label(RichText::new(format!("{} {} · {geo} · 보정 {:+.1}° → {res}", s.n, s.clock, s.bias_deg)).font(font(12.0, false)));
+            let rg = match s.range {
+                Some((k, cm)) if k != RangeKind::Good => format!(" · {} {cm:.0} cm", k.ko()),
+                Some((k, _)) => format!(" · {}", k.ko()),
+                None => String::new(),
+            };
+            let st = if s.stage.is_empty() { String::new() } else { format!("[{}] ", s.stage) };
+            ui.label(RichText::new(format!("{st}{} {} · {geo} · 보정 {:+.1}° → {res}{rg}", s.n, s.clock, s.bias_deg)).font(font(12.0, false)));
         }
         // 마지막 발에 결과가 없으면 넣기
         let last = l.shots.len() - 1;
@@ -1026,11 +1120,39 @@ impl App {
                 if small_btn(ui, "오른쪽 ▶", true).tap(ui) {
                     pick = Some(ShotKind::Right);
                 }
+                if small_btn(ui, "방출 안 됨", true).tap(ui) {
+                    pick = Some(ShotKind::NoRelease);
+                }
             });
             let mut sc = self.scene.lock().unwrap();
             sc.launcher.miss_cm = cm;
             if let Some(k) = pick {
                 if let Err(e) = crate::shots::set_result(&mut sc, last, k, cm) {
+                    sc.launcher.error = format!("발사 기록 쓰기 실패: {e}");
+                }
+            }
+        }
+        // 앞뒤 결과 (좌우 결과를 넣은 뒤, 방출된 발만)
+        if matches!(l.shots[last].result, Some((k, _)) if k != ShotKind::NoRelease) && l.shots[last].range.is_none() {
+            let mut cm = l.range_cm;
+            let mut pick: Option<RangeKind> = None;
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new(format!("{} 번 앞뒤:", l.shots[last].n)).font(font(12.0, true)));
+                ui.add(egui::DragValue::new(&mut cm).clamp_range(0.0..=200.0).speed(0.5).suffix(" cm"));
+                if small_btn(ui, "짧음", true).tap(ui) {
+                    pick = Some(RangeKind::Short);
+                }
+                if small_btn(ui, "넘어감", true).tap(ui) {
+                    pick = Some(RangeKind::Over);
+                }
+                if small_btn(ui, "거리 맞음", true).tap(ui) {
+                    pick = Some(RangeKind::Good);
+                }
+            });
+            let mut sc = self.scene.lock().unwrap();
+            sc.launcher.range_cm = cm;
+            if let Some(k) = pick {
+                if let Err(e) = crate::shots::set_range(&mut sc, last, k, cm) {
                     sc.launcher.error = format!("발사 기록 쓰기 실패: {e}");
                 }
             }

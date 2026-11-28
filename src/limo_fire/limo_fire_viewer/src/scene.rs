@@ -308,6 +308,10 @@ pub struct LauncherState {
     pub shots: Vec<ShotRecord>,
     /// 결과 입력 칸의 cm 값
     pub miss_cm: f32,
+    /// 앞뒤 결과 입력 칸의 cm 값
+    pub range_cm: f32,
+    /// 지금 시험 단계 (다음에 쏘는 발에 붙음)
+    pub stage: String,
 }
 
 /// 사람이 본 탄착
@@ -317,6 +321,8 @@ pub enum ShotKind {
     Topple,
     Left,
     Right,
+    /// 응답은 왔는데 공이 안 나감 — 무효(분모에서 뺌)
+    NoRelease,
 }
 impl ShotKind {
     pub fn key(self) -> &'static str {
@@ -325,6 +331,7 @@ impl ShotKind {
             ShotKind::Topple => "topple",
             ShotKind::Left => "left",
             ShotKind::Right => "right",
+            ShotKind::NoRelease => "no_release",
         }
     }
     pub fn ko(self) -> &'static str {
@@ -333,6 +340,7 @@ impl ShotKind {
             ShotKind::Topple => "넘어짐",
             ShotKind::Left => "왼쪽",
             ShotKind::Right => "오른쪽",
+            ShotKind::NoRelease => "방출 안 됨",
         }
     }
     /// 탄착이 표적보다 왼쪽인 cm (명중·넘어짐은 0)
@@ -358,6 +366,44 @@ pub struct ShotRecord {
     pub target_id: String,
     pub photo: String,
     pub result: Option<(ShotKind, f32)>,
+    /// 시험 단계 (bracket · fixed20 · feedback · 빈칸 = 정하지 않음) — 쏠 때 화면에서 고른 것
+    pub stage: String,
+    /// 쏠 때 조준 노드 정지 거리 설정 (m)
+    pub desired_m: f64,
+    /// 사람이 본 앞뒤 탄착
+    pub range: Option<(RangeKind, f32)>,
+}
+
+/// 앞뒤 탄착 (괄호 사격)
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum RangeKind {
+    Short,
+    Over,
+    Good,
+}
+impl RangeKind {
+    pub fn key(self) -> &'static str {
+        match self {
+            RangeKind::Short => "short",
+            RangeKind::Over => "over",
+            RangeKind::Good => "good",
+        }
+    }
+    pub fn ko(self) -> &'static str {
+        match self {
+            RangeKind::Short => "짧음",
+            RangeKind::Over => "넘어감",
+            RangeKind::Good => "거리 맞음",
+        }
+    }
+    /// 탄착이 표적 너머(+)·앞(−) cm
+    pub fn over_cm(self, cm: f32) -> f32 {
+        match self {
+            RangeKind::Short => -cm.abs(),
+            RangeKind::Over => cm.abs(),
+            RangeKind::Good => 0.0,
+        }
+    }
 }
 #[derive(Default, Clone)]
 pub struct PatrolState {

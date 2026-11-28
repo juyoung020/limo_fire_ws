@@ -60,6 +60,7 @@ source install/setup.bash
 - 리모컨 오토 `require_remote_auto`(기본 켬)·`remote_auto_control_mode`(1): 움직임 요청은 `/limo_status.control_mode` 가 1(SWB 위)일 때만 받는다. 수동이면 "리모컨 SWB 를 위로" 로 거절(2026-11-23 실물: 수동이면 회전 명령이 무시돼 8 s 시간 초과).
 - 거리 맞춤 `distance_trim_*`: 정렬 뒤 거리가 ±0.05 m 밖이면 `/cmd_vel` `linear.x` 0.03~0.10 m/s 로 직진·후진(0.015 m 안이면 멈춤) → 다시 정렬·확인, 2 번까지. 0.35 m 넘게 어긋났거나, 발사대가 차체 앞에서 20° 넘게 틀어졌거나, 가는 길(중간·끝)의 costmap 이 막혔으면 움직이지 않고 실패. 최소 속도 0.03 m/s 는 잠정 — 실물 LIMO 가 움직이기 시작하는 속도로 다시 정한다.
 - `robot_radius_m + footprint_margin_m` 은 차체 외곽을 포함해야 한다.
+- 정지 거리 `desired_distance_m` 도 같은 방식: 운용 화면에서 실행 중에 바꾸고(0.5~3.0 m, 다음 조준부터) `desired_distance_store`(기본 `~/.ros/limo_fire_aim_desired_distance_m`)에 남아 다시 켜도 씀 — 괄호 사격용.
 - 보정 각 `aim_yaw_bias_deg` 는 운용 화면 발사 기록 칸에서 실행 중에 바꿀 수 있고(다음 조준부터), 적용한 값은 `aim_yaw_bias_store`(기본 `~/.ros/limo_fire_aim_yaw_bias_deg`)에 남아 다시 켜도 설정 파일 값 대신 쓴다 — 설정 파일 값으로 돌아가려면 그 파일을 지운다.
 - 발사 직후 공 속도: **2026-11-25 발사 기구를 바꾼 뒤 6.3 m/s** (슬로모션 영상 공 추적, 240 fps·공 지름 40 mm 가정, 한 발 — [기록](https://github.com/choejunhyeok2005/robot-programming/blob/main/docs/launch_speed_20261125/README.md)). 옛 기구는 파란 공 약 3.9 m/s, 노란 공 약 4.2 m/s(2026-11-18). 계산에는 쓰지 않고 거리 고를 때 참고만. 6.3 m/s 면 1.2 m 에선 공이 과녁 위로 넘어가고, MuJoCo(실물 크기 과녁·Cd 0.45)로 2.05~2.3 m 에서 맞으며 2.10 m 가 가장 크게 기욺(48°, 넘어지지는 않음) — 실물 시험은 실측 설정에서 `desired_distance_m: 2.10` 으로 하고, 기본값 1.2 m 는 실물 사거리를 잰 뒤 바꾼다.
 

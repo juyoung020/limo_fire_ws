@@ -28,6 +28,8 @@ pub enum Cmd {
     AimCancel,
     /// 보정 각 바꾸기 — <aim>/set_parameters aim_yaw_bias_deg (다음 조준부터)
     AimBias(f64),
+    /// 정지 거리 바꾸기 — <aim>/set_parameters desired_distance_m (다음 조준부터)
+    AimDistance(f64),
     PublishPoint([f64; 3]),
     InitialPose([f64; 3]),
     Goal([f64; 3]),
@@ -949,6 +951,22 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                         }
                         Ok(r) => sc.launcher.error = format!("보정 각 거절: {}", r.results.first().map(|x| x.reason.clone()).unwrap_or_default()),
                         Err(e) => sc.launcher.error = format!("보정 각 요청 실패: {e}"),
+                    });
+                }
+                Cmd::AimDistance(v) => {
+                    scene.lock().unwrap().launcher.error.clear();
+                    let mut req = r2r::rcl_interfaces::srv::SetParameters::Request::default();
+                    let mut p = r2r::rcl_interfaces::msg::Parameter::default();
+                    p.name = "desired_distance_m".into();
+                    p.value.type_ = 3; // PARAMETER_DOUBLE
+                    p.value.double_value = v;
+                    req.parameters.push(p);
+                    request(&sp, &cl.aim_params, &req, &scene, move |sc, r| match r {
+                        Ok(r) if r.results.first().map_or(false, |x| x.successful) => {
+                            sc.launcher.message = format!("정지 거리 {v:.2} m 적용 — 다음 조준부터, 다시 켜도 씀")
+                        }
+                        Ok(r) => sc.launcher.error = format!("정지 거리 거절: {}", r.results.first().map(|x| x.reason.clone()).unwrap_or_default()),
+                        Err(e) => sc.launcher.error = format!("정지 거리 요청 실패: {e}"),
                     });
                 }
                 Cmd::PublishPoint(p) => {
