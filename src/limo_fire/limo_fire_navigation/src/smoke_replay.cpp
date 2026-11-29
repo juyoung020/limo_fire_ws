@@ -428,6 +428,7 @@ int main(int argc, char** argv) {
   bool sonar_lidar = false;                         // --sonar-lidar: 같은 구간 라이다 스캔 끝점(정답 자세로 지도에 놓음)을 청록 점으로 겹쳐 그림 — 라이다가 본 곳 · 초음파가 본 곳 견주기
   std::string sonar_profile;                        // --sonar-profile 파일.png: 돈 방향(가로 0 ~ 360°) × 거리(세로 0 ~ 2 m) 그래프 — 빨강 = 초음파가 잰 거리, 청록 = 같은 때 같은 원뿔(15°) 안 라이다의 가장 가까운 거리. 같은 자세 방식(map_base)
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
+  int spin_tries = 0;                               // --spin-tries N: 첫 위치 시험에서 틀어 놓기를 앞 N 가지만 (0 = 전부) — 지도 전체 찾기는 사전과 상관없어 1 번으로도 찾은 자세를 앎
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
   double map_before = -1.0;   // s (녹화 처음부터), 이 앞의 마지막 /map — 녹화 중 지도 초기화가 있으면 그 직전 지도
@@ -473,6 +474,7 @@ int main(int argc, char** argv) {
     else if (k == "--sonar-lidar") sonar_lidar = true;
     else if (k == "--sonar-profile" && i + 1 < argc) sonar_profile = argv[++i];
     else if (k == "--spin-rcd" && i + 1 < argc) spin_rcd = std::stod(argv[++i]);
+    else if (k == "--spin-tries" && i + 1 < argc) spin_tries = std::stoi(argv[++i]);
     else if (k == "--sonar-fov" && i + 1 < argc) {
       std::stringstream ss(argv[++i]);
       for (std::string x; std::getline(ss, x, ',');) sonar_fovs.push_back(std::stod(x));
@@ -1505,6 +1507,7 @@ int main(int argc, char** argv) {
                                                         {0.7, -0.9, -40}, {1.2, 0.5, 0},   {0, 0, 40},      {-1.0, -0.8, 15}};
     // 지도 전체 찾기는 사전과 상관없어야 한다 — 방 반대편 · 뒤돌아선 사전도 본다
     if (spin_global) perturb.insert(perturb.end(), {{3.0, -2.0, 120}, {-2.0, 4.0, 180}, {5.0, 0.0, -90}, {-4.0, -3.0, -150}});
+    if (spin_tries > 0 && spin_tries < static_cast<int>(perturb.size())) perturb.resize(spin_tries);
     char range_txt[64];
     std::snprintf(range_txt, sizeof(range_txt), "±%.1f m · ±%.0f°", cfg.sp.search_xy, cfg.sp.search_yaw * 180 / M_PI);
     std::printf("제자리 한 바퀴 시험 (시각 밀기 %.2f s, 찾는 범위 %s, 받아들임 2 등/1 등 ≥ %.2f · 맞음 ≥ %.0f %%):\n",
