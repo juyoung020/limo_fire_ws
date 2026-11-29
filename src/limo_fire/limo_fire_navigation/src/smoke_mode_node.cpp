@@ -252,6 +252,7 @@ class SmokeModeNode : public rclcpp::Node {
     sp_.global_enum = declare_parameter<double>("spin_localize.global_enum", sp_.global_enum);
     sp_.global_keep = declare_parameter<int>("spin_localize.global_keep", sp_.global_keep);
     sp_.min_clear = declare_parameter<double>("spin_localize.min_clear", sp_.min_clear);
+    sp_.global_max_visits = declare_parameter<int>("spin_localize.global_max_visits", static_cast<int>(sp_.global_max_visits));
     sp_.free_margin = declare_parameter<double>("spin_localize.free_margin", sp_.free_margin);
     sp_.free_start = declare_parameter<double>("spin_localize.free_start", sp_.free_start);
     if ((spin_when_ != "uncertain" && spin_when_ != "always") || spin_speed_ <= 0.0 || spin_angle_ <= 0.0 ||

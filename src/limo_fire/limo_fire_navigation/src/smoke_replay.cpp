@@ -356,6 +356,7 @@ void apply_kv(Cfg& c, const std::string& k, double v) {
   else if (k == "spin_localize.global_enum") c.sp.global_enum = v;
   else if (k == "spin_localize.global_keep") c.sp.global_keep = static_cast<int>(v);
   else if (k == "spin_localize.min_clear") c.sp.min_clear = v;
+  else if (k == "spin_localize.global_max_visits") c.sp.global_max_visits = static_cast<long>(v);
   else if (k == "spin_localize.free_margin") c.sp.free_margin = v;
   else if (k == "spin_localize.free_start") c.sp.free_start = v;
   else if (k.rfind("spin_localize.", 0) == 0) {   // 노드만 쓰는 값 (회전 속도·시간 등)

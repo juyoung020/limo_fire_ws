@@ -55,6 +55,9 @@ struct SpinParams {
   double global_enum = 2.0;    // 1 등 비용의 이 배 안 후보를 모두 모아 따로 떨어진 골(2 등)을 찾음
   int global_keep = 8;         // 곱게 다듬는 따로 떨어진 골 수 (1 등 포함)
   double min_clear = 0.15;     // m, 로봇 자리 = 알려진 빈 칸 · 벽에서 이만큼 떨어진 곳만 (로봇 반지름 정도)
+  // 지도 전체 찾기 일 한도: 묶음 · 칸을 이만큼 넘게 열면 멈추고 "애매함" 으로 안 받아들임. 답이 뚜렷하지 않은 곳(11-27 z3)에서 후보가 끝없이 늘어
+  // 한 번에 1 시간 40 분 넘게 걸렸다 — 노드가 멈추면 안 되므로 한도를 둔다 (뚜렷한 곳은 수십만 번 안에 끝남, 잠정)
+  long global_max_visits = 3000000;
   // 빈 곳 증거 (빔 모델): 메아리 가운데 줄 위 센서 앞 free_start ~ (잰 거리 − free_margin) 에 벽이 있으면 그 메아리는 안 맞음(비용 gate).
   // 0 이면 안 씀. 벽 가까이만 보는 비용은 벽이 많은 어수선한 곳을 좋게 쳐서 지도 전체 찾기에서 엉뚱한 곳을 골랐다
   double free_margin = 0.0;    // m
@@ -491,7 +494,14 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
     float b;
     int x, y;
   };
+  long visits = 0;
+  bool aborted = false;
   std::function<void(int, int, int, int, float)> visit = [&](int ia, int x, int y, int h, float b) {
+    if (aborted) return;
+    if (++visits > p.global_max_visits) {
+      aborted = true;
+      return;
+    }
     if (b > tau()) return;
     if (h == 0) {
       leaves.push_back({b, ia, x, y});
@@ -532,6 +542,10 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
       if (l.cost <= t_end) kept.push_back({arc.fx.empty() ? l.cost : leaf_cost(l.ia, l.x, l.y), l.ia, l.x, l.y});
   };
   run();
+  if (aborted) {
+    res.why = "후보가 너무 많아 찾기를 멈춤 (답이 뚜렷하지 않음)";
+    return res;
+  }
   if (kept.empty()) {
     res.why = "지도에 로봇이 설 수 있는 빈 칸이 없음";
     return res;
@@ -542,6 +556,10 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
   if (best2 * ratio_enum > t_end) {
     tau_fixed = best2 * ratio_enum;
     run();
+    if (aborted) {
+      res.why = "후보가 너무 많아 찾기를 멈춤 (답이 뚜렷하지 않음)";
+      return res;
+    }
   }
   t_end = std::min(t_end, best2 * ratio_enum);
 
