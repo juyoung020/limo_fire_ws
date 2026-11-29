@@ -16,7 +16,7 @@
 // 제자리 한 바퀴 시작 자세 찾기 시험 (--spin, --spin-window 시작,끝 [s, 녹화 처음부터]): 녹화에서 제자리 회전 구간(바퀴 + IMU)을 찾아
 //   그 구간 메아리로 노드와 같은 spin_localize 를 돌린다. 시작 자세는 정답(라이다)을 정해 둔 만큼 틀어 놓고, 찾은 자세를 정답과 견준다.
 //   --spin-global: 같은 시험을 지도 전체 찾기(spin_localize_global — 사전 없이)로. 방 반대편 · 뒤돌아선 사전 넷을 더 본다.
-// 초음파만으로 지도 그리기 (--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf] [--sonar-window a,b]): 원뿔 폭마다 점유 격자를
+// 초음파만으로 지도 그리기 (--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf|x,y,yaw°] [--sonar-window a,b]): 원뿔 폭마다 점유 격자를
 //   라이다 지도에 겹친 그림(앞이름_fovNN.png)과 "있음 칸이 라이다 벽에 맞는 비율 · 초음파가 닿은 라이다 벽을 찾은 비율" (sonar_map.hpp).
 #include <algorithm>
 #include <array>
@@ -408,6 +408,8 @@ int main(int argc, char** argv) {
   std::string sonar_map_out;                        // --sonar-map 앞이름: 초음파만으로 그린 지도 그림(원뿔 폭마다 하나)
   std::vector<double> sonar_fovs;                   // --sonar-fov 15,10,6,3 (°) — 비면 녹화에 적힌 원뿔 폭 하나
   std::string sonar_pose = "truth";                 // --sonar-pose truth(라이다 정답 자세) | ekf(구간 첫 정답 + 바퀴 · IMU 만)
+                                                    //   | x,y,yaw° (구간 시작 로봇 자세를 이 값으로 두고 바퀴 · IMU 만 — 한 바퀴 찾기가 찾은 자세로 그려 보기)
+  std::optional<Pose2> sonar_start;                 // --sonar-pose x,y,yaw° 를 읽은 값 (yaw 는 rad)
   std::optional<std::pair<double, double>> sonar_window;   // --sonar-window a,b (s, 녹화 처음부터)
   std::string sonar_sensor;                         // --sonar-sensor 글: 센서 프레임 이름에 이 글이 든 초음파만 (예 front_left)
   double sonar_max = 0.0;                           // --sonar-max m: 이보다 먼 메아리는 안 씀 (0 = wall.echo_max_ratio 만)
@@ -446,7 +448,12 @@ int main(int argc, char** argv) {
     else if (k == "--spin") spin = true;
     else if (k == "--spin-global") spin = spin_global = true;
     else if (k == "--sonar-map" && i + 1 < argc) sonar_map_out = argv[++i];
-    else if (k == "--sonar-pose" && i + 1 < argc) sonar_pose = argv[++i];
+    else if (k == "--sonar-pose" && i + 1 < argc) {
+      sonar_pose = argv[++i];
+      double x, y, yd;
+      char tail;
+      if (std::sscanf(sonar_pose.c_str(), "%lf,%lf,%lf%c", &x, &y, &yd, &tail) == 3) sonar_start = Pose2{x, y, yd * M_PI / 180};
+    }
     else if (k == "--sonar-sensor" && i + 1 < argc) sonar_sensor = argv[++i];
     else if (k == "--sonar-max" && i + 1 < argc) sonar_max = std::stod(argv[++i]);
     else if (k == "--sonar-fuse") sonar_fuse = true;
@@ -482,10 +489,10 @@ int main(int argc, char** argv) {
     else if (bag.empty()) bag = k;
     else return 2;
   }
-  if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu") || (sonar_pose != "truth" && sonar_pose != "ekf")) {
+  if (bag.empty() || (odom_source != "ekf" && odom_source != "wheel_imu") || (sonar_pose != "truth" && sonar_pose != "ekf" && !sonar_start)) {
     std::fprintf(stderr, "smoke_replay <녹화> [--params smoke_mode.yaml] [--set k=v] [--entries 10] [--duration 60] "
                          "[--echo-csv f] [--trace f] [--truth-csv f] [--odom-source ekf|wheel_imu] [--sweep] [--map-before s] "
-                         "[--entry-align] [--map-file yaml] [--spin] [--spin-global] [--spin-window a,b] [--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf] [--sonar-window a,b] [--sonar-sensor front_left] [--sonar-max 1.8] [--sonar-fuse]] [--sonar-calib]\n");
+                         "[--entry-align] [--map-file yaml] [--spin] [--spin-global] [--spin-window a,b] [--sonar-map 앞이름 [--sonar-fov 15,10,6,3] [--sonar-pose truth|ekf|x,y,yaw°] [--sonar-window a,b] [--sonar-sensor front_left] [--sonar-max 1.8] [--sonar-fuse]] [--sonar-calib]\n");
     return 2;
   }
   Cfg cfg;
@@ -815,10 +822,16 @@ int main(int argc, char** argv) {
       if (std::fabs(truth_mo.t[best] - t) > sonar_truth_gap) return std::nullopt;   // 기본 15 s: 제자리로 돌 땐 라이다 맞춤이 10 s 넘게 빠짐 (1127_1904) — 그동안 odom 은 거의 안 밀림
       return truth_mo.p[best];
     };
-    const std::optional<Pose2> mo_fixed = nearest_mo(w0);
+    // 고정 map → odom: ekf = 구간 첫 정답, x,y,yaw = 구간 시작 로봇 자세가 그 값이 되게 (시작 시각 odom 자세로 되돌림)
+    std::optional<Pose2> mo_fixed = nearest_mo(w0);
+    if (sonar_start) {
+      const auto ob0 = ekf.at(w0 + sonar_dt, 0.1);
+      mo_fixed = ob0 ? std::optional<Pose2>(compose(*sonar_start, inverse(*ob0))) : std::nullopt;
+      if (!ob0) std::fprintf(stderr, "--sonar-pose: 구간 시작 %.2f s 에 오도메트리가 없음\n", w0 - t_begin);
+    }
     const auto map_base = [&](double t) -> std::optional<Pose2> {
       const auto ob = ekf.at(t + sonar_dt, 0.1);
-      const auto mo = sonar_pose == "ekf" ? mo_fixed : nearest_mo(t);
+      const auto mo = sonar_pose == "truth" ? nearest_mo(t) : mo_fixed;
       if (!ob || !mo) return std::nullopt;
       return compose(*mo, *ob);
     };
@@ -1487,6 +1500,8 @@ int main(int argc, char** argv) {
         oe.swap(keep);
       }
       std::printf(" · 메아리 %zu 개\n", oe.size());
+      std::printf("    시작 %.2f s 정답 로봇 자세 (%.3f, %.3f, %+.1f°) — 그림: --sonar-window %.2f,%.2f --sonar-pose x,y,yaw\n", t0 - t_begin, tb->x,
+                  tb->y, tb->yaw * 180 / M_PI, t0 - t_begin, t1 - t_begin);
       // 정답 map → odom 이 돌기 앞 → 뒤 얼마나 돌았나 vs imu_scale 로 예상한 값 (odom 이 더 센 만큼 반대로)
       if (mo_post) {
         const double t_turn = turned_since_t0(t1);
@@ -1528,8 +1543,9 @@ int main(int argc, char** argv) {
         } else if (good) {
           ++n_ok_rej;
         }
-        std::printf("    틀어서 %.2f m · %+3.0f° → 찾음 %.2f m · %+5.1f° %s | 2 등/1 등 %.2f · 맞음 %.0f %% · 골 %d · 비용 %.4f (정답 %.4f · 맞음 %.0f %%) · %.0f ms · %s\n",
-                    std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", r.ratio, 100 * r.inlier, r.basins, r.cost, truth_cost, 100 * truth_in, ms,
+        std::printf("    틀어서 %.2f m · %+3.0f° → 찾음 %.2f m · %+5.1f° %s (%.3f, %.3f, %+.1f°) | 2 등/1 등 %.2f · 맞음 %.0f %% · 골 %d · 비용 %.4f (정답 %.4f · 맞음 %.0f %%) · %.0f ms · %s\n",
+                    std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", wrong.x + r.dx, wrong.y + r.dy,
+                    std::remainder(wrong.yaw + r.dyaw, 2 * M_PI) * 180 / M_PI, r.ratio, 100 * r.inlier, r.basins, r.cost, truth_cost, 100 * truth_in, ms,
                     r.accepted ? "받아들임" : ("안 받아들임: " + r.why).c_str());
       }
     }
