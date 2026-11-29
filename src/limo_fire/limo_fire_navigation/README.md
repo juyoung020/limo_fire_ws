@@ -165,7 +165,7 @@ ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
   `truth` 는 라이다 정답 자세, `ekf` 는 구간 첫 정답 + 바퀴 · IMU 만(로봇 혼자 그린 지도).
   같이 쓰는 옵션: `--sonar-max m`(먼 메아리 자름) · `--sonar-sensor front_left` · `--sonar-crop m`(로봇 둘레를 잘라 원뿔 폭들을 한 장에) · `--sonar-frames 폴더`(0.25 s 마다 지도 → 카메라와 나란히 영상) ·
   `--sonar-rcd m`(RCD 가운데 점) · `--sonar-lines`(Hough 벽 선) · `--sonar-calib`(센서별 장착 방향 · 거리 치우침) · `--spin-lidar`(라이다 · IMU · 스캔끼리 회전량, 정확히 360° 시각) · `--spin-rcd m`.
-- 제자리에서 정확히 한 바퀴: `ros2 run limo_fire_navigation spin_exact` — IMU 로 세다가 한 바퀴 가까이에서 라이다 첫 스캔과 바로 맞춰 멈춤(`scan_rotation.hpp`), 라이다를 못 믿으면 IMU × 0.9932. 리모컨 오토여야 돎.
+- 제자리에서 정확히 한 바퀴: `ros2 run limo_fire_navigation spin_exact` — 돌기 전 · 돈 뒤 3 s 멈춰 섬(`pre_wait` · `post_wait`, 녹화에서 멈춘 채 라이다 정답을 늘 얻게). IMU 로 세다가 한 바퀴 가까이에서 라이다 첫 스캔과 바로 맞춰 멈춤(`scan_rotation.hpp`), 라이다를 못 믿으면 IMU × 0.9932. 리모컨 오토여야 돎.
 
 ## 지도 만들기 중 연기 모드
 
