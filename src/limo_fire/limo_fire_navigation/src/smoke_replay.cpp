@@ -425,6 +425,7 @@ int main(int argc, char** argv) {
   double sonar_norm = 0.0;                          // --sonar-norm N: 메아리 하나의 "있음" 을 호 칸 수로 나눔 (sonar_map.hpp arc_norm, 0 = 안 나눔)
   double sonar_free_deg = 0.0;                      // --sonar-free-deg 도: "비었음" 을 원뿔 가운데 ± 이만큼만 칠함 (0 = 원뿔 전체)
   bool sonar_lines = false;                         // --sonar-lines: 호들의 공통 접선(벽 선)을 Hough 로 찾아 그림에 파랑 선으로 (sonar_lines.hpp)
+  bool sonar_lidar = false;                         // --sonar-lidar: 같은 구간 라이다 스캔 끝점(정답 자세로 지도에 놓음)을 청록 점으로 겹쳐 그림 — 라이다가 본 곳 · 초음파가 본 곳 견주기
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
@@ -468,6 +469,7 @@ int main(int argc, char** argv) {
     else if (k == "--sonar-norm" && i + 1 < argc) sonar_norm = std::stod(argv[++i]);
     else if (k == "--sonar-free-deg" && i + 1 < argc) sonar_free_deg = std::stod(argv[++i]);
     else if (k == "--sonar-lines") sonar_lines = true;
+    else if (k == "--sonar-lidar") sonar_lidar = true;
     else if (k == "--spin-rcd" && i + 1 < argc) spin_rcd = std::stod(argv[++i]);
     else if (k == "--sonar-fov" && i + 1 < argc) {
       std::stringstream ss(argv[++i]);
@@ -1133,6 +1135,27 @@ int main(int argc, char** argv) {
                 if (std::abs(dx) + std::abs(dy) <= 1 && cx + dx >= 0 && cy + dy >= 0 && cx + dx < W && cy + dy < H) px(cx + dx, cy + dy, 20, 70, 230);
           }
         }
+      }
+      // --sonar-lidar: 같은 구간 라이다 끝점 (같은 자세 방식 map_base · 라이다 장착 laser_tf). 4 m 안만
+      if (sonar_lidar) {
+        std::vector<char> lid(static_cast<size_t>(W) * H, 0);
+        for (const auto& s : scans) {
+          if (s.t < w0 || s.t > w1) continue;
+          const auto mb = map_base(s.t);
+          if (!mb) continue;
+          for (size_t k = 0; k < s.r.size(); ++k) {
+            const double d = s.r[k];
+            if (!std::isfinite(d) || d < s.rmin || d > 4.0) continue;
+            const double a = s.amin + k * s.inc;
+            const tf2::Vector3 q = *laser_tf * tf2::Vector3(d * std::cos(a), d * std::sin(a), 0.0);
+            const double mx = mb->x + std::cos(mb->yaw) * q.x() - std::sin(mb->yaw) * q.y(), my = mb->y + std::sin(mb->yaw) * q.x() + std::cos(mb->yaw) * q.y();
+            const long i = sonar_map_cell(sm, mx, my);
+            if (i >= 0) lid[static_cast<size_t>(i)] = 1;
+          }
+        }
+        for (int y = 0; y < H; ++y)
+          for (int x = 0; x < W; ++x)
+            if (lid[static_cast<size_t>(y) * W + x]) px(x, y, 0, 170, 170);
       }
       for (const auto& [x, y] : path) {
         const long i = sonar_map_cell(sm, x, y);
