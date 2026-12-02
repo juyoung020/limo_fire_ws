@@ -43,6 +43,7 @@
 
 #include "limo_fire_perception/object_depth.hpp"
 #include "limo_fire_perception/shared_image.hpp"
+#include "limo_fire_perception/target_facing.hpp"
 
 namespace limo_fire_perception
 {
@@ -298,14 +299,14 @@ public:
         RCLCPP_WARN(get_logger(), "class_min_scores '%s' 의 점수를 못 읽음 — 무시", e.c_str());
       }
     }
-    // 클래스별 거리 재는 법 "이름=방법" (object_depth.hpp: default · floor_or_frame · plane). 안 적은 클래스는 default (지금까지 방법)
+    // 클래스별 거리 재는 법 "이름=방법" (object_depth.hpp: default · floor_or_frame · plane · flame). 안 적은 클래스는 default (지금까지 방법)
     depth_modes_.assign(class_names_.size(), DepthMode::kDefault);
     for (const auto & e : declare_parameter<std::vector<std::string>>("class_depth_modes", std::vector<std::string>{})) {
       const auto eq = e.find('=');
       const int c = eq == std::string::npos ? -1 : class_index(e.substr(0, eq));
       DepthMode dm;
       if (c < 0 || !parse_depth_mode(e.substr(eq + 1), dm)) {
-        RCLCPP_WARN(get_logger(), "class_depth_modes '%s' 를 모름 (클래스=default|floor_or_frame|plane) — 무시", e.c_str());
+        RCLCPP_WARN(get_logger(), "class_depth_modes '%s' 를 모름 (클래스=default|floor_or_frame|plane|flame) — 무시", e.c_str());
         continue;
       }
       depth_modes_[static_cast<size_t>(c)] = dm;
@@ -319,6 +320,26 @@ public:
     plane_inlier_m_ = declare_parameter<double>("plane_inlier_m", 0.05);
     plane_iters_ = declare_parameter<int>("plane_iters", 50);
     plane_min_inliers_ = declare_parameter<int>("plane_min_inliers", 30);
+    // flame (진짜 불): 불꽃 픽셀 깊이 비율이 이 미만이면 마스크 아래 띠 → 바닥 광선 (object_depth.hpp flame_depth)
+    flame_min_valid_ = declare_parameter<double>("flame_min_valid", 0.5);
+    flame_band_frac_ = declare_parameter<double>("flame_band_frac", 0.25);   // 띠 높이 = 상자 높이 × 이 값, 폭 = 상자 가운데 절반
+    flame_band_min_px_ = declare_parameter<int>("flame_band_min_px", 10);
+    // 정면 찾기 (target_facing.hpp): 이 클래스는 장마다 겉보기 폭(상자 폭 × 거리 / fx)을 본 방향과 모아 판 정면 방향을 맞춘다.
+    // 기본은 끔 — 과녁 판(평평한 판)에서만 뜻이 있다. 결과는 ~/objects results[0].pose.covariance[30] 맞음(1/0) · [31] 정면 yaw(rad, map,
+    // 표적 → 정면 쪽) · [32] 잔차 RMS(m) · [33] 맞춘 폭(m)
+    facing_classes_ = declare_parameter<std::vector<std::string>>("facing_classes", std::vector<std::string>{});
+    facing_cls_.assign(class_names_.size(), false);
+    for (const auto & n : facing_classes_) {
+      if (n.empty()) {continue;}   // [""] = 끔
+      const int c = class_index(n);
+      if (c < 0) {RCLCPP_WARN(get_logger(), "facing_classes '%s' 를 모름 — 무시", n.c_str()); continue;}
+      facing_cls_[static_cast<size_t>(c)] = true;
+    }
+    facing_cfg_.width_m = declare_parameter<double>("facing_width_m", 0.0);
+    facing_cfg_.thickness_m = declare_parameter<double>("facing_thickness_m", 0.0);
+    facing_cfg_.bin_deg = declare_parameter<double>("facing_bin_deg", 5.0);
+    facing_cfg_.min_span_deg = declare_parameter<double>("facing_min_span_deg", 20.0);
+    facing_cfg_.max_rms_frac = declare_parameter<double>("facing_max_rms_frac", 0.15);
     footprint_stride_ = declare_parameter<int>("footprint_stride", 3);
     footprint_min_count_ = declare_parameter<int>("footprint_min_count", 2);
     footprint_alpha_ = static_cast<float>(declare_parameter<double>("footprint_alpha", 0.25));   // 발자국 칠 진하기 (아이콘 밑에 옅게)
@@ -391,6 +412,7 @@ private:
     double mx = 0, my = 0, mz = 0;   // 그 측정들의 평균 (옮겨진 자리)
     bool gone = false;       // 없어짐 (못 본 수 neg_misses 번 · 움직이는 클래스는 dynamic_ttl 초) — 표시·목록·저장에서 뺌, 같은 자리 탐지는 새 물체로
     bool deleted = false;    // 없어진 물체 마커를 지웠음
+    FacingSamples facing = {};    // 정면 찾기: 본 방향별 겉보기 폭 (facing_classes 만)
   };
 
   // 탐지 하나를 지도에 올릴 값: 영상 좌표 (u, v), 거리 z, 앞면 넓이
@@ -545,6 +567,30 @@ private:
     }
   }
 
+  // flame: 마스크 맨 아래 줄 바로 밑 띠(높이 = 상자 높이 × flame_band_frac, 폭 = 상자 가운데 절반)의 배경 픽셀(마스크 0) 깊이 → band_.
+  // 불이 붙은 물체·받침·바닥은 깊이가 찍힌다 (불꽃 자체는 비거나 뒤 벽)
+  void band_pixels(const sensor_msgs::msg::Image & depth, const sensor_msgs::msg::Image & mask, const MaskScan & sc, double sx, double sy)
+  {
+    band_.clear();
+    if (sc.ymax < 0) {return;}
+    const int bh = std::max(2, static_cast<int>(flame_band_frac_ * (sc.y1 - sc.y0 + 1)));
+    const int q = (sc.x1 - sc.x0 + 1) / 4;
+    const int bx0 = sc.x0 + q, bx1 = std::max(bx0, sc.x1 - q);
+    const int by0 = sc.ymax + 1, by1 = std::min(static_cast<int>(mask.height) - 1, sc.ymax + bh);
+    const bool u16 = depth.encoding == "16UC1";
+    const int * dxs = depth_cols(static_cast<int>(mask.width), sx, static_cast<int>(depth.width));
+    for (int y = by0; y <= by1; ++y) {
+      const uint8_t * mrow = mask.data.data() + static_cast<size_t>(y) * mask.step;
+      const int dy = std::min(static_cast<int>(y * sy), static_cast<int>(depth.height) - 1);
+      const uint8_t * drow = depth.data.data() + static_cast<size_t>(dy) * depth.step;
+      for (int x = bx0; x <= bx1; ++x) {
+        if (mrow[x] != 0) {continue;}
+        const float d = depth_px(drow, dxs[x], u16);
+        if (std::isfinite(d) && d >= min_depth_ && d <= max_depth_) {band_.push_back(d);}
+      }
+    }
+  }
+
   // 탐지·깊이 짝: TF 를 기다리지 않고 작업 줄에 넣는다 (같은 시각 마스크·camera_info 는 지금 것으로 묶음)
   void on_pair(
     const vision_msgs::msg::Detection2DArray::ConstSharedPtr & dets,
@@ -652,7 +698,7 @@ private:
       Measure m{d.bbox.center.position.x, d.bbox.center.position.y, 0.0, 0.0};
       const bool scanned = mask && i < 255;
       const DepthMode mode = depth_modes_[static_cast<size_t>(cls)];
-      MaskScan sc;
+      MaskScan sc{};   // 0 으로 (스캔 안 한 장은 안 씀 — 컴파일러 경고 막음)
       if (scanned) {scan_mask(*depth, *mask, static_cast<uint8_t>(i + 1), d.bbox, sx, sy, sc, mode == DepthMode::kFloorOrFrame);}
       const size_t n_valid = vals_.size();   // mask_measure 가 vals_ 순서를 바꾸기 전 (plane: 깊이 있는 픽셀 비율)
       const bool mask_ok = scanned && mask_measure(sc, fx, fy, m);
@@ -662,6 +708,7 @@ private:
       const bool base_ok = scanned && floor_ray(*mask, static_cast<uint8_t>(i + 1), sc, fx, fy, cx, cy, tf, b);
       const bool mask_only = std::find(mask_only_.begin(), mask_only_.end(), class_names_[cls]) != mask_only_.end();
       bool from_mask = mask_ok && mode == DepthMode::kDefault;   // 최종 거리가 마스크 픽셀 깊이인가 (detection_depth 에 냄)
+      FlameSource flame_src = FlameSource::kNone;   // flame 방법이면 거리 출처 (detection_depth 에 냄)
       if (mode == DepthMode::kDefault && mask_only) {
         if (!mask_ok) {continue;}   // 분할 픽셀 깊이가 없으면 이 장은 안 씀
       } else if (mode == DepthMode::kDefault) {
@@ -682,6 +729,11 @@ private:
           double frame = scanned ? frame_depth(px_, sc.x0, sc.x1, m.u, fc, zs_) : std::nan("");
           if (!std::isfinite(frame)) {frame = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);}
           m.z = door_depth(base_ok, b.z, frame, fuse_tol_m_, fuse_tol_frac_);
+        } else if (mode == DepthMode::kFlame) {
+          if (scanned) {band_pixels(*depth, *mask, sc, sx, sy);} else {band_.clear();}
+          const double valid_frac = sc.n > 0 ? static_cast<double>(n_valid) / sc.n : 0.0;
+          m.z = flame_depth(mask_z, valid_frac, flame_min_valid_, band_, static_cast<size_t>(std::max(1, flame_band_min_px_)),
+              base_ok, b.z, fuse_tol_m_, fuse_tol_frac_, flame_src);
         } else {
           if (scanned) {ring_pixels(*depth, *mask, sc, sx, sy);} else {ring_.clear();}
           const double valid_frac = sc.n > 0 ? static_cast<double>(n_valid) / sc.n : 0.0;
@@ -697,10 +749,12 @@ private:
       p_cam.point.x = (m.u - cx) * m.z / fx;
       p_cam.point.y = (m.v - cy) * m.z / fy;
       p_cam.point.z = m.z;
-      if (from_mask && mask_only) {   // mask_only_classes(불)이고 거리가 마스크 깊이에서 온 것만
+      // mask_only_classes(불)이고 거리가 마스크 깊이에서 온 것, 또는 flame 방법 (출처 covariance[0]: 0 불꽃 깊이 · 1 아래 띠 · 2 바닥 광선)
+      if ((from_mask && mask_only) || flame_src != FlameSource::kNone) {
         auto out = d;
         out.results.resize(1);
         out.results[0].pose.pose.position = p_cam.point;
+        out.results[0].pose.covariance[0] = flame_src == FlameSource::kNone ? 0.0 : static_cast<double>(flame_src);
         depth_out.detections.push_back(std::move(out));
       }
       tf2::doTransform(p_cam, p_map, tf);
@@ -708,6 +762,11 @@ private:
           p_map.point.x - tf.transform.translation.x);
       const size_t idx = add_seen(seen_now, cls, p_map.point.x, p_map.point.y, p_map.point.z, view_yaw,
           d.results[0].hypothesis.score, m.area, d.bbox.size_x * m.z / fx);
+      if (facing_cls_[static_cast<size_t>(cls)]) {
+        // 표적 → 카메라 방향과 이 장의 겉보기 폭. 상자가 영상 끝에 걸리면 폭이 잘려 버림
+        const double bx0 = d.bbox.center.position.x - d.bbox.size_x / 2, bx1 = d.bbox.center.position.x + d.bbox.size_x / 2;
+        if (bx0 > 2 && bx1 < info.width - 3.0) {landmarks_[idx].facing.add(view_yaw + M_PI, d.bbox.size_x * m.z / fx, facing_cfg_.bin_deg);}
+      }
       // 클래스별 방법이면 발자국·밑점도 그 거리 둘레 점만 (열린 문: 문틈 너머 점의 가운데 값이 아니라 문틀 거리 기준)
       if (scanned) {footprint(fx, fy, cx, cy, tf, landmarks_[idx], mode == DepthMode::kDefault ? std::nan("") : m.z);}   // scan_mask 의 pts_ (그 뒤 box_depth 만 vals_ 를 씀)
     }
@@ -770,6 +829,7 @@ private:
         best->z = best->mz;
         best->cells.clear();
         best->base_n = 0;
+        best->facing.clear();
         best->moved = 0;
         best->last_seen = t_now;
         return static_cast<size_t>(best - landmarks_.data());
@@ -1193,6 +1253,13 @@ private:
       h.pose.pose.position.z = l.base_n > 0 ? l.bz : l.z;
       h.pose.pose.orientation.w = 1.0;
       h.pose.covariance[35] = std::max(0.0, now().seconds() - l.last_seen);   // 마지막으로 본 뒤 지난 초 (공분산 칸을 빌려 씀 — explorer 물체 후보 seen_s)
+      if (facing_cls_[static_cast<size_t>(l.cls)]) {
+        const auto f = l.facing.estimate(facing_cfg_);
+        h.pose.covariance[30] = f.valid ? 1.0 : 0.0;
+        h.pose.covariance[31] = f.front_yaw;
+        h.pose.covariance[32] = f.rms_m;
+        h.pose.covariance[33] = f.width_m;
+      }
     }
     objects_pub_->publish(out);
   }
@@ -1301,6 +1368,11 @@ private:
   std::vector<DepthMode> depth_modes_;   // 클래스 번호 → 거리 재는 법 (class_depth_modes)
   double frame_band_frac_ = 0.15, frame_percentile_ = 0.2, frame_gap_m_ = 0.3, frame_max_width_m_ = 1.2, plane_min_valid_ = 0.5, plane_ring_frac_ = 0.5, plane_inlier_m_ = 0.05;
   int plane_iters_ = 50, plane_min_inliers_ = 30;
+  double flame_min_valid_ = 0.5, flame_band_frac_ = 0.25;
+  int flame_band_min_px_ = 10;
+  std::vector<std::string> facing_classes_;
+  std::vector<bool> facing_cls_;   // 클래스 번호 → 정면 찾기
+  FacingCfg facing_cfg_;
   std::vector<std::string> ignored_;
   double cell_size_ = 0.05, footprint_max_z_ = 2.0;
   int footprint_stride_ = 3, footprint_min_count_ = 2;
@@ -1316,7 +1388,7 @@ private:
   size_t max_pending_ = 10;
   size_t n_no_tf_ = 0, n_overflow_ = 0;   // TF 가 없어·줄이 넘쳐 버린 장 수
   // 장마다 다시 쓰는 작업 버퍼 (할당을 줄이려고 — 한 스레드에서만 씀)
-  std::vector<float> vals_, zs_;
+  std::vector<float> vals_, zs_, band_;
   std::vector<int> xs_;
   std::vector<size_t> seen_now_;
   std::vector<std::array<float, 3>> pts_;

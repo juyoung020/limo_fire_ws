@@ -709,11 +709,13 @@ fn aim_ko(s: &str) -> String {
 }
 
 /// 분할 마스크 깊이로 잰 거리를 상자 아래 가운데에 글로 (영상 칸 r, 원래 영상 크기 ow × oh px)
-fn draw_depths(ui: &egui::Ui, r: Rect, ow: usize, oh: usize, depths: &[(Det2, f64)]) {
+fn draw_depths(ui: &egui::Ui, r: Rect, ow: usize, oh: usize, depths: &[(Det2, f64, i8)]) {
     let (sx, sy) = (r.width() / ow.max(1) as f32, r.height() / oh.max(1) as f32);
-    for (d, z) in depths {
+    for (d, z, src) in depths {
+        // 진짜 불(flame): 불꽃 깊이가 비어 다른 곳으로 잰 거리는 어디서 쟀는지 붙임
+        let how = match *src { 1 => " (밑동)", 2 => " (바닥)", _ => "" };
         let c = class_color(&d.class);
-        let g = ui.painter().layout_no_wrap(format!("{} {z:.2} m", theme::class_ko(&d.class)), font(13.0, true), Color32::WHITE);
+        let g = ui.painter().layout_no_wrap(format!("{} {z:.2} m{how}", theme::class_ko(&d.class)), font(13.0, true), Color32::WHITE);
         let bottom = Pos2::new(r.left() + d.cx as f32 * sx, r.top() + (d.cy + d.h / 2.0) as f32 * sy);
         let size = g.size() + egui::vec2(10.0, 6.0);
         // 영상 칸 안에 들게 (상자가 아래 끝에 닿으면 상자 안쪽으로)
@@ -929,6 +931,14 @@ impl App {
             m.aim_yaw_bias_deg
         );
         ui.label(RichText::new(flags).font(font(12.0, false)).color(theme::MUTED));
+        // 표적 정면 (object_map facing_classes 가 겉보기 폭으로 맞춤). 조준 노드 prefer_target_front 면 후보 고리를 정면부터
+        let front = if m.facing_valid {
+            let side = if m.front_offset_deg >= 0.0 { "왼쪽" } else { "오른쪽" };
+            format!("표적 정면: 지금 방향에서 {side}으로 {:.0}° 돌아간 자리{}", m.front_offset_deg.abs(), if m.prefer_target_front { " — 거기부터 감" } else { " (prefer_target_front 꺼짐 — 참고만)" })
+        } else {
+            "표적 정면: 아직 모름 (판 표적을 두 방향 넘게 보면 맞춤 — facing_classes)".into()
+        };
+        ui.label(RichText::new(front).font(font(12.0, false)).color(if m.facing_valid { theme::PATH } else { theme::MUTED }));
         if m.geometry_valid {
             ui.add_space(2.0);
             Self::band_bar(ui, "거리", m.pivot_distance_m, m.desired_distance_m, m.distance_tolerance_m, 0.30, "m", 3);
@@ -998,7 +1008,14 @@ impl App {
         let mut pick: Option<&str> = None;
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("시험 단계").font(font(12.0, true)));
-            for (k, ko) in [("bracket", "괄호 사격"), ("fixed20", "고정 20 발"), ("feedback", "탄착 피드백"), ("", "정하지 않음")] {
+            for (k, ko) in [
+                ("spread10", "분산 10 발"),
+                ("bracket", "괄호 사격"),
+                ("fixed20", "고정 20 발"),
+                ("feedback", "탄착 피드백"),
+                ("archer", "ARCHER"),
+                ("", "정하지 않음"),
+            ] {
                 let on = l.stage == k;
                 if small_btn(ui, &format!("{}{ko}", if on { "● " } else { "" }), !on).tap(ui) {
                     pick = Some(k);
@@ -1019,6 +1036,47 @@ impl App {
         }
         let now_d = l.metrics.as_ref().map(|(_, m)| m.desired_distance_m);
         let now_b = l.metrics.as_ref().map(|(_, m)| m.aim_yaw_bias_deg);
+        if l.stage == "spread10" {
+            // 같은 조건 10 발: 흩어짐이 과녁 반폭(약 3.5 cm)보다 크면 거리·보정을 고쳐도 명중이 크게 안 오름 — 기구부터
+            match crate::shots::spread(&l.shots, "spread10") {
+                Some((n, lm, lsd, nr, rm, rsd)) => {
+                    ui.label(
+                        RichText::new(format!(
+                            "분산 {n} 발: 좌우 평균 {lm:+.1} cm(왼쪽 +) · sd {lsd:.1} cm  |  앞뒤 {nr} 발 평균 {rm:+.1} cm(넘어감 +) · sd {rsd:.1} cm"
+                        ))
+                        .font(font(12.0, true))
+                        .color(theme::PATH),
+                    );
+                    let (msg, col) = if lsd > 3.5 {
+                        ("좌우 sd 가 과녁 반폭 3.5 cm 보다 큼 — 보정·ARCHER 보다 발사 기구(대칭·공 회전)부터", theme::WARN)
+                    } else {
+                        ("좌우 sd 가 과녁 반폭 안 — 다음은 괄호 사격으로 거리 찾기", theme::OK)
+                    };
+                    ui.label(RichText::new(msg).font(font(12.0, false)).color(col));
+                }
+                None => {
+                    ui.label(RichText::new("결과가 두 발 넘게 쌓이면 평균·흩어짐 (거리·보정 각은 10 발 동안 바꾸지 않음)").font(font(12.0, false)).color(theme::MUTED));
+                }
+            }
+        }
+        if l.stage == "archer" {
+            if let (Some(d), Some(b)) = (now_d, now_b) {
+                match crate::shots::archer_next(&l.shots, b, d) {
+                    Some((nb, nd, why)) => {
+                        ui.horizontal_wrapped(|ui| {
+                            ui.label(RichText::new(format!("다음 발: 보정 {nb:+.2}° · 거리 {nd:.3} m — {why}")).font(font(12.0, false)));
+                            if small_btn(ui, "칸에 넣기", true).tap(ui) {
+                                self.bias_edit = Some((nb * 10.0).round() / 10.0);
+                                self.dist_edit = Some((nd * 100.0).round() / 100.0);
+                            }
+                        });
+                    }
+                    None => {
+                        ui.label(RichText::new("ARCHER 단계 결과가 아직 없음 — 한 발 쏘고 좌우·앞뒤 결과를 넣으면 다음 발 추천").font(font(12.0, false)).color(theme::MUTED));
+                    }
+                }
+            }
+        }
         if l.stage == "bracket" {
             if let Some(d) = now_d {
                 let (next, why) = crate::shots::bracket_next(&l.shots, d);

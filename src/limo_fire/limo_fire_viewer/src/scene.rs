@@ -123,7 +123,7 @@ pub struct CamOverlay {
     /// 분할 영상 (w, h, 물체 번호 mono8, 판)
     pub mask: Option<(usize, usize, Vec<u8>, u64)>,
     /// 분할 마스크 깊이로 잰 탐지 (상자 + 거리 m) — 상자의 score 칸 대신 거리
-    pub depths: Vec<(Det2, f64)>,
+    pub depths: Vec<(Det2, f64, i8)>,   // (탐지, 거리 m, 출처: 0 불꽃 깊이 · 1 아래 띠 · 2 바닥 광선 — object_map flame)
     pub depths_recv: Option<Instant>,
 }
 

@@ -20,14 +20,16 @@
 namespace limo_fire_perception
 {
 
-enum class DepthMode { kDefault, kFloorOrFrame, kPlane };
+//   flame          : 진짜 불 (flame_depth 아래 설명). 불꽃은 빛을 내고 비쳐 보여 깊이 픽셀이 비거나 뒤 벽이 찍힌다
+enum class DepthMode { kDefault, kFloorOrFrame, kPlane, kFlame };
 
-// "default" · "floor_or_frame" · "plane" → 방법. 모르는 글이면 false
+// "default" · "floor_or_frame" · "plane" · "flame" → 방법. 모르는 글이면 false
 inline bool parse_depth_mode(const std::string & s, DepthMode & m)
 {
   if (s == "default") {m = DepthMode::kDefault; return true;}
   if (s == "floor_or_frame") {m = DepthMode::kFloorOrFrame; return true;}
   if (s == "plane") {m = DepthMode::kPlane; return true;}
+  if (s == "flame") {m = DepthMode::kFlame; return true;}
   return false;
 }
 
@@ -199,6 +201,31 @@ inline double plane_depth(double mask_z, double valid_frac, double min_valid, co
     return percentile_of(work, 0.5);
   }
   return mask_z;
+}
+
+// flame 방법이 고른 거리의 출처 (~/detection_depth results[0].pose.covariance[0] 에 실어 운용 화면이 글로 보임)
+enum class FlameSource { kNone = -1, kMask = 0, kBaseBand = 1, kFloor = 2 };
+
+// 진짜 불 거리:
+//   ① 불꽃 픽셀 깊이가 min_valid 비율 이상 있으면 그 가운데 값 mask_z (과녁 판처럼 깊이가 찍히는 경우 — 지금과 같음)
+//   ② 아니면 마스크 바로 아래 띠(불이 붙은 물체·받침·바닥 — 깊이가 찍힘) 픽셀 깊이 band 의 가운데 값
+//      단 바닥 광선(마스크 밑동 → 바닥면)과 허용치(tol_m + tol_frac·띠) 안에서 같으면 바닥에 놓인 불 → 바닥 광선(밑동 열 기준이라 더 곧음)
+//   ③ 띠가 min_band_px 보다 적으면 바닥 광선 (바닥에 놓인 불에서만 맞음)
+//   셋 다 없으면 NaN (그 장은 버림). band 는 순서가 바뀜
+inline double flame_depth(double mask_z, double valid_frac, double min_valid, std::vector<float> & band, size_t min_band_px,
+  bool floor_ok, double floor_z, double tol_m, double tol_frac, FlameSource & src)
+{
+  if (std::isfinite(mask_z) && valid_frac >= min_valid) {src = FlameSource::kMask; return mask_z;}
+  const double band_z = band.size() >= min_band_px ? percentile_of(band, 0.5) : std::numeric_limits<double>::quiet_NaN();
+  const bool fl = floor_ok && std::isfinite(floor_z);
+  if (std::isfinite(band_z)) {
+    if (fl && std::fabs(floor_z - band_z) <= tol_m + tol_frac * band_z) {src = FlameSource::kFloor; return floor_z;}
+    src = FlameSource::kBaseBand;
+    return band_z;
+  }
+  if (fl) {src = FlameSource::kFloor; return floor_z;}
+  src = FlameSource::kNone;
+  return std::numeric_limits<double>::quiet_NaN();
 }
 
 }  // namespace limo_fire_perception

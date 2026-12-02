@@ -43,6 +43,20 @@
     plane_inlier_m: 0.05     # m, 평면에 들어맞는 점의 깊이 차 한도 (Orbbec 3 m 에서 깊이 잡음 수 cm, 잠정)
     plane_iters: 50          # 평면 맞추기 뽑기 수
     plane_min_inliers: 30    # 들어맞는 점이 이보다 적으면 평면 대신 둘레 깊이 가운데 값
+    # 진짜 불 (2026-12-02): class_depth_modes 에 "fire=flame" 을 넣으면 불꽃 픽셀 깊이가 모자랄 때(불꽃은 빛나고 비쳐 깊이가 빔)
+    #   마스크 바로 아래 띠(불이 붙은 물체·받침) 깊이 → 바닥 광선 순으로 잰다 (object_depth.hpp flame_depth). 기본은 과녁 판 그대로(mask_only_classes)
+    #   — 진짜 불 시험 때만 real_fire 덮어쓰기(config/real_fire.yaml)로 켬. 운용 화면 거리 글에 (밑동)·(바닥) 이 붙음
+    flame_min_valid: 0.5     # 불꽃 픽셀 중 깊이 있는 비율이 이 이상이면 불꽃 깊이 그대로 (잠정)
+    flame_band_frac: 0.25    # 아래 띠 높이 = 상자 높이 × 이 값, 폭 = 상자 가운데 절반
+    flame_band_min_px: 10
+    # 정면 찾기 (2026-12-02, target_facing.hpp): 이 클래스는 장마다 겉보기 폭(상자 폭 × 거리 / fx)을 본 방향과 모아 판 정면 방향을 맞춘다.
+    #   기본 끔 — 평평한 과녁 판에서만 뜻이 있음. 켜면 조준 노드 prefer_target_front 가 정면 자리부터 감
+    facing_classes: [""]     # 예: ["fire"] (빈 글 = 끔 — ROS 빈 목록은 형을 몰라 못 줌)
+    facing_width_m: 0.0      # 정면 폭 (m, 0 = 모름 → 같이 맞춤, 방향 셋 이상 필요). 과녁 판을 줄자로 재서 넣을 것
+    facing_thickness_m: 0.0  # 판 두께 (m)
+    facing_bin_deg: 5.0
+    facing_min_span_deg: 20.0   # 본 방향 퍼짐이 이보다 좁으면 안 믿음
+    facing_max_rms_frac: 0.15   # 폭 맞춤 잔차가 폭의 이 비율을 넘으면 안 믿음
     max_sync_dt: 0.05    # s, 탐지와 깊이 영상 시각 차이 한도
     # 짝은 받기 콜백에서 작업 줄에 넣기만 하고, 처리는 process_period 타이머가 (그 시각 TF 가 있는 장부터)
     process_period: 0.02 # s, 작업 줄 처리 주기 (노드 시계)

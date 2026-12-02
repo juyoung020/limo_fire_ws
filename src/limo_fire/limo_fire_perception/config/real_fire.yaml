@@ -1,0 +1,6 @@
+# 진짜 불 시험용 덮어쓰기 (2026-12-02): ros2 launch limo_fire_bringup real.launch.xml perception_override:=$(ros2 pkg prefix limo_fire_perception)/share/limo_fire_perception/config/real_fire.yaml
+# 불(fire)을 flame 방법으로 잰다 — 불꽃 픽셀 깊이가 모자라면 아래 띠(불이 붙은 물체·받침) → 바닥 광선 (object_depth.hpp flame_depth).
+# 과녁 판 시험에는 쓰지 않는다(판은 깊이가 잘 찍혀 기본 mask_only 가 맞음).
+/perception/object_map:
+  ros__parameters:
+    class_depth_modes: ["door=floor_or_frame", "exit_sign=plane", "fire=flame"]

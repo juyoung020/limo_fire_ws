@@ -69,6 +69,9 @@ class ApproachAim : public rclcpp::Node {
     distance_tol_ = p<double>("distance_tolerance_m", 0.05);
     for (double d : p<std::vector<double>>("candidate_offsets_deg", {0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0}))
       offsets_.push_back(rad(d));
+    // 표적 정면부터 (FireObservation facing_valid — object_map facing_classes 가 겉보기 폭으로 맞춘 판 정면). 끄면 지금처럼 로봇 쪽부터
+    prefer_front_ = p<bool>("prefer_target_front", false);
+    front_max_turn_ = rad(p<double>("front_max_turn_deg", 90.0));
     radius_ = p<double>("robot_radius_m", 0.22) + p<double>("footprint_margin_m", 0.03);
     blocked_cost_ = static_cast<int>(p<int64_t>("blocked_cost", 99));
     sight_margin_ = p<double>("sight_target_margin_m", 0.15);
@@ -446,7 +449,17 @@ class ApproachAim : public rclcpp::Node {
       }
       target_ = latest_fire_;
       initial_ = xyz(*target_);
-      candidates_ = approach_candidates(initial_, now_pose, distance_, mount_, aim_yaw_, offsets_);
+      std::vector<double> offs = offsets_;
+      front_note_.clear();
+      if (prefer_front_ && target_->facing_valid) {
+        double o0 = 0;
+        bool ok = false;
+        offs = front_first_offsets(initial_, now_pose, mount_, target_->facing_yaw, offsets_, front_max_turn_, o0, ok);
+        front_note_ = ok ? " · 정면부터 (" + num(deg(o0), 0) + "°)" : " · 정면이 " + num(deg(o0), 0) + "° 라 한도 밖 — 로봇 쪽부터";
+      } else if (prefer_front_) {
+        front_note_ = " · 정면 모름 — 로봇 쪽부터";
+      }
+      candidates_ = approach_candidates(initial_, now_pose, distance_, mount_, aim_yaw_, offs);
       start_pose_ = now_pose;
       cand_reason_.assign(candidates_.size(), "");
       cand_ok_.assign(candidates_.size(), false);
@@ -555,7 +568,7 @@ class ApproachAim : public rclcpp::Node {
       g.goal = goal_pose(c.base_x, c.base_y, c.base_yaw);
       g.planner_id = planner_id_;
       g.use_start = false;
-      set_state("planning", "후보 " + std::to_string(idx + 1) + " x=" + num(c.base_x) + " y=" + num(c.base_y));
+      set_state("planning", "후보 " + std::to_string(idx + 1) + " x=" + num(c.base_x) + " y=" + num(c.base_y) + front_note_);
       send<Plan>(planner_, g, [this](const rclcpp_action::ClientGoalHandle<Plan>::WrappedResult* w) { planned(w); }, false);
       return;
     }
@@ -716,6 +729,18 @@ class ApproachAim : public rclcpp::Node {
     m.yaw_tolerance_deg = deg(yaw_tol_);
     m.aim_yaw_bias_deg = deg(aim_bias_);
     m.max_travel_m = max_travel_;
+    m.prefer_target_front = prefer_front_;
+    const auto ft = (active_ && target_) ? target_ : f;
+    if (ft && ft->facing_valid && have_pose && mount_ok) {
+      try {
+        double o0 = 0;
+        bool ok = false;
+        front_first_offsets(xyz(*ft), ps, mount_, ft->facing_yaw, offsets_, front_max_turn_, o0, ok);
+        m.facing_valid = true;
+        m.front_offset_deg = deg(o0);
+      } catch (const std::exception&) {
+      }
+    }
     const auto t = (active_ && target_) ? target_ : f;
     if (have_pose && mount_ok && t && t->position_valid) {
       try {
@@ -937,6 +962,9 @@ class ApproachAim : public rclcpp::Node {
   int auto_mode_;
   int blocked_cost_, sight_blocked_cost_;
   std::vector<double> offsets_;
+  bool prefer_front_ = false;
+  double front_max_turn_ = 0.0;
+  std::string front_note_;   // 이번 조준의 후보 고리 기준 (상태 글에 붙임)
   // ROS
   std::shared_ptr<tf2_ros::Buffer> tf_;
   std::shared_ptr<tf2_ros::TransformListener> tf_listener_;

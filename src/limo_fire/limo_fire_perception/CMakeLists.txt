@@ -96,6 +96,9 @@ if(BUILD_TESTING)
   # 클래스별 거리 재기 (object_map class_depth_modes — 열린 문·비상구 유도등 합성 깊이 영상, 옛 방법과 오차 견줌)
   ament_add_gtest(test_object_depth test/test_object_depth.cpp TIMEOUT 60)
   target_include_directories(test_object_depth PRIVATE include)
+  # 정면 찾기(겉보기 폭 → 판 정면 방향)·진짜 불 거리(flame: 불꽃 깊이 → 아래 띠 → 바닥 광선)
+  ament_add_gtest(test_target_facing test/test_target_facing.cpp TIMEOUT 60)
+  target_include_directories(test_target_facing PRIVATE include)
 endif()
 
 install(TARGETS ${PERCEPTION_TARGETS}

@@ -59,6 +59,10 @@ class FireObservationBridge : public rclcpp::Node {
     o.width_m = d.bbox.size.x;
     o.size_valid = std::isfinite(o.width_m) && o.width_m > 0;
     o.confidence = d.results[0].hypothesis.score;
+    // 정면 방향 (object_map facing_classes 일 때만 칸 30 = 1): covariance[31] 지도 yaw
+    const auto& cov = d.results[0].pose.covariance;
+    o.facing_valid = cov[30] > 0.5 && std::isfinite(cov[31]);
+    o.facing_yaw = o.facing_valid ? cov[31] : 0.0;
     pub_->publish(o);
     last_issue_.clear();
   }

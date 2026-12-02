@@ -39,6 +39,10 @@
     distance_trim_attempts: 2          # 맞춤 → 다시 정렬 을 몇 번까지
     distance_trim_max_heading_deg: 20.0   # 회전축→표적 방향이 차체 앞에서 이보다 틀어져 있으면 직진으로 맞추지 않음
     candidate_offsets_deg: [0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0]
+    # 표적 정면부터 (2026-12-02): 물체 지도가 판 표적의 겉보기 폭으로 정면을 맞췄으면(FireObservation facing_valid) 후보 각을 정면 쪽 쏘는 방향 기준으로
+    # 돌린다(정면 → ±15° → …). 기본 끔 — 실측 설정에서 켬. 정면이 지금 방향에서 front_max_turn_deg 넘게 돌아가 있으면(표적 뒤를 돌아야 함) 지금처럼
+    prefer_target_front: false
+    front_max_turn_deg: 90.0
     robot_radius_m: 0.22
     footprint_margin_m: 0.03
     # 차체 외곽 정사각(robot_radius_m + footprint_margin_m)의 점이 이 값 이상이면 그 자리를 버림. costmap 100 장애물 · 99 로봇 반지름 안 ·

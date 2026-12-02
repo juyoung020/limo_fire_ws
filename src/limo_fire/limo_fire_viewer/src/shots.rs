@@ -218,6 +218,100 @@ pub fn feedback_next(shots: &[ShotRecord], bias_deg: f64, current_m: f64) -> Opt
     Some((bias_deg + db, current_m + dd, format!("{} 번 {} → 보정 {db:+.2}° · 거리 {dd:+.3} m (빗나간 양의 절반)", s.n, kind.ko())))
 }
 
+/// 한 발의 좌우 탄착(왼쪽 +, m)과 앞뒤 탄착(넘어감 +, m). 명중·넘어짐은 과녁 몸통 안이라 좌우 0, 앞뒤 결과가 없으면 0 으로 본다.
+/// 방출 안 됨·결과 전이면 None
+fn impact_m(s: &ShotRecord) -> Option<(f64, f64)> {
+    let (kind, cm) = s.result?;
+    if kind == ShotKind::NoRelease {
+        return None;
+    }
+    let left = kind.left_cm(cm) as f64 / 100.0;
+    let over = s.range.map(|(k, c)| k.over_cm(c) as f64 / 100.0).unwrap_or(0.0);
+    Some((left, over))
+}
+
+/// 분산 10 발(같은 조건): 유효 발사의 좌우·앞뒤 탄착 평균과 표본 표준편차 (cm).
+/// (유효 발 수, 좌우 평균, 좌우 sd, 앞뒤 결과 있는 발 수, 앞뒤 평균, 앞뒤 sd). 두 발 안 되면 None
+pub fn spread(shots: &[ShotRecord], stage: &str) -> Option<(usize, f64, f64, usize, f64, f64)> {
+    let v: Vec<&ShotRecord> = shots.iter().filter(|s| s.stage == stage && impact_m(s).is_some()).collect();
+    if v.len() < 2 {
+        return None;
+    }
+    let ms = |xs: &[f64]| -> (f64, f64) {
+        let n = xs.len() as f64;
+        let m = xs.iter().sum::<f64>() / n;
+        let sd = if xs.len() > 1 { (xs.iter().map(|x| (x - m).powi(2)).sum::<f64>() / (n - 1.0)).sqrt() } else { 0.0 };
+        (m * 100.0, sd * 100.0)
+    };
+    let lat: Vec<f64> = v.iter().filter_map(|s| impact_m(s)).map(|x| x.0).collect();
+    let rng: Vec<f64> = v.iter().filter(|s| s.range.is_some()).filter_map(|s| impact_m(s)).map(|x| x.1).collect();
+    let (lm, lsd) = ms(&lat);
+    let (rm, rsd) = if rng.is_empty() { (0.0, 0.0) } else { ms(&rng) };
+    Some((lat.len(), lm, lsd, rng.len(), rm, rsd))
+}
+
+/// 최소 제곱 직선 y = a·x + c. x 퍼짐이 min_spread 보다 작으면 None
+fn line_fit(pts: &[(f64, f64)], min_spread: f64) -> Option<(f64, f64)> {
+    if pts.len() < 2 {
+        return None;
+    }
+    let n = pts.len() as f64;
+    let mx = pts.iter().map(|p| p.0).sum::<f64>() / n;
+    let my = pts.iter().map(|p| p.1).sum::<f64>() / n;
+    let (lo, hi) = pts.iter().fold((f64::INFINITY, f64::NEG_INFINITY), |(lo, hi), p| (lo.min(p.0), hi.max(p.0)));
+    if hi - lo < min_spread {
+        return None;
+    }
+    let sxx = pts.iter().map(|p| (p.0 - mx).powi(2)).sum::<f64>();
+    let sxy = pts.iter().map(|p| (p.0 - mx) * (p.1 - my)).sum::<f64>();
+    let a = sxy / sxx;
+    Some((a, my - a * mx))
+}
+
+/// ARCHER 방식 다음 발 (Kormushev 2013 의 "가까운 N 발의 (조준값, 2D 탄착 오차) 로 국소 선형 회귀 → 오차 0 이 되는 조준값" 을
+/// 이 발사대에 맞게 줄인 것 — 좌우는 보정 각, 앞뒤는 정지 거리, 서로 따로 1 차 회귀). 논문 전체 재현이 아니다.
+///
+/// - 좌우: 오차 e = 탄착 왼쪽 각(°, 쏠 때 남은 좌우 오차 포함) 을 보정 각 b 에 맞춰 e = a·b + c. 기대 기울기 −1
+///   (보정 +1° = 축을 오른쪽 1° → 탄착 1° 오른쪽). 최근 ARCHER 발 N(=5) 개, 보정 각 퍼짐 0.3° 이상이고 a 가 −2 ~ −0.5 면 회귀값,
+///   아니면 기울기 −1 로 마지막 발에서 한 번에 다 고침(피드백 단계는 절반).
+/// - 앞뒤: 넘어감 o(m) 를 정지 거리 D 에 맞춰 o = k·D + c. 기대 기울기 −1 (가까이 설수록 더 넘어감). 퍼짐 0.03 m 이상, k 가 −3 ~ −0.3 이면 회귀.
+/// - 한 번에 ±1° · ±0.05 m 까지. 마지막 발이 명중이고 앞뒤도 맞음이면 그대로.
+/// (새 보정 각, 새 정지 거리, 까닭)
+pub fn archer_next(shots: &[ShotRecord], bias_deg: f64, current_m: f64) -> Option<(f64, f64, String)> {
+    const N: usize = 5;
+    let rows: Vec<(&ShotRecord, (f64, f64))> =
+        shots.iter().filter(|s| s.stage == "archer").filter_map(|s| impact_m(s).map(|i| (s, i))).collect();
+    let (last, (l_left, l_over)) = *rows.last()?;
+    let recent = &rows[rows.len().saturating_sub(N)..];
+    let dist = |s: &ShotRecord| if s.geometry && s.distance_m > 0.3 { s.distance_m } else { current_m.max(0.3) };
+    // 좌우 오차 (°): 탄착이 표적 왼쪽인 각 + 쏠 때 표적이 축 왼쪽이던 각(그만큼은 조준 잘못 — 보정 각 탓이 아님)
+    let lat_err = |s: &ShotRecord, left: f64| (left / dist(s)).atan().to_degrees() + if s.geometry { s.lateral_deg } else { 0.0 };
+    let lat_pts: Vec<(f64, f64)> = recent.iter().map(|(s, (l, _))| (s.bias_deg, lat_err(*s, *l))).collect();
+    let rng_pts: Vec<(f64, f64)> = recent.iter().filter(|(s, _)| s.range.is_some() || matches!(s.result, Some((ShotKind::Hit | ShotKind::Topple, _)))).map(|(s, (_, o))| (s.desired_m, *o)).collect();
+    let hit = matches!(last.result, Some((ShotKind::Hit | ShotKind::Topple, _)));
+    let range_good = last.range.map_or(true, |(k, _)| k == RangeKind::Good);
+    if hit && range_good {
+        return Some((bias_deg, current_m, format!("{} 번 명중 — 그대로", last.n)));
+    }
+    // 좌우
+    let (b_target, lat_how) = match line_fit(&lat_pts, 0.3) {
+        Some((a, c)) if (-2.0..=-0.5).contains(&a) => (-c / a, format!("회귀 {} 발 (기울기 {a:.2})", lat_pts.len())),
+        _ => (last.bias_deg + lat_err(last, l_left), "기울기 −1 가정 (보정 각 퍼짐 부족 또는 기울기 이상)".to_string()),
+    };
+    let db = if hit { 0.0 } else { (b_target - bias_deg).clamp(-1.0, 1.0) };
+    // 앞뒤
+    let (d_target, rng_how) = match line_fit(&rng_pts, 0.03) {
+        Some((k, c)) if (-3.0..=-0.3).contains(&k) => (-c / k, format!("회귀 {} 발 (기울기 {k:.2})", rng_pts.len())),
+        _ => (last.desired_m + l_over, "기울기 −1 가정".to_string()),
+    };
+    let dd = if range_good { 0.0 } else { (d_target - current_m).clamp(-0.05, 0.05) };
+    Some((
+        bias_deg + db,
+        current_m + dd,
+        format!("{} 번 기준 · 좌우 {lat_how} → {db:+.2}° · 앞뒤 {rng_how} → {dd:+.3} m (한 번에 ±1° · ±0.05 m)", last.n),
+    ))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -271,5 +365,58 @@ mod tests {
         assert!((d - 1.23).abs() < 1e-9);
         let hit = vec![shot("feedback", 1.2, Some((ShotKind::Hit, 0.0)), None)];
         assert!(feedback_next(&hit, 1.2, 1.2).is_none());
+    }
+
+    #[test]
+    fn spread_mean_and_sd_in_cm() {
+        let v = vec![
+            shot("spread10", 1.2, Some((ShotKind::Left, 2.0)), Some((RangeKind::Over, 4.0))),
+            shot("spread10", 1.2, Some((ShotKind::Right, 2.0)), Some((RangeKind::Short, 4.0))),
+            shot("spread10", 1.2, Some((ShotKind::NoRelease, 0.0)), None),
+        ];
+        let (n, lm, lsd, nr, rm, rsd) = spread(&v, "spread10").unwrap();
+        assert_eq!((n, nr), (2, 2));
+        assert!(lm.abs() < 1e-9 && rm.abs() < 1e-9);
+        assert!((lsd - 8f64.sqrt()).abs() < 1e-9 && (rsd - 32f64.sqrt()).abs() < 1e-9);
+    }
+
+    fn archer(bias: f64, d: f64, left_cm: f32, over_cm: f32) -> ShotRecord {
+        let r = if left_cm >= 0.0 { (ShotKind::Left, left_cm) } else { (ShotKind::Right, -left_cm) };
+        let rg = if over_cm >= 0.0 { (RangeKind::Over, over_cm) } else { (RangeKind::Short, -over_cm) };
+        ShotRecord { bias_deg: bias, ..shot("archer", d, Some(r), Some(rg)) }
+    }
+
+    #[test]
+    fn archer_first_shot_corrects_fully_with_unit_slope() {
+        // 왼쪽 1.8 cm (1.2 m 에서 약 0.86° — 한 번 한도 1° 안) · 넘어감 3 cm → 보정 +0.86°, 거리 +0.03 m
+        let v = vec![archer(1.2, 1.2, 1.8, 3.0)];
+        let (b, d, _) = archer_next(&v, 1.2, 1.2).unwrap();
+        // 탄착 cm 는 f32 로 남으니 1e-6 까지
+        assert!((b - (1.2 + (0.018f64 / 1.2).atan().to_degrees())).abs() < 1e-6);
+        assert!((d - 1.23).abs() < 1e-6);
+    }
+
+    #[test]
+    fn archer_regression_finds_zero_crossing() {
+        // 참 모형: 왼쪽 각 = 2.0 − 1.0·보정 (°) → 보정 2.0° 에서 0. 넘어감 = 1.25 − D (m) → D 1.25
+        let to_cm = |deg: f64, d: f64| (100.0 * d * deg.to_radians().tan()) as f32;
+        let v = vec![
+            archer(1.0, 1.20, to_cm(1.0, 1.20), 5.0),
+            archer(1.5, 1.22, to_cm(0.5, 1.22), 3.0),
+        ];
+        let (b, d, why) = archer_next(&v, 1.5, 1.22).unwrap();
+        assert!((b - 2.0).abs() < 0.02, "{b} {why}");
+        assert!((d - 1.25).abs() < 0.002, "{d} {why}");
+        assert!(why.contains("회귀"));
+    }
+
+    #[test]
+    fn archer_clamps_and_keeps_hits() {
+        let v = vec![archer(0.0, 1.2, 20.0, -30.0)];
+        let (b, d, _) = archer_next(&v, 0.0, 1.2).unwrap();
+        assert!((b - 1.0).abs() < 1e-9 && (d - 1.15).abs() < 1e-9);
+        let hit = vec![shot("archer", 1.2, Some((ShotKind::Hit, 0.0)), Some((RangeKind::Good, 0.0)))];
+        let (b, d, _) = archer_next(&hit, 1.2, 1.2).unwrap();
+        assert!((b - 1.2).abs() < 1e-9 && (d - 1.2).abs() < 1e-9);
     }
 }

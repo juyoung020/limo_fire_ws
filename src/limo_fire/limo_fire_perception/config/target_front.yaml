@@ -1,0 +1,7 @@
+# 과녁 판 정면 찾기 덮어쓰기 (2026-12-02): ros2 launch limo_fire_bringup real.launch.xml perception_override:=$(ros2 pkg prefix limo_fire_perception)/share/limo_fire_perception/config/target_front.yaml
+# 장마다 불(과녁 판)의 겉보기 폭을 본 방향과 모아 판 정면 방향을 맞춘다 (target_facing.hpp). 조준 설정에 prefer_target_front: true 를 같이 켜야 정면 자리부터 감.
+/perception/object_map:
+  ros__parameters:
+    facing_classes: ["fire"]
+    facing_width_m: 0.0      # 과녁 판 정면 폭을 줄자로 재서 넣을 것 (YOLO 상자 폭 기준이라 불꽃 그림 가장 넓은 곳). 0 = 모름 (세 방향 넘게 봐야 맞춤)
+    facing_thickness_m: 0.0  # 판 두께 (m) — 재서 넣을 것

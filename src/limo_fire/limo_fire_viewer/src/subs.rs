@@ -604,7 +604,7 @@ pub fn enable_fallback(node: &mut r2r::Node, sp: &LocalSpawner, scene: &Shared, 
                     let z = r.pose.pose.position.z;
                     (z.is_finite() && z > 0.0).then(|| {
                         let det = Det2 { cx: d.bbox.center.position.x, cy: d.bbox.center.position.y, w: d.bbox.size_x, h: d.bbox.size_y, class: r.hypothesis.class_id.clone(), score: r.hypothesis.score };
-                        (det, z)
+                        (det, z, r.pose.covariance[0].round() as i8)
                     })
                 })
                 .collect();

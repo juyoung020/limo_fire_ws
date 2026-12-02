@@ -35,6 +35,7 @@
     <load_composable_node target="$(var container)">
       <composable_node pkg="limo_fire_perception" plugin="limo_fire_perception::ObjectMapNode" name="object_map" namespace="perception">
         <param from="$(find-pkg-share limo_fire_perception)/config/$(var config)"/>
+        <param from="$(var params_override)"/>
         <param name="objects_file" value="$(var objects_file)"/>
         <param name="use_sim_time" value="$(var use_sim_time)"/>
         <extra_arg name="use_intra_process_comms" value="true"/>

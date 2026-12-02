@@ -145,6 +145,24 @@ inline std::vector<Candidate> approach_candidates(const Vec3& t, const Pose& b, 
   return out;
 }
 
+// 표적 정면부터 보는 후보 각: approach_candidates 의 기준(지금 회전축 → 표적 방향 dir)에서 정면 쪽 쏘는 방향
+// (= 정면 yaw + π, 정면에 서서 표적을 향함)까지의 각 o0 을 구해, 후보 각마다 o0 을 더한다(정면 → 정면 ±15° → …).
+// |o0| 가 max_turn 보다 크면(표적 뒤쪽을 돌아가야 함) 원래 각 그대로, ok = false.
+inline std::vector<double> front_first_offsets(const Vec3& t, const Pose& b, const Vec3& m, double front_yaw,
+                                               const std::vector<double>& offsets_rad, double max_turn_rad, double& o0,
+                                               bool& ok) {
+  require_finite({t.x, t.y, b.x, b.y, b.yaw, m.x, m.y, front_yaw, max_turn_rad}, "front_first_offsets");
+  const double c = std::cos(b.yaw), s = std::sin(b.yaw);
+  const double cpx = b.x + c * m.x - s * m.y, cpy = b.y + s * m.x + c * m.y;
+  const double dir = std::atan2(t.y - cpy, t.x - cpx);
+  o0 = wrap(front_yaw + M_PI - dir);
+  ok = std::fabs(o0) <= max_turn_rad;
+  if (!ok) return offsets_rad;
+  std::vector<double> out;
+  for (double o : offsets_rad) out.push_back(wrap(o0 + o));
+  return out;
+}
+
 // 차체가 pose 에 있을 때의 후보(회전축 자리 다시 셈)
 inline Candidate candidate_at(const Pose& p, const Vec3& m, double distance) {
   const double c = std::cos(p.yaw), s = std::sin(p.yaw);

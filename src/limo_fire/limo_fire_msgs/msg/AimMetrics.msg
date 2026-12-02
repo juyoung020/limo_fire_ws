@@ -31,3 +31,8 @@ float64 lateral_deg           # 보정 반영 좌우 오차, 표적이 축 왼�
 float64 yaw_tolerance_deg
 float64 aim_yaw_bias_deg
 float64 max_travel_m          # 한 번에 움직이는 경로 길이 한도
+
+# ---- 표적 정면 (prefer_target_front 일 때 후보 고리를 정면부터)
+bool facing_valid             # 표적 정면 방향을 맞췄음 (object_map facing_classes)
+float64 front_offset_deg      # 지금 회전축→표적 방향에서 정면 쪽 쏘는 방향까지 (+ = 왼쪽으로 돌아감)
+bool prefer_target_front

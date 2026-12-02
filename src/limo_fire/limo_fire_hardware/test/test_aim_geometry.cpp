@@ -278,3 +278,21 @@ TEST(FireSelection, LowConfidenceAndOtherClassesIgnored) {
   person.class_id = "person";
   EXPECT_EQ(select_live_fire({fire("fire-1", 0.3), person}, "", 0.5, 0.5).index, -1);
 }
+
+// 표적 정면부터: 로봇이 표적 (2, 0) 의 서쪽(0, 0)에 있고 표적 정면이 북쪽(+y, 90°)이면 첫 후보는 표적 북쪽 1 m, 차체는 남쪽(−90°)을 봄
+TEST(AimGeometry, FrontFirstPutsFrontCandidateFirst) {
+  double o0 = 0;
+  bool ok = false;
+  const Vec3 t{2.0, 0.0, 0.5};
+  const auto offs = front_first_offsets(t, {}, {}, r(90.0), kOffsets, r(120.0), o0, ok);
+  ASSERT_TRUE(ok);
+  EXPECT_NEAR(o0, r(-90.0), 1e-9);   // 지금 쏘는 방향 0° → 정면 쪽 쏘는 방향 −90°
+  const auto c = approach_candidates(t, {}, 1.0, {}, 0.0, offs);
+  EXPECT_NEAR(c[0].base_x, 2.0, 1e-9);
+  EXPECT_NEAR(c[0].base_y, 1.0, 1e-9);
+  EXPECT_NEAR(c[0].base_yaw, r(-90.0), 1e-9);
+  // 한도(60°)를 넘으면 원래 각 그대로
+  const auto same = front_first_offsets(t, {}, {}, r(90.0), kOffsets, r(60.0), o0, ok);
+  EXPECT_FALSE(ok);
+  EXPECT_EQ(same, kOffsets);
+}
