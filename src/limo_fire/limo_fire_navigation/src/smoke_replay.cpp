@@ -431,6 +431,10 @@ int main(int argc, char** argv) {
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
   bool spin_flat = false;                           // --spin-flat: 첫 위치 시험에 호를 편 벽 선분(sonar_flatten.hpp) 점만 — 원뿔 폭 0, 빈 곳 줄은 본 자리 → 점
   FlatParams flat_params;                           // --flat-max m · --flat-tol m · --flat-span ° · --flat-min-len m: 호 펴기 설정 (sonar_flatten.hpp 기본)
+  double spin_ref = 0.0;                            // --spin-sonar-ref L: 회전 구간 밖(±--spin-ref-excl s) 메아리를 라이다 정답 자세로 쌓은 초음파 점유 격자에서
+                                                    //   로그 승산 L 넘는 칸을 지도에 더해 찾기 (라이다 높이엔 없는 의자 받침 · 상자 아래 — 지도 딸 때 초음파도 쌓는 흉내)
+  double spin_ref_excl = 10.0;
+  std::string spin_ref_png;                         // --spin-ref-png 앞이름: 더한 칸 그림 (회색 라이다 · 빨강 초음파만)
   double spin_beam = 0.0;                           // --spin-beam W: 지도 전체 찾기 골 고르기에 빔 모순(메아리 없음 포함) 무게 (spin_localize.hpp beam_weight)
   bool sonar_flat = false;                          // --sonar-flat: 그림에 호를 편 벽 선분을 파랑 굵은 선으로, 라이다 벽까지 거리 수치
   int spin_tries = 0;                               // --spin-tries N: 첫 위치 시험에서 틀어 놓기를 앞 N 가지만 (0 = 전부) — 지도 전체 찾기는 사전과 상관없어 1 번으로도 찾은 자세를 앎
@@ -485,6 +489,9 @@ int main(int argc, char** argv) {
     else if (k == "--flat-max" && i + 1 < argc) flat_params.max_range = std::stod(argv[++i]);
     else if (k == "--flat-tol" && i + 1 < argc) flat_params.rcd_tol = std::stod(argv[++i]);
     else if (k == "--flat-span" && i + 1 < argc) flat_params.min_span = std::stod(argv[++i]) * M_PI / 180;
+    else if (k == "--spin-sonar-ref" && i + 1 < argc) spin_ref = std::stod(argv[++i]);
+    else if (k == "--spin-ref-excl" && i + 1 < argc) spin_ref_excl = std::stod(argv[++i]);
+    else if (k == "--spin-ref-png" && i + 1 < argc) spin_ref_png = argv[++i];
     else if (k == "--flat-min-len" && i + 1 < argc) flat_params.min_len = std::stod(argv[++i]);
     else if (k == "--spin-tries" && i + 1 < argc) spin_tries = std::stoi(argv[++i]);
     else if (k == "--sonar-fov" && i + 1 < argc) {
@@ -1590,6 +1597,53 @@ int main(int argc, char** argv) {
         if (tt >= t1 && tt - t1 <= 3.0 && !mo_post) mo_post = truth_mo.p[i];
       }
       if (mo_pre && ob0) tb = compose(*mo_pre, *ob0);
+      // 초음파 높이 지도 (--spin-sonar-ref): 이 구간 ± spin_ref_excl s 밖 메아리만 — 찾을 회전의 메아리는 안 씀
+      std::optional<Grid> g_ref;
+      std::optional<DistField> d_ref;
+      if (spin_ref > 0.0) {
+        SonarMap sm = sonar_map_like(g);
+        SonarMapParams smp;
+        int used = 0;
+        for (const auto& r : ranges) {
+          if (r.t > t0 - spin_ref_excl && r.t < t1 + spin_ref_excl) continue;
+          if (!std::isfinite(r.r) || r.r <= r.rmin || r.r >= cfg.echo_max_ratio * r.rmax || r.r > spin_p.beam_max) continue;
+          const auto it = sensor_base.find(r.frame);
+          if (it == sensor_base.end() || truth_mo.t.empty()) continue;
+          const size_t k = std::lower_bound(truth_mo.t.begin(), truth_mo.t.end(), r.t) - truth_mo.t.begin();
+          size_t b = k < truth_mo.t.size() ? k : truth_mo.t.size() - 1;
+          if (k > 0 && (k >= truth_mo.t.size() || r.t - truth_mo.t[k - 1] < truth_mo.t[k] - r.t)) b = k - 1;
+          if (std::fabs(truth_mo.t[b] - r.t) > 1.0) continue;   // 정답이 가까운 메아리만
+          const auto ob = ekf.at(r.t + cfg.spin_stamp_offset, 0.1);
+          if (!ob) continue;
+          const Pose2 ms = compose(compose(truth_mo.p[b], *ob), it->second);
+          sonar_map_add(sm, ms.x, ms.y, ms.yaw, r.r, r.fov, smp);
+          ++used;
+        }
+        g_ref = g;
+        int added = 0;
+        for (size_t i = 0; i < g_ref->data.size(); ++i)
+          if (sm.lo[i] > spin_ref && g_ref->data[i] < g_ref->occupied_threshold) g_ref->data[i] = 100, ++added;
+        d_ref = make_dist_field(*g_ref, cfg.dist_cap);
+        std::printf("  초음파 높이 지도: 구간 ±%.0f s 밖 메아리 %d 개 → 라이다 지도에 없는 칸 %d 개 더함 (로그 승산 > %.2f)\n", spin_ref_excl, used, added, spin_ref);
+        if (!spin_ref_png.empty()) {
+          std::vector<uint8_t> im(static_cast<size_t>(g.width) * g.height * 3, 255);
+          for (int y = 0; y < g.height; ++y)
+            for (int x = 0; x < g.width; ++x) {
+              const size_t i = static_cast<size_t>(y) * g.width + x, o = (static_cast<size_t>(g.height - 1 - y) * g.width + x) * 3;
+              uint8_t c[3] = {255, 255, 255};
+              if (g.data[i] < 0) c[0] = c[1] = c[2] = 205;
+              if (g.data[i] >= g.occupied_threshold) c[0] = c[1] = c[2] = 40;
+              else if (g_ref->data[i] >= g.occupied_threshold) c[0] = 220, c[1] = 30, c[2] = 30;
+              if (tb && std::hypot((x + 0.5) * g.resolution + g.origin_x - tb->x, (y + 0.5) * g.resolution + g.origin_y - tb->y) < 0.08) c[0] = 0, c[1] = 160, c[2] = 0;
+              std::copy(c, c + 3, im.begin() + o);
+            }
+          char fn[512];
+          std::snprintf(fn, sizeof(fn), "%s_%.0f.png", spin_ref_png.c_str(), t0 - t_begin);
+          write_png(fn, g.width, g.height, im);
+        }
+      }
+      const Grid& gs = g_ref ? *g_ref : g;
+      const DistField& ds = d_ref ? *d_ref : dist;
       // 시작부터 돈 양(부호 있음 · 펼침) — EKF 샘플을 이어 셈. 메아리 자세의 돈 양 고치기에 쓴다
       std::vector<std::pair<double, double>> turn_at;
       {
@@ -1723,15 +1777,15 @@ int main(int argc, char** argv) {
           const Pose2 m = compose(mo, Pose2{b.x, b.y, b.yaw});
           beams.push_back({m.x, m.y, m.yaw, b.r, b.fov});
         }
-        const SpinResult r = spin_global ? spin_localize_global(dist, g, hits, wrong.x, wrong.y, turned, spin_p, beams)
-                                         : spin_localize(dist, g, hits, wrong.x, wrong.y, turned, spin_p);
+        const SpinResult r = spin_global ? spin_localize_global(ds, gs, hits, wrong.x, wrong.y, turned, spin_p, beams)
+                                         : spin_localize(ds, gs, hits, wrong.x, wrong.y, turned, spin_p);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
         // 정답 자세의 같은 비용 (찾은 답이 정답보다 지도에 더 잘 맞으면 메아리만으로는 못 가림)
         double truth_cost = 0.0, truth_in = 0.0;
         {
           const detail::SpinArc arc = detail::spin_arcs(hits, wrong.x, wrong.y, std::max(1, spin_p.arc_points));   // 받아들임 판정과 같은 비용 (빈 곳 증거 없음)
           std::vector<double> md;
-          detail::spin_min_dist(dist, arc, std::max(1, spin_p.arc_points), wrong.x, wrong.y, tb->x - wrong.x, tb->y - wrong.y,
+          detail::spin_min_dist(ds, arc, std::max(1, spin_p.arc_points), wrong.x, wrong.y, tb->x - wrong.x, tb->y - wrong.y,
                                 tb->yaw - wrong.yaw, md);
           truth_cost = detail::spin_cost(md, cfg.sp.gate);
           for (double v : md) truth_in += v <= cfg.sp.inlier_dist ? 1.0 / md.size() : 0.0;
