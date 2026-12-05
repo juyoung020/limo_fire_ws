@@ -48,6 +48,7 @@ struct FlatParams {
   double ext_angle = 50.0 * M_PI / 180;   // rad, 법선에서 이만큼 넘게 비스듬히 본 메아리는 늘리기에 안 씀 (잠정)
   double base_half = 0.05;   // m, 늘리기 전 무리 선분 반 길이 (수직 발 둘레)
   double refine_phi = 8.0 * M_PI / 180;   // rad, 벽 방향 다듬기 범위 ± (0 이면 무리 평균 방향 그대로)
+  double min_len = 0.0;      // m, 다 늘린 선분이 이보다 짧으면 버림 — 의자 받침 · 발처럼 라이다 지도에 없는 낮은 물체
 };
 
 struct FlatWall {
@@ -189,6 +190,7 @@ inline std::vector<FlatWall> sonar_flatten(const std::vector<FlatEcho>& in, cons
     fw.x0 = bx + t0 * tx, fw.y0 = by + t0 * ty, fw.x1 = bx + t1 * tx, fw.y1 = by + t1 * ty;
     fw.vx = vx / w, fw.vy = vy / w;
     fw.echoes = n, fw.groups = ng, fw.extended = ext;
+    if ((t1 - t0) < p.min_len) continue;
     out.push_back(fw);
   }
   return out;

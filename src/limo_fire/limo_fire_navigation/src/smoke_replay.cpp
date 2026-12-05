@@ -430,7 +430,7 @@ int main(int argc, char** argv) {
   std::string sonar_profile;                        // --sonar-profile 파일.png: 돈 방향(가로 0 ~ 360°) × 거리(세로 0 ~ 2 m) 그래프 — 빨강 = 초음파가 잰 거리, 청록 = 같은 때 같은 원뿔(15°) 안 라이다의 가장 가까운 거리. 같은 자세 방식(map_base)
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
   bool spin_flat = false;                           // --spin-flat: 첫 위치 시험에 호를 편 벽 선분(sonar_flatten.hpp) 점만 — 원뿔 폭 0, 빈 곳 줄은 본 자리 → 점
-  FlatParams flat_params;                           // --flat-max m · --flat-tol m · --flat-span °: 호 펴기 설정 (sonar_flatten.hpp 기본)
+  FlatParams flat_params;                           // --flat-max m · --flat-tol m · --flat-span ° · --flat-min-len m: 호 펴기 설정 (sonar_flatten.hpp 기본)
   double spin_beam = 0.0;                           // --spin-beam W: 지도 전체 찾기 골 고르기에 빔 모순(메아리 없음 포함) 무게 (spin_localize.hpp beam_weight)
   bool sonar_flat = false;                          // --sonar-flat: 그림에 호를 편 벽 선분을 파랑 굵은 선으로, 라이다 벽까지 거리 수치
   int spin_tries = 0;                               // --spin-tries N: 첫 위치 시험에서 틀어 놓기를 앞 N 가지만 (0 = 전부) — 지도 전체 찾기는 사전과 상관없어 1 번으로도 찾은 자세를 앎
@@ -485,6 +485,7 @@ int main(int argc, char** argv) {
     else if (k == "--flat-max" && i + 1 < argc) flat_params.max_range = std::stod(argv[++i]);
     else if (k == "--flat-tol" && i + 1 < argc) flat_params.rcd_tol = std::stod(argv[++i]);
     else if (k == "--flat-span" && i + 1 < argc) flat_params.min_span = std::stod(argv[++i]) * M_PI / 180;
+    else if (k == "--flat-min-len" && i + 1 < argc) flat_params.min_len = std::stod(argv[++i]);
     else if (k == "--spin-tries" && i + 1 < argc) spin_tries = std::stoi(argv[++i]);
     else if (k == "--sonar-fov" && i + 1 < argc) {
       std::stringstream ss(argv[++i]);
