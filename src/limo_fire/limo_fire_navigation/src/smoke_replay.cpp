@@ -47,6 +47,7 @@
 #include "limo_fire_navigation/entry_check.hpp"
 #include "limo_fire_navigation/sonar_map.hpp"
 #include "limo_fire_navigation/sonar_lines.hpp"
+#include "limo_fire_navigation/sonar_flatten.hpp"
 #include "limo_fire_navigation/scan_rotation.hpp"
 #include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/spin_localize.hpp"
@@ -428,6 +429,10 @@ int main(int argc, char** argv) {
   bool sonar_lidar = false;                         // --sonar-lidar: 같은 구간 라이다 스캔 끝점(정답 자세로 지도에 놓음)을 청록 점으로 겹쳐 그림 — 라이다가 본 곳 · 초음파가 본 곳 견주기
   std::string sonar_profile;                        // --sonar-profile 파일.png: 돈 방향(가로 0 ~ 360°) × 거리(세로 0 ~ 2 m) 그래프 — 빨강 = 초음파가 잰 거리, 청록 = 같은 때 같은 원뿔(15°) 안 라이다의 가장 가까운 거리. 같은 자세 방식(map_base)
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
+  bool spin_flat = false;                           // --spin-flat: 첫 위치 시험에 호를 편 벽 선분(sonar_flatten.hpp) 점만 — 원뿔 폭 0, 빈 곳 줄은 본 자리 → 점
+  FlatParams flat_params;                           // --flat-max m · --flat-tol m · --flat-span °: 호 펴기 설정 (sonar_flatten.hpp 기본)
+  double spin_beam = 0.0;                           // --spin-beam W: 지도 전체 찾기 골 고르기에 빔 모순(메아리 없음 포함) 무게 (spin_localize.hpp beam_weight)
+  bool sonar_flat = false;                          // --sonar-flat: 그림에 호를 편 벽 선분을 파랑 굵은 선으로, 라이다 벽까지 거리 수치
   int spin_tries = 0;                               // --spin-tries N: 첫 위치 시험에서 틀어 놓기를 앞 N 가지만 (0 = 전부) — 지도 전체 찾기는 사전과 상관없어 1 번으로도 찾은 자세를 앎
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
   std::string map_file;       // 저장 지도(yaml, map_server 형식)를 녹화의 /map 대신 — 좌표가 달라도 첫 장에서 지도 전체를 훑어 맞춘다
@@ -474,6 +479,12 @@ int main(int argc, char** argv) {
     else if (k == "--sonar-lidar") sonar_lidar = true;
     else if (k == "--sonar-profile" && i + 1 < argc) sonar_profile = argv[++i];
     else if (k == "--spin-rcd" && i + 1 < argc) spin_rcd = std::stod(argv[++i]);
+    else if (k == "--spin-flat") spin_flat = true;
+    else if (k == "--sonar-flat") sonar_flat = true;
+    else if (k == "--spin-beam" && i + 1 < argc) spin_beam = std::stod(argv[++i]);
+    else if (k == "--flat-max" && i + 1 < argc) flat_params.max_range = std::stod(argv[++i]);
+    else if (k == "--flat-tol" && i + 1 < argc) flat_params.rcd_tol = std::stod(argv[++i]);
+    else if (k == "--flat-span" && i + 1 < argc) flat_params.min_span = std::stod(argv[++i]) * M_PI / 180;
     else if (k == "--spin-tries" && i + 1 < argc) spin_tries = std::stoi(argv[++i]);
     else if (k == "--sonar-fov" && i + 1 < argc) {
       std::stringstream ss(argv[++i]);
@@ -885,6 +896,8 @@ int main(int argc, char** argv) {
       };
       std::vector<RcdEcho> rcd_in;   // --sonar-rcd: 무리 짓기 전 메아리 (시각 순)
       std::vector<SonarEcho2> line_in;   // --sonar-lines: 벽 선 찾기에 쓸 메아리
+      std::vector<FlatEcho> flat_in;     // --sonar-flat: 호 펴기에 쓸 메아리 (지도 틀)
+      std::map<std::string, int> flat_sid;
       int rcd_groups = 0, rcd_single = 0;
       double fov_used = 0.0;
       double next_ft = w0;   // --sonar-frames 다음 장 시각
@@ -1001,6 +1014,8 @@ int main(int argc, char** argv) {
         const Pose2 ms = compose(*mb, it->second);
         fov_used = fov_set >= 0 ? fov_set : r.fov;
         if (sonar_lines) line_in.push_back({ms.x, ms.y, ms.yaw, r.r, fov_used});
+        if (sonar_flat)
+          flat_in.push_back({flat_sid.emplace(r.frame, static_cast<int>(flat_sid.size())).first->second, r.t, ms.x, ms.y, ms.yaw, r.r, fov_used});
         if (!sonar_frames.empty()) {
           recent.push_back({r.frame, r.t, ms, r.r});
           if (recent.size() > 40) recent.erase(recent.begin());
@@ -1106,7 +1121,7 @@ int main(int argc, char** argv) {
           };
           // 라이다 벽은 늘 위에(짙은 회색), 초음파와 겹치면 짙은 빨강 — 벽이 가려지지 않게
           if (lidar_wall[i]) px(x, y, occ[i] ? 150 : 60, occ[i] ? 30 : 60, occ[i] ? 30 : 60);
-          else if (occ[i]) mix(230, 20, 20, 0.40);
+          else if (occ[i]) mix(230, 20, 20, sonar_flat ? 0.18 : 0.40);   // --sonar-flat: 호는 옅게, 편 선분이 보이게
           else if (sm.lo[i] <= -1.0f) mix(120, 170, 255, 0.18);
           else px(x, y, br, bg, bb);
         }
@@ -1139,6 +1154,41 @@ int main(int argc, char** argv) {
                 if (std::abs(dx) + std::abs(dy) <= 1 && cx + dx >= 0 && cy + dy >= 0 && cx + dx < W && cy + dy < H) px(cx + dx, cy + dy, 20, 70, 230);
           }
         }
+      }
+      // --sonar-flat: 호를 편 벽 선분(sonar_flatten.hpp)을 파랑 굵은 선으로.
+      //   수치: 선분 위 2 cm 점 중 라이다 지도 벽 0.10 m 안 비율 — 호(있음 칸) 겹침과 같은 잣대
+      if (sonar_flat && !flat_in.empty()) {
+        const auto o = map_base(w0);
+        const double ox = o ? o->x : flat_in.front().sx, oy = o ? o->y : flat_in.front().sy;
+        const auto walls = sonar_flatten(flat_in, flat_params);
+        int n_all = 0, near_all = 0;
+        double sum_all = 0;
+        std::printf("  호 펴기: 메아리 %zu 개 (%.2f m 안) → 벽 선분 %zu 개\n", flat_in.size(), flat_params.max_range, walls.size());
+        for (const auto& w : walls) {
+          const double len = std::hypot(w.x1 - w.x0, w.y1 - w.y0);
+          int n = 0, near = 0;
+          double sum = 0;
+          for (double s = 0; s <= len + 1e-9; s += 0.02, ++n) {
+            const double x = w.x0 + (w.x1 - w.x0) * s / std::max(len, 1e-9), y = w.y0 + (w.y1 - w.y0) * s / std::max(len, 1e-9);
+            const double d = std::fabs(dist_truth.at(x, y));
+            sum += d;
+            near += d <= 0.10;
+          }
+          n_all += n, near_all += near, sum_all += sum;
+          std::printf("    방향 %+6.1f° · 무리 %d 개 · 메아리 %d · 늘림 점 %d → 길이 %.2f m | 라이다 벽까지 평균 %.3f m · 0.10 m 안 %.0f %% · 양 끝 %.2f / %.2f m\n",
+                      std::atan2(w.y1 - w.y0, w.x1 - w.x0) * 180 / M_PI, w.groups, w.echoes, w.extended, len, n ? sum / n : 0.0, n ? 100.0 * near / n : 0.0,
+                      std::fabs(dist_truth.at(w.x0, w.y0)), std::fabs(dist_truth.at(w.x1, w.y1)));
+          const double steps = std::max(1.0, len / (g.resolution * 0.3));
+          for (int k = 0; k <= steps; ++k) {
+            const double x = w.x0 + (w.x1 - w.x0) * k / steps, y = w.y0 + (w.y1 - w.y0) * k / steps;
+            const long i = sonar_map_cell(sm, x, y);
+            if (i < 0) continue;
+            const int cx = static_cast<int>(i % W), cy = static_cast<int>(i / W);
+            px(cx, cy, 20, 70, 230);   // 한 칸 두께 — 밑의 라이다 벽과 나란한지 보이게
+          }
+        }
+        std::printf("  편 선분 전체: 점 %d 개 · 라이다 벽까지 평균 %.3f m · 0.10 m 안 %.0f %%\n", n_all, n_all ? sum_all / n_all : 0.0,
+                    n_all ? 100.0 * near_all / n_all : 0.0);
       }
       // --sonar-lidar: 같은 구간 라이다 끝점 (같은 자세 방식 map_base · 라이다 장착 laser_tf). 4 m 안만
       if (sonar_lidar) {
@@ -1514,6 +1564,9 @@ int main(int argc, char** argv) {
                 cfg.spin_stamp_offset, spin_global ? "지도 전체 · 모든 방향" : range_txt, cfg.sp.min_ratio,
                 100 * cfg.sp.min_inlier);
     int n_try = 0, n_acc = 0, n_acc_ok = 0, n_acc_bad = 0, n_ok_rej = 0;
+    SpinParams spin_p = cfg.sp;
+    if (spin_flat) spin_p.arc_points = 1;   // 펴진 점은 원뿔 폭 0 — 호 점이 다 같은 자리
+    if (spin_beam > 0.0) spin_p.beam_weight = spin_beam;
     for (const auto& [t0, t1] : wins) {
       double turned = 0.0, moved = 0.0;
       std::optional<Pose2> prev;
@@ -1584,6 +1637,19 @@ int main(int argc, char** argv) {
         const Pose2 bs = spin_scaled_base(*ob, ob0->yaw, turned_since_t0(te), cfg.spin_imu_scale);
         oe.push_back({compose(bs, it->second), r.r, r.fov, r.frame, r.t});
       }
+      // 빔 모순용: 돌기 구간 메아리 전부 (메아리 없음 = +inf 포함) — odom 틀 센서 자세
+      std::vector<SonarBeam> obeams;
+      if (spin_beam > 0.0)
+        for (const auto& r : ranges) {
+          if (r.t < t0 || r.t > t1 || r.r <= r.rmin) continue;
+          const auto it = sensor_base.find(r.frame);
+          const double te = r.t + cfg.spin_stamp_offset;
+          const auto ob = ekf.at(te, 0.1);
+          if (it == sensor_base.end() || !ob) continue;
+          const Pose2 m = compose(spin_scaled_base(*ob, ob0->yaw, turned_since_t0(te), cfg.spin_imu_scale), it->second);
+          const bool none = !std::isfinite(r.r) || r.r >= cfg.echo_max_ratio * r.rmax;
+          obeams.push_back({m.x, m.y, m.yaw, none ? std::numeric_limits<double>::infinity() : r.r, r.fov});
+        }
       // --spin-rcd: 센서마다 시각 순으로 같은 거리 무리(RCD)를 묶어 가운데 메아리 하나만 (원뿔 폭 0 — 정면으로 본 방향에 반사점). 혼자인 메아리는 버림
       if (spin_rcd > 0.0) {
         std::map<std::string, std::vector<const OdomEcho*>> by;
@@ -1611,6 +1677,25 @@ int main(int argc, char** argv) {
         std::printf(" · RCD %.2f m: %zu 개 → 가운데 %zu 개", spin_rcd, oe.size(), keep.size());
         oe.swap(keep);
       }
+      // --spin-flat: 호를 편 벽 선분(odom 틀) → 선분 위 3 cm 점마다 원뿔 폭 0 메아리 (본 자리 → 점). 펴진 벽과 지도 벽의 거리로 매김
+      if (spin_flat) {
+        std::map<std::string, int> sid;
+        std::vector<FlatEcho> fe;
+        for (const auto& e : oe) {
+          const int id = sid.emplace(e.frame, static_cast<int>(sid.size())).first->second;
+          fe.push_back({id, e.t, e.s.x, e.s.y, e.s.yaw, e.r, e.fov});
+        }
+        const auto walls = sonar_flatten(fe, flat_params);
+        std::vector<OdomEcho> keep;
+        for (const auto& q : sonar_flat_points(walls, 0.03)) {
+          const double dx = q.px - q.vx, dy = q.py - q.vy;
+          keep.push_back({Pose2{q.vx, q.vy, std::atan2(dy, dx)}, std::hypot(dx, dy), 0.0, "flat", 0.0});
+        }
+        int nh = 0;
+        for (const auto& w : walls) nh += w.groups >= 2;
+        std::printf(" · 펴기: 메아리 %zu 개 → 벽 선분 %zu 개(무리 여럿을 이음 %d) · 점 %zu 개", oe.size(), walls.size(), nh, keep.size());
+        oe.swap(keep);
+      }
       std::printf(" · 메아리 %zu 개\n", oe.size());
       std::printf("    시작 %.2f s 정답 로봇 자세 (%.3f, %.3f, %+.1f°) — 그림: --sonar-window %.2f,%.2f --sonar-pose x,y,yaw\n", t0 - t_begin, tb->x,
                   tb->y, tb->yaw * 180 / M_PI, t0 - t_begin, t1 - t_begin);
@@ -1632,19 +1717,28 @@ int main(int argc, char** argv) {
           hits.push_back({m.x, m.y, m.yaw, e.r, e.fov});
         }
         const auto c0 = std::chrono::steady_clock::now();
-        const SpinResult r = spin_global ? spin_localize_global(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp)
-                                         : spin_localize(dist, g, hits, wrong.x, wrong.y, turned, cfg.sp);
+        std::vector<SonarBeam> beams;
+        for (const auto& b : obeams) {
+          const Pose2 m = compose(mo, Pose2{b.x, b.y, b.yaw});
+          beams.push_back({m.x, m.y, m.yaw, b.r, b.fov});
+        }
+        const SpinResult r = spin_global ? spin_localize_global(dist, g, hits, wrong.x, wrong.y, turned, spin_p, beams)
+                                         : spin_localize(dist, g, hits, wrong.x, wrong.y, turned, spin_p);
         const double ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c0).count();
         // 정답 자세의 같은 비용 (찾은 답이 정답보다 지도에 더 잘 맞으면 메아리만으로는 못 가림)
         double truth_cost = 0.0, truth_in = 0.0;
         {
-          const detail::SpinArc arc = detail::spin_arcs(hits, wrong.x, wrong.y, std::max(1, cfg.sp.arc_points));   // 받아들임 판정과 같은 비용 (빈 곳 증거 없음)
+          const detail::SpinArc arc = detail::spin_arcs(hits, wrong.x, wrong.y, std::max(1, spin_p.arc_points));   // 받아들임 판정과 같은 비용 (빈 곳 증거 없음)
           std::vector<double> md;
-          detail::spin_min_dist(dist, arc, std::max(1, cfg.sp.arc_points), wrong.x, wrong.y, tb->x - wrong.x, tb->y - wrong.y,
+          detail::spin_min_dist(dist, arc, std::max(1, spin_p.arc_points), wrong.x, wrong.y, tb->x - wrong.x, tb->y - wrong.y,
                                 tb->yaw - wrong.yaw, md);
           truth_cost = detail::spin_cost(md, cfg.sp.gate);
           for (double v : md) truth_in += v <= cfg.sp.inlier_dist ? 1.0 / md.size() : 0.0;
         }
+        if (r.has_alt && (&d == &perturb.front()))
+          std::printf("    (첫 판 2 등 골: (%.3f, %.3f, %+.1f°) — 정답과 %.2f m · %+.1f° · 비용 %.4f)\n", wrong.x + r.alt_dx, wrong.y + r.alt_dy,
+                      std::remainder(wrong.yaw + r.alt_dyaw, 2 * M_PI) * 180 / M_PI, std::hypot(wrong.x + r.alt_dx - tb->x, wrong.y + r.alt_dy - tb->y),
+                      std::remainder(wrong.yaw + r.alt_dyaw - tb->yaw, 2 * M_PI) * 180 / M_PI, r.alt_cost);
         const double ex = wrong.x + r.dx - tb->x, ey = wrong.y + r.dy - tb->y;
         const double eyaw = std::remainder(wrong.yaw + r.dyaw - tb->yaw, 2 * M_PI) * 180 / M_PI;
         const bool good = std::hypot(ex, ey) <= 0.10 && std::fabs(eyaw) <= 3.0;

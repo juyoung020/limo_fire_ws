@@ -88,6 +88,8 @@ if(BUILD_TESTING)
   target_include_directories(test_sonar_map PRIVATE include)
   ament_add_gtest(test_spin_localize test/test_spin_localize.cpp)
   target_include_directories(test_spin_localize PRIVATE include)
+  ament_add_gtest(test_sonar_flatten test/test_sonar_flatten.cpp)
+  target_include_directories(test_sonar_flatten PRIVATE include)
 endif()
 
 ament_package()

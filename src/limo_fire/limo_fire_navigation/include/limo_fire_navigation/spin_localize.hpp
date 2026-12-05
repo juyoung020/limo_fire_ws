@@ -26,6 +26,7 @@
 #include <vector>
 
 #include "limo_fire_navigation/entry_check.hpp"
+#include "limo_fire_navigation/sonar_memory.hpp"
 #include "limo_fire_navigation/sonar_wall.hpp"
 #include "limo_fire_navigation/wall_tracker.hpp"
 
@@ -62,6 +63,20 @@ struct SpinParams {
   // 0 이면 안 씀. 벽 가까이만 보는 비용은 벽이 많은 어수선한 곳을 좋게 쳐서 지도 전체 찾기에서 엉뚱한 곳을 골랐다
   double free_margin = 0.0;    // m
   double free_start = 0.10;    // m
+  // 빔 모순 (지도 전체 찾기의 골 고르기에만): 메아리 하나하나(메아리 없음 포함)를 후보 자세에 놓고 지도로 보여야 할 거리(원뿔 광선)와 견줌.
+  //   모순 = 지도 벽보다 beam_far 넘게 멀리 들림(벽을 뚫음) · 메아리 없음/바닥인데 지도 벽이 beam_near 안(들렸어야 함).
+  //   더 짧게 들림은 지도에 없는 물체라 모순 아님. 골 비용에 beam_weight × gate² × 모순 비율을 더한다. 0 이면 안 씀.
+  //   왜: 펴진 벽 · 호는 "들린 것이 지도 벽 위에 있나" 만 봐서, 직사각형 방에서 90° 돌린 자리를 못 가렸다(2 등 골이 정답과 −85°, 11-24 녹화)
+  double beam_weight = 0.0;
+  double beam_far = 0.30;      // m
+  double beam_near = 1.0;      // m
+  double beam_max = 1.85;      // m, 이보다 먼 메아리는 바닥 · 메아리 없음으로 봄 (원뿔 아래 끝이 1.9 m 에서 바닥)
+  int beam_rays = 7;           // 보여야 할 거리를 재는 원뿔 광선 수
+};
+
+// 빔 모순에 쓰는 메아리 하나 — 센서 자세는 hits 와 같은 사전으로 지도에 놓은 것, r 은 잰 거리(메아리 없음 = +inf)
+struct SonarBeam {
+  double x, y, yaw, r, fov;
 };
 
 struct SpinResult {
@@ -73,6 +88,8 @@ struct SpinResult {
   double cost = 0.0;                        // 찾은 자세의 메아리 평균 비용 (m²)
   double ratio = 0.0;                       // 애매함 (2 등 / 1 등, 둘 다 곱게 훑은 비용)
   int basins = 0;                           // 지도 전체 찾기: 1 등 비용 global_enum 배 안의 따로 떨어진 골 수
+  bool has_alt = false;                     // 지도 전체 찾기: 2 등 골 (사전 기준 dx, dy, dyaw · 비용) — 애매함이 어디서 오는지 보기
+  double alt_dx = 0.0, alt_dy = 0.0, alt_dyaw = 0.0, alt_cost = 0.0;
 };
 
 // 돈 양 고치기: odom 방향은 IMU 자이로를 적분한 것이라 한 바퀴에 0.7 % 쯤 많이 센다(11-27 녹화, spin_exact imu_scale).
@@ -139,6 +156,21 @@ inline void spin_min_dist(const DistField& f, const SpinArc& a, int k, double cx
         break;
       }
     }
+}
+
+// 후보 (dx, dy, dyaw) 에서 빔 모순 비율 — 사전 (cx, cy) 둘레로 돌리고 옮김 (spin_min_dist 와 같은 뜻)
+inline double spin_beam_contra(const Grid& g, const std::vector<SonarBeam>& bs, double cx, double cy, double dx, double dy, double dyaw,
+                               const SpinParams& p) {
+  if (bs.empty()) return 0.0;
+  const double c = std::cos(dyaw), s = std::sin(dyaw);
+  int bad = 0;
+  for (const auto& b : bs) {
+    const double x = cx + dx + c * (b.x - cx) - s * (b.y - cy), y = cy + dy + s * (b.x - cx) + c * (b.y - cy);
+    const double r_exp = expected_range(g, x, y, b.yaw + dyaw, b.fov, p.beam_rays, p.beam_max + p.beam_far);
+    const bool heard = std::isfinite(b.r) && b.r <= p.beam_max;
+    if (heard ? b.r > r_exp + p.beam_far : r_exp < p.beam_near) ++bad;
+  }
+  return static_cast<double>(bad) / static_cast<double>(bs.size());
 }
 
 inline double spin_cost(const std::vector<double>& md, double gate) {
@@ -342,8 +374,9 @@ inline SpinResult spin_localize(const DistField& f, const Grid& grid, std::vecto
 // 애매함: 1 등 비용 × global_enum 안의 칸 후보를 모두 모아 그중 따로 떨어진 골(둘레보다 낮은 칸, 1 등에서 alt 넘게)을 2 등으로 —
 //   지역 찾기(spin_localize)와 같은 뜻. 1 등 · 2 등 둘레를 곱게(겹선형) 다듬어 견준다. 대칭인 방은 여기서 안 받아들임.
 // 결과는 spin_localize 와 같은 꼴: 사전(hits 를 놓은 추정)의 (cx, cy) 둘레로 dyaw 돌리고 (dx, dy) 옮김. 사전은 아무 값이어도 된다(답에 영향 없음).
+// beams: 빔 모순에 쓸 메아리(메아리 없음 포함). 비었거나 beam_weight 0 이면 안 씀
 inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std::vector<SonarHit> hits, double cx, double cy,
-                                       double turned, const SpinParams& p) {
+                                       double turned, const SpinParams& p, const std::vector<SonarBeam>& beams = {}) {
   SpinResult res;
   if (!detail::spin_prepare(hits, turned, p, res)) return res;
   const int k = std::max(1, p.arc_points);
@@ -618,6 +651,10 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
   };
   std::vector<detail::SpinFine> fine;
   for (const auto& b : basins) fine.push_back(detail::spin_refine(f, arc, k, cx, cy, b.x, b.y, b.a, res_m, step, p, standable));
+  // 빔 모순을 골 비용에 더함 — 1 등 · 2 등을 가리는 데만 (마지막 다듬기 · 받아들임의 맞음 비율은 그대로)
+  if (p.beam_weight > 0.0 && !beams.empty())
+    for (auto& fi : fine)
+      if (std::isfinite(fi.cost)) fi.cost += p.beam_weight * p.gate * p.gate * detail::spin_beam_contra(grid, beams, cx, cy, fi.x, fi.y, fi.a, p);
   size_t i1 = 0;
   for (size_t i = 1; i < fine.size(); ++i)
     if (fine[i].cost < fine[i1].cost) i1 = i;
@@ -627,7 +664,11 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
   }
   double c2 = std::numeric_limits<double>::infinity();
   for (size_t i = 0; i < fine.size(); ++i)
-    if (i != i1 && far(fine[i].x, fine[i].y, fine[i].a, fine[i1].x, fine[i1].y, fine[i1].a)) c2 = std::min(c2, fine[i].cost);
+    if (i != i1 && far(fine[i].x, fine[i].y, fine[i].a, fine[i1].x, fine[i1].y, fine[i1].a) && fine[i].cost < c2) {
+      c2 = fine[i].cost;
+      res.has_alt = true;
+      res.alt_dx = fine[i].x, res.alt_dy = fine[i].y, res.alt_dyaw = std::remainder(fine[i].a, 2 * M_PI), res.alt_cost = fine[i].cost;
+    }
   // 다른 골이 1 등 × global_enum 안에 없으면 애매함은 그보다 크다 (무한으로 적음)
   res.ratio = fine[i1].cost > 0.0 ? c2 / fine[i1].cost : std::numeric_limits<double>::infinity();
   // 마지막 다듬기는 빈 곳 증거 없이 (지역 찾기와 같은 비용) — 빈 곳 증거는 "어느 골인가" 를 가리는 데만 쓴다.
