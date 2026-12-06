@@ -38,7 +38,7 @@ colcon test --packages-select limo_fire_perception limo_fire_hardware && colcon 
 
 로봇 — 띄우기 (실측 조준 설정 `~/launcher_aim_measured.yaml`, 움직임·자동 발사 켬, 뷰어는 PC):
 ```bash
-source ~/limo_fire_ws/env.sh && source ~/limo_fire_ws_next/install/local_setup.bash   # 이 판(12-02 에 빌드해 둠 — 7 절)
+source ~/limo_fire_ws/env.sh   # main 551fccf7 부터 이 판 (로봇 ~/limo_fire_ws 를 main 으로 올려 둠 — 7 절). ~/limo_fire_ws_next 는 겹쳐 부르지 않는다(옛 사본이 새 빌드를 가림)
 export FASTRTPS_DEFAULT_PROFILES_FILE=$HOME/limo_fire_ws/src/limo_fire/limo_fire_bringup/config/fastdds.xml
 ros2 launch limo_fire_bringup real.launch.xml viewer:=false slam:=false map:=<그날 지도 yaml> \
   aim_config:=$HOME/launcher_aim_measured.yaml aim_motion:=true aim_drive_verified:=true aim_auto_fire:=true
@@ -51,7 +51,9 @@ F 단계는 `.../config/real_fire.yaml` 를 더한다(한 번에 하나).
 ros2 run limo_fire_hardware launcher_terminal --log /home/wego/launcher-commands.jsonl
 ```
 
-PC — 통합 뷰어 (발사 칸에서 단계 고르기·결과 넣기·보정 각·정지 거리 적용):
+PC — 통합 뷰어 (발사 칸에서 단계 고르기·결과 넣기·보정 각·정지 거리 적용).
+**처음 한 번: PC 도 main(551fccf7 이후)으로 올려 `limo_fire_msgs` · `limo_fire_viewer` 를 다시 빌드** — `FireObservation` · `AimMetrics` 에 필드가 늘어 옛 메시지로 빌드한 뷰어는 로봇의 조준 상태를 못 받는다(쏘기 전 점검·표적 정면 줄이 빔). 빌드가 `no field facing_valid` 로 멈추면 `build/limo_fire_viewer/cargo/colcon/build/r2r-*` · `r2r_msg_gen-*` · `r2r_actions-*` 와 같은 이름의 `.fingerprint/` 를 지우고 다시 빌드.
+옛 녹화(11-26 · 11-28 bag)는 새 뷰어에서 조준 상태·불 위치가 안 나온다(옛 메시지가 짧음). 새 녹화는 괜찮다.
 ```bash
 ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 테일스케일 IP>
 ```
@@ -70,6 +72,7 @@ ros2 topic echo --once /launcher/approach_aim/metrics --field desired_distance_m
 같은 조건으로 흩어짐만 잰다. **거리·보정 각·공·전원·기구를 10 발 동안 바꾸지 않는다.**
 1. 정지 거리 1.20 m, 보정 각 1.2° (지금 저장값) — 뷰어에서 확인.
 2. 매 발: 조준 시작 → 쏨 → 뷰어에 좌우(cm, ◀ 왼쪽 / 오른쪽 ▶, 명중·넘어짐) → 앞뒤(짧음·넘어감 cm, 거리 맞음).
+   **cm 재는 기준 (A~D 모두 같게)**: 좌우 = **과녁 가운데 세로선 → 공 자국 가운데**, 앞뒤 = **과녁 판 앞면 → 공 자국 가운데**. 과녁 가장자리에서 재지 않는다 — 가장자리 기준이면 좌우가 매번 반폭 3.5 cm 만큼 작게 적혀 분산이 틀리고 ARCHER 가 덜 고친다.
    명중은 좌우 0 cm 로 셈 — **명중이라도 탄착 자리를 영상으로 cm 까지 재면 더 정확**하니 기록표 메모에 적는다.
 3. 유효 발사 10 발에서 멈춤. 뷰어 단계 줄: `분산 10 발: 좌우 평균 · sd | 앞뒤 평균 · sd`.
 
@@ -165,4 +168,6 @@ C 와 같은 거리·보정 각에서 시작해, 빗맞으면 뷰어가 추천�
 | 뷰어 `cargo test` (분산·ARCHER 새 4 개 포함) | 30 / 30 — 처음 ARCHER 첫 발 시험 1 개가 실패: 넣은 2.1 cm(1.0025°)가 한 번 한도 1° 에 잘림 → 시험 입력을 1.8 cm 로 고침(코드는 그대로) |
 | 합계 (colcon test-result) | 78 시험, 실패 0 |
 
-**아직 못 한 것**: 실물에서 띄우기(뷰어 화면 눈으로 보기 · 정면 찾기 · 진짜 불) — 3 절 E·F 와 A~D 는 사용자가 실험할 때. 로봇의 실행 작업공간 `~/limo_fire_ws` 는 아직 옛 코드(`89cdaa20`)다. 이 판으로 띄우려면 `source ~/limo_fire_ws/env.sh && source ~/limo_fire_ws_next/install/local_setup.bash` 뒤 2 절 명령.
+**아직 못 한 것**: 실물에서 띄우기(뷰어 화면 눈으로 보기 · 정면 찾기 · 진짜 불) — 3 절 E·F 와 A~D 는 사용자가 실험할 때.
+
+**main 으로 올린 뒤**: 로봇 실행 작업공간 `~/limo_fire_ws` 를 main `551fccf7` 로 올려 전체 다시 빌드·시험(78 통과, 실패 0). 이제 `source ~/limo_fire_ws/env.sh` 만 하고 2 절 명령. `~/limo_fire_ws_next` 는 남아 있지만 쓰지 않는다(겹쳐 부르면 뒤에 main 을 고쳐도 옛 사본이 이김). 뷰어 PC 는 2 절대로 다시 빌드해야 한다.
