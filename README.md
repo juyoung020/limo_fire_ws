@@ -19,9 +19,18 @@
 
 <br><br>
 
-<img src="docs/assets/sim_nav_demo.gif" width="760" alt="Webots 덕트호스 미로에서 2D Pose Estimate → 2D Goal Pose 주행하며 YOLO 탐지를 지도에 올리는 화면">
+<b>프론티어 탐사</b> — 처음 보는 공간을 1분 안에 지도로 (판단 14 ms, 실물 · 2.5 배속)<br>
+<img src="docs/assets/cover_explore.gif" width="760" alt="LIMO Pro 가 미로를 스스로 돌며 프론티어를 골라 지도를 만드는 실물 화면과 통합 뷰어">
 
-<sub>Webots 덕트호스 미로(시연장 추정 모양) — RViz 에서 처음 위치를 찍고 목표를 주면 Nav2 가 미로를 돌아가며, YOLO 가 찾은 불·소화기·문·사람·계단을 지도에 올린다 (10 배속)</sub>
+<br><br>
+
+<b>발사 모드</b> — 불 앞 1.2 m 에 서서 차체를 돌려 조준하고 탁구공으로 맞힌다 (축 오차 1 cm 안, 4 배 슬로모션)<br>
+<img src="docs/assets/cover_launch.gif" width="760" alt="LIMO Pro 가 과녁 앞에 정렬해 탁구공을 쏴 과녁을 넘어뜨리는 실물 화면">
+
+<br><br>
+
+<b>연기 모드</b> — 라이다 · 카메라를 가리고 바퀴 · IMU · 초음파만으로 20.4 m (평균 오차 0.10 m)<br>
+<img src="docs/assets/cover_smoke.gif" width="760" alt="천으로 센서를 가린 LIMO Pro 가 초음파와 바퀴 · IMU 로 위치를 추정하며 달리는 실물 화면과 통합 뷰어">
 
 <br><br>
 
