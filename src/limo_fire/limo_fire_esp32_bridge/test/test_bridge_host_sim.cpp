@@ -27,6 +27,8 @@
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/range.hpp"
 #include "std_msgs/msg/string.hpp"
+
+#include "config.h"   // 펌웨어 firmware/limo_fire_esp32/include — 레버 각(kLeverCock·kLeverFire)을 시험이 따라가게
 #include "std_srvs/srv/set_bool.hpp"
 
 using namespace std::chrono_literals;
@@ -212,41 +214,40 @@ TEST_F(BridgeHostSim, ShotCockFireRefusalsAndCancelAgainstRealFirmware) {
   ASSERT_TRUE(action_->wait_for_action_server(5s));
   ASSERT_TRUE(enable_->wait_for_service(5s));
 
-  // 1) 레버가 꺼진 채 장전+발사 → 다리가 e 를 먼저 보내고 cocked·fired 를 받음 (펌웨어 시간 ≈ 2.5 s)
+  // 1) 레버가 꺼진 채 장전+발사 → 다리가 e 를 먼저 보내고 cocked·fired 를 받음 (펌웨어 시간 ≈ 5.0 s — 2026-12-10 장전이 80° 를 4 s 주는 순서로 바뀌어 상한 6 → 7 s)
   auto o = run(Launch::Goal::SHOT);
   EXPECT_EQ(o.code, rclcpp_action::ResultCode::SUCCEEDED) << o.message;
   EXPECT_TRUE(o.success);
   EXPECT_GT(o.seconds, 2.0);
-  EXPECT_LT(o.seconds, 6.0);
-  EXPECT_TRUE(wait_state("ready", 2s)) << state();
+  EXPECT_LT(o.seconds, 7.0);
+  EXPECT_TRUE(wait_state("off", 2s)) << state();
 
-  // 2) 장전 안 됐는데 발사 → 거절(abort, 까닭 담김)
+  // 2) 장전 안 됐는데 발사 → 그대로 보냄(장전 여부로 거절하지 않음)
   o = run(Launch::Goal::FIRE);
-  EXPECT_EQ(o.code, rclcpp_action::ResultCode::ABORTED);
-  EXPECT_NE(o.message.find("거절"), std::string::npos) << o.message;
+  EXPECT_EQ(o.code, rclcpp_action::ResultCode::SUCCEEDED) << o.message;
+  EXPECT_TRUE(wait_state("off", 2s)) << state();
 
-  // 3) 장전 → cocked, 다시 장전·장전+발사 거절, 발사 → ready
+  // 3) 장전 → cocked, 장전된 채 다시 장전도 받음, 발사 → off (쉼 = 펌웨어가 힘을 풂)
   o = run(Launch::Goal::COCK);
   EXPECT_EQ(o.code, rclcpp_action::ResultCode::SUCCEEDED) << o.message;
   EXPECT_TRUE(wait_state("cocked", 2s)) << state();
-  EXPECT_EQ(run(Launch::Goal::COCK).code, rclcpp_action::ResultCode::ABORTED);
-  EXPECT_EQ(run(Launch::Goal::SHOT).code, rclcpp_action::ResultCode::ABORTED);
+  EXPECT_EQ(run(Launch::Goal::COCK).code, rclcpp_action::ResultCode::SUCCEEDED);
   o = run(Launch::Goal::FIRE);
   EXPECT_EQ(o.code, rclcpp_action::ResultCode::SUCCEEDED) << o.message;
   EXPECT_LT(o.seconds, 2.0);
-  EXPECT_TRUE(wait_state("ready", 2s)) << state();
+  EXPECT_TRUE(wait_state("off", 2s)) << state();
 
   // 4) 끄기 → off
   std::string msg;
   EXPECT_TRUE(set_enabled(false, &msg)) << msg;
   EXPECT_TRUE(wait_state("off", 2s)) << state();
 
-  // 5) 장전+발사 도중 취소 → x, CANCELED, 고장(장전 여부 모름) → 끄기로 풀림
+  // 5) 장전+발사 도중 취소 → x, CANCELED, 고장(장전 여부 모름) 표시 → 잠그지 않아 다음 장전+발사를 받음
   o = run(Launch::Goal::SHOT, 600ms);
   EXPECT_EQ(o.code, rclcpp_action::ResultCode::CANCELED) << o.message;
   EXPECT_LT(o.seconds, 2.0);
   EXPECT_TRUE(wait_state("fault", 2s)) << state();
-  EXPECT_EQ(run(Launch::Goal::SHOT).code, rclcpp_action::ResultCode::ABORTED);   // 고장이면 거절
+  EXPECT_EQ(run(Launch::Goal::SHOT).code, rclcpp_action::ResultCode::SUCCEEDED);   // 고장이어도 받음
   EXPECT_TRUE(set_enabled(false, &msg)) << msg;
   EXPECT_TRUE(wait_state("off", 2s)) << state();
 
@@ -257,11 +258,16 @@ TEST_F(BridgeHostSim, ShotCockFireRefusalsAndCancelAgainstRealFirmware) {
   EXPECT_GT(lever_diag_.load(), 0);
   EXPECT_TRUE(node_->get_publishers_info_by_topic("/launcher/joint_states").empty());
 
-  // 펌웨어가 레버 서보(GPIO 4)만 켜고, 장전(30° → 833 µs)·발사(125° → 1889 µs) 자리로 명령했다. 각도 서보(GPIO 5)는 켜지 않음
+  // 펌웨어가 레버 서보(GPIO 4)만 켜고, 장전·발사 자리(config.h 각, 500~2500 us = 0~180°)로 명령했다. 각도 서보(GPIO 5)는 켜지 않음
   const auto us = lever_pwm_us();
   ASSERT_FALSE(us.empty());
-  EXPECT_LT(*std::min_element(us.begin(), us.end()), 900);
-  EXPECT_GT(*std::max_element(us.begin(), us.end()), 1850);
+  // 펌웨어는 20 ms 걸음을 float 로 더해 가서 끝 펄스가 1 us 어긋날 수 있음 → ±2 us
+  const auto reached = [&us](float deg) {
+    const int want = 500 + static_cast<int>(2000.0f * deg / kLeverTravelDeg + 0.5f);
+    return std::any_of(us.begin(), us.end(), [want](int u) { return std::abs(u - want) <= 2; });
+  };
+  EXPECT_TRUE(reached(kLeverCock)) << "장전 " << kLeverCock << "° 펄스 없음";
+  EXPECT_TRUE(reached(kLeverFire)) << "발사 " << kLeverFire << "° 펄스 없음";
   const auto log = pwm_log();
   EXPECT_NE(log.find(" attach 4 "), std::string::npos);
   EXPECT_EQ(log.find(" attach 5 "), std::string::npos);

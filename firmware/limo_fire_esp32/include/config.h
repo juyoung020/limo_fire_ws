@@ -55,13 +55,17 @@ constexpr uint8_t kServoHoldPin[kNumServoHold] = {4, 5};
 #endif
 constexpr int kLeverPin = 4;
 // 레버 서보 각(도, 500~2500 us = 0~180°). 쉼 = 레버가 핀 앞에서 비킨 자리, 장전 = 핀이 걸쇠 뒤로, 발사 = 손가락이 걸쇠 꼬리를 누르는 자리.
-// 2026-11-26 사용자 지정: 쉼 95° · 장전 27°(쉼에서 −68°) · 발사 93°(쉼에서 −2°). 이전 값: 쉼 55° · 장전 30° · 발사 93°.
-// 그 앞 값: 2026-11-25 장전 125° · 발사 25°, 2026-11-16 쉼 100° · 장전 30° · 발사 125°. 설계값 장전 +67° · 발사 −24° (hardware/modeling/탁구공발사대/v5/설계_v5.md)
-constexpr float kLeverRest = 95.0f, kLeverCock = 27.0f, kLeverFire = 93.0f, kLeverTravelDeg = 180.0f;
+// 2026-12-10 사용자 지정(발사대 모델·MG996R 로 바꾼 뒤 뷰어로 찾음): 쉼 100° · 장전 170° · 발사 70°. 장전·발사 뒤 쉼 각에서 서보 힘을 푼다(launcher.h).
+//   장전 순서(사용자 방법): 170° → 0.5 s 머묾 → 80° 를 한 번에 → 3 s 뒤 100° 를 한 번에(레버가 80° 로 가는 도중에 바꿈) = 쉼 → 힘 빼기.
+//   100° 를 바로 보내면 레버가 안 돌아오고, 80° 까지 가면 발사됨 — 각은 실물에서 찾은 명령 값이다.
+// 이전 값: 2026-11-26 쉼 95° · 장전 27° · 발사 93°, 그 앞 쉼 55° · 장전 30° · 발사 93°. 그 앞 값: 2026-11-25 장전 125° · 발사 25°, 2026-11-16 쉼 100° · 장전 30° · 발사 125°. 설계값 장전 +67° · 발사 −24° (hardware/modeling/탁구공발사대/v5/설계_v5.md)
+constexpr float kLeverRest = 100.0f, kLeverCock = 170.0f, kLeverFire = 70.0f, kLeverTravelDeg = 180.0f;
+constexpr float kLeverCockDrive = 80.0f;  // 장전 뒤 쉼으로 오기 전에 한 번에 주는 각
 // 속도: 장전 쪽은 서보 최대에 가깝게, 복귀는 200°/s 이하(빠르면 공이 차여 굴러 나감 — 설계_v5.md 시뮬)
 constexpr float kLeverCockDegPerS = 300.0f, kLeverReturnDegPerS = 150.0f, kLeverManualDegPerS = 60.0f;
-// 장전 끝에서 버팀 1.0 s(설계_v5.md) · 복귀 뒤 공이 자리 잡는 0.3 s · 발사 끝에서 0.2 s
-constexpr uint32_t kCockHoldMs = 1000, kCockSettleMs = 300, kFireHoldMs = 200;
+// 장전 뒤 80° 를 보내고 100° 로 바꿀 때까지 3 s (2026-12-10 사용자) · 쉼 뒤 공이 자리 잡는 0.3 s · 발사 끝에서 0.2 s
+// 장전 끝(170°)에서 0.5 s 머묾: 80° 를 한 번에 보내면 서보가 170° 에 닿기 전에 돌아섬(2026-12-10 실물 — 장전 안 됨)
+constexpr uint32_t kCockHoldMs = 500, kCockDriveMs = 3000, kCockSettleMs = 300, kFireHoldMs = 200;
 
 // USB 시리얼 속도. 열화상 줄(약 3 KB × 4 Hz)이 있어 115200 으로는 모자라다(약 11 KB/s) — 브리지 esp32_bridge.yaml baud 와 같아야 한다
 constexpr uint32_t kBaud = 921600;

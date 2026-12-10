@@ -16,7 +16,7 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 | 토픽 | `/thermal/max` | `sensor_msgs/Temperature` (그 프레임 화소 최고 °C, `variance` 0 = 모름) | 센서 | `thermal_link` |
 | 토픽 | `/radar/targets` | `geometry_msgs/PoseArray` (있는 표적만, 최대 3, 위치 m, 약 10 Hz) | 센서 | `radar_link` (URDF, 자리 잠정) |
 | 토픽 | `/radar/velocities` | `std_msgs/Float32MultiArray` (`/radar/targets` 와 같은 차례, m/s, LD2450 원본 부호) | 센서 | — |
-| 액션 | `/launcher/launch` | `limo_fire_msgs/action/Launch` — 목표 `mode` `COCK`·`FIRE`·`SHOT`, 피드백 `phase` (`enabling`·`cocking`·`firing`), 결과 `success`·`message`·`cocked` | 기본 | 장전·발사·장전+발사 (≈ 2.0 · 0.45 · 2.4 s, 펌웨어 응답 기준). **취소 = 펌웨어 `x`** |
+| 액션 | `/launcher/launch` | `limo_fire_msgs/action/Launch` — 목표 `mode` `COCK`·`FIRE`·`SHOT`, 피드백 `phase` (`enabling`·`cocking`·`firing`), 결과 `success`·`message`·`cocked` | 기본 | 장전·발사·장전+발사 (≈ 4.0 · 0.46 · 4.5 s, 펌웨어 응답 기준). **취소 = 펌웨어 `x`** |
 | 서비스 | `/launcher/enable` | `std_srvs/SetBool` | 기본 | `true` 레버 PWM 켜기(쉼 자리로) · `false` 끄기(늘 받음, 고장 풀기). 펌웨어 응답(`LA,on`·`LA,off`)을 받은 뒤 답한다 |
 | 토픽 | `/launcher/state` | `std_msgs/String` | TRANSIENT_LOCAL | `disconnected`(포트 없음·펌웨어 응답 아직) · `off` · `ready`(레버 켜짐) · `busy` · `cocked` · `fault` |
 | 토픽 | `/launcher/status` | `std_msgs/String` | TRANSIENT_LOCAL | 한글 한 줄: 마지막 결과·거절·고장 까닭 |
@@ -27,11 +27,12 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 
 발사대 상태 기계(`include/limo_fire_esp32_bridge/launcher_logic.hpp`, 예전 Python `pitch_serial_bridge` 의 안전 규칙):
 - `launcher.firing_enabled` 기본 `true`(2026-11-20 사용자 결정, `robot.launch.xml launcher_firing` 도 기본 true). `false` 면 켜기·장전·발사를 받지 않는다(끄기는 받음).
-- 장전된 채 `COCK`·`SHOT` 거절, 장전 응답 없이 `FIRE` 거절, 다른 동작 중이면 거절 — 거절은 목표를 받은 뒤 `abort` 하고 `message` 에 까닭(`거절: …`).
+- 장전 여부로는 거절하지 않는다(장전된 채 `COCK`, 장전 없이 `FIRE` 도 보냄, 2026-12-10). 다른 동작 중이면 거절 — 거절은 목표를 받은 뒤 `abort` 하고 `message` 에 까닭(`거절: …`).
 - 레버가 꺼져 있으면 동작 전에 `e` → `LA,on` 을 받고 동작 명령을 보낸다.
 - 응답 기한(`ack_timeout_s` 3 s, 동작 `action_timeout_s` 8 s)을 넘기면 `fault` — `x` 로 멈추게만 하고 **다시 시도하지 않는다**.
 - 레버가 켜져 있거나 동작 중일 때 `LA,boot`(펌웨어 재시작)·포트 끊김·막힘/오류 응답·순서 틀린 응답 → `fault`. 꺼진 채 쉴 때의 `LA,boot`(포트를 열면 칩이 다시 켜짐)는 알리기만.
-- 취소 → `x` → `LA,off` → 목표 `canceled`, 장전 여부를 모르므로 `fault`. `fault` 는 사람이 확인하고 `/launcher/enable false` 로 푼다. 고장이 나면 장전 기억도 버린다.
+- 취소 → `x` → `LA,off` → 목표 `canceled`, 장전 여부를 모르므로 `fault`. 고장이 나면 장전 기억도 버린다. `fault` 는 알리기만 하고 잠그지 않는다 — 다음 켜기·동작 요청을 받으면 풀린다(2026-12-10, 시험 편의).
+- 장전·발사·한 발이 끝나면 펌웨어가 쉼 각에서 서보 힘을 푼다(쉼 = 힘 풂). 그래서 끝난 뒤 상태는 `off`, 다음 동작 때 다시 켠다.
 - 펌웨어를 아직 모르면(포트를 연 직후) 1 s 마다 `?` 로 묻는다. 열화상 줄(≈ 3 KB)과 발사대 응답이 섞여도 줄 단위로 나눠 읽는다.
 
 선택한 것과 남긴 것:
@@ -109,7 +110,7 @@ ros2 service call /launcher/enable std_srvs/srv/SetBool '{data: false}'
 ```
 
 - `test_launcher_logic`: 상태 기계를 시간을 넣어 가며(켜기 먼저·거절·기한·재시작·취소·순서 틀림·끊김·쓰기 실패).
-- `test_bridge_host_sim`: 실행 파일 `esp32_bridge` ↔ 펌웨어 원본 호스트 시뮬. SHOT(레버 꺼진 채 → 켜고 장전·발사, 2~6 s), 장전 없이 FIRE 거절, COCK → `cocked` → 다시 COCK·SHOT 거절 → FIRE, 끄기, SHOT 도중 취소 → `canceled`·`fault` → 끄기로 풀림, 같은 포트로 초음파 줄 계속, 레버 관절·진단 나옴, 레버 PWM 장전(< 900 µs)·발사(> 1850 µs), 각도 서보 핀은 켜지지 않음.
+- `test_bridge_host_sim`: 실행 파일 `esp32_bridge` ↔ 펌웨어 원본 호스트 시뮬. SHOT(레버 꺼진 채 → 켜고 장전·발사, 2~7 s), 장전 없이 FIRE 받음, COCK → `cocked` → 다시 COCK 받음 → FIRE, 끄기, SHOT 도중 취소 → `canceled`·`fault` → 다음 SHOT 받음, 같은 포트로 초음파 줄 계속, 진단의 레버 각 나옴(레버 관절 토픽 없음), 레버 PWM 이 펌웨어 config.h 의 장전·발사 각 펄스까지 감, 각도 서보 핀은 켜지지 않음.
 
 ## 확인한 것 (2026-11-20, 발사대, 펌웨어 호스트 시뮬)
 

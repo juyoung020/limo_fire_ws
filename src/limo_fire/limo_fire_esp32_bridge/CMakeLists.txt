@@ -45,7 +45,7 @@ if(BUILD_TESTING)
   ament_add_gtest(test_bridge_host_sim test/test_bridge_host_sim.cpp TIMEOUT 120)
   target_compile_definitions(test_bridge_host_sim PRIVATE ESP32_BRIDGE_EXE="$<TARGET_FILE:esp32_bridge>")
   add_dependencies(test_bridge_host_sim esp32_bridge)
-  target_include_directories(test_bridge_host_sim PRIVATE include)
+  target_include_directories(test_bridge_host_sim PRIVATE include ${CMAKE_CURRENT_SOURCE_DIR}/../../../firmware/limo_fire_esp32/include)
   ament_target_dependencies(test_bridge_host_sim rclcpp rclcpp_action std_msgs std_srvs sensor_msgs limo_fire_msgs diagnostic_msgs)
 endif()
 

@@ -77,28 +77,42 @@ TEST(LauncherLogic, ShotEnablesLeverFirstThenCocksAndFires) {
   EXPECT_EQ(r.goals[0].first, GoalEnd::kSucceeded);
   EXPECT_EQ(r.feedback, (std::vector<std::string>{"enabling", "cocking", "firing"}));
   EXPECT_FALSE(r.logic.cocked());
-  EXPECT_EQ(r.logic.state(), LauncherState::kReady);
+  EXPECT_EQ(r.logic.state(), LauncherState::kOff);   // 쉼 = 펌웨어가 힘을 풂
+  EXPECT_FALSE(r.logic.lever_on());
   EXPECT_EQ(r.last(), "?");   // 끝난 뒤 레버 각을 다시 물음
 }
 
-TEST(LauncherLogic, CockThenFireAndCockRefusals) {
+TEST(LauncherLogic, CockThenFireWithoutCockedRefusals) {
   Rig r;
   r.connect();
-  EXPECT_NE(r.logic.start_goal(LaunchMode::kFire, 1.0), "");   // 장전 전 발사 거절
   EXPECT_EQ(r.logic.start_goal(LaunchMode::kCock, 1.0), "");
   r.logic.reply(R(LauncherReply::kOn), 1.0);
   EXPECT_EQ(r.last(), "c");
   r.logic.reply(R(LauncherReply::kCocked), 3.0);
   EXPECT_TRUE(r.logic.cocked());
   EXPECT_EQ(r.logic.state(), LauncherState::kCocked);
-  EXPECT_NE(r.logic.start_goal(LaunchMode::kCock, 3.1), "");   // 두 번 장전 거절
-  EXPECT_NE(r.logic.start_goal(LaunchMode::kShot, 3.1), "");
+  EXPECT_FALSE(r.logic.lever_on());   // 장전 끝에서 힘을 풂 → 다음 동작은 다시 켜고
   r.sent.clear();
   EXPECT_EQ(r.logic.start_goal(LaunchMode::kFire, 3.2), "");
-  EXPECT_EQ(r.sent, (std::vector<std::string>{"f"}));          // 레버가 켜져 있으면 바로
+  EXPECT_EQ(r.sent, (std::vector<std::string>{"e"}));
+  r.logic.reply(R(LauncherReply::kOn), 3.21);
+  EXPECT_EQ(r.last(), "f");
   r.logic.reply(R(LauncherReply::kFired), 3.7);
   EXPECT_FALSE(r.logic.cocked());
   EXPECT_EQ(r.goals.back().first, GoalEnd::kSucceeded);
+  // 장전 여부로는 거절하지 않음: 장전 없이 발사, 장전된 채 다시 장전
+  EXPECT_EQ(r.logic.start_goal(LaunchMode::kFire, 4.0), "");
+  r.logic.reply(R(LauncherReply::kOn), 4.01);
+  r.logic.reply(R(LauncherReply::kFired), 4.5);
+  EXPECT_EQ(r.goals.back().first, GoalEnd::kSucceeded);
+  EXPECT_EQ(r.logic.start_goal(LaunchMode::kCock, 5.0), "");
+  r.logic.reply(R(LauncherReply::kOn), 5.01);
+  r.logic.reply(R(LauncherReply::kCocked), 7.0);
+  EXPECT_EQ(r.logic.start_goal(LaunchMode::kCock, 7.1), "");
+  r.logic.reply(R(LauncherReply::kOn), 7.11);
+  r.logic.reply(R(LauncherReply::kCocked), 9.0);
+  EXPECT_EQ(r.goals.back().first, GoalEnd::kSucceeded);
+  EXPECT_TRUE(r.logic.cocked());
 }
 
 TEST(LauncherLogic, FiringDisabledRefusesMotionButAllowsOff) {
@@ -129,8 +143,9 @@ TEST(LauncherLogic, ReplyDeadlineFaultsStopsAndDoesNotRetry) {
   r.sent.clear();
   r.logic.tick(20.0);
   for (const auto& s : r.sent) EXPECT_NE(s, "s");
-  EXPECT_NE(r.logic.start_goal(LaunchMode::kShot, 20.0), "");   // 고장이면 거절
-  // 사람이 끄기로 푼다
+  EXPECT_EQ(r.logic.start_goal(LaunchMode::kShot, 20.0), "");   // 고장이어도 잠그지 않고 받음
+  EXPECT_NE(r.logic.state(), LauncherState::kFault);
+  // 끄기도 그대로 됨
   EXPECT_EQ(r.logic.set_enabled(false, 21.0), "");
   r.logic.reply(R(LauncherReply::kOff), 21.01);
   EXPECT_EQ(r.logic.state(), LauncherState::kOff);

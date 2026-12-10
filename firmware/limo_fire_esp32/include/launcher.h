@@ -70,6 +70,7 @@ class Launcher {
       }
       Step& s = steps_[head_];
       if (s.kind == Step::kSay) { hw_.say(s.text); pop(); continue; }
+      if (s.kind == Step::kRelease) { if (on_) hw_.detach_low(kLeverPin); on_ = false; pop(); continue; }
       if (s.kind == Step::kWait) {
         if (!s.started) { s.started = true; s.t0 = now; }
         if (static_cast<int32_t>(now - s.t0) < static_cast<int32_t>(s.ms)) return;
@@ -89,9 +90,9 @@ class Launcher {
   }
 
  private:
-  static constexpr int kLineMax = 16, kQueueMax = 4, kStepsMax = 12;
+  static constexpr int kLineMax = 16, kQueueMax = 4, kStepsMax = 16;
   struct Step {
-    enum Kind : uint8_t { kMove, kWait, kSay } kind;
+    enum Kind : uint8_t { kMove, kWait, kSay, kRelease } kind;
     float target, deg_per_s;
     uint32_t ms;
     const char* text;
@@ -119,7 +120,7 @@ class Launcher {
   }
 
   void push(Step s) {
-    if (head_ + n_ >= kStepsMax) return;   // 명령 하나가 넣는 걸음은 9 개 이하(s) — 넘칠 일 없음(시험이 확인)
+    if (head_ + n_ >= kStepsMax) return;   // 명령 하나가 넣는 걸음은 12 개 이하(s) — 넘칠 일 없음(시험이 확인)
     s.started = false;
     steps_[head_ + n_++] = s;
   }
@@ -130,12 +131,17 @@ class Launcher {
   void move(float target, float deg_per_s) { push({Step::kMove, target, deg_per_s, 0, nullptr, false, 0}); }
   void wait(uint32_t ms) { push({Step::kWait, 0, 0, ms, nullptr, false, 0}); }
   void say(const char* t) { push({Step::kSay, 0, 0, 0, t, false, 0}); }
+  void jump(float target) { move(target, 1e6f); }   // 나눠 걷지 않고 한 번에(한 걸음)
+  void release() { push({Step::kRelease, 0, 0, 0, nullptr, false, 0}); }
 
-  // 장전: 장전 각까지 빠르게 → 끝에서 버팀(걸쇠가 내려앉을 시간) → 쉼 자리로 천천히 → 공 자리 잡기
+  // 장전: 장전 각까지 빠르게 → 80° 를 한 번에 → 기다림 → 쉼 자리를 한 번에 → 공 자리 잡기
+  // (2026-12-10 사용자 방법: 170° → 80° 한 번에 → 3 s 뒤 100° 한 번에 = 쉼 — config.h)
   void cock_steps() {
     move(kLeverCock, kLeverCockDegPerS);
     wait(kCockHoldMs);
-    move(kLeverRest, kLeverReturnDegPerS);
+    jump(kLeverCockDrive);
+    wait(kCockDriveMs);
+    jump(kLeverRest);
     wait(kCockSettleMs);
     say("LA,cocked");
   }
@@ -169,6 +175,8 @@ class Launcher {
         if (!on_) { hw_.say("LA,blocked,off"); break; }
         if (cmd[0] == 'c' || cmd[0] == 's') cock_steps();
         if (cmd[0] == 'f' || cmd[0] == 's') fire_steps();
+        // 쉼 = 쉼 각으로 돌아온 뒤 서보 힘 풀기(2026-12-10 사용자 결정). 다음 동작은 다리가 e 로 다시 켬(마지막 각 = 쉼 각)
+        if (cmd[0] != 'h') release();
         if (cmd[0] == 'h') { move(kLeverRest, kLeverReturnDegPerS); say("LA,home"); }
         break;
       case 'l':

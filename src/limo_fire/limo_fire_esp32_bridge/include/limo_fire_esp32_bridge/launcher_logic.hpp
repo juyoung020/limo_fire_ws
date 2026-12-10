@@ -3,11 +3,12 @@
 //
 // 지키는 것 (예전 Python 다리 pitch_serial_bridge 의 안전 규칙을 이어받음)
 //   - firing_enabled=false 면 켜기·장전·발사를 받지 않는다(끄기는 늘 받음).
-//   - 이미 장전됐으면 장전·장전+발사를 거절, 장전 안 됐으면 발사를 거절.
+//   - 장전 여부로는 거절하지 않는다(2026-12-10 사용자 결정): 장전된 채 장전, 장전 응답 없이 발사도 보낸다. cocked 는 상태 표시용.
 //   - 레버가 꺼져 있으면 동작 전에 e 로 켜고 LA,on 을 받은 뒤 동작 명령을 보낸다.
+//   - 펌웨어는 장전·발사·한 발을 끝내면 쉼 각에서 서보 힘을 푼다(쉼 = 힘 풂, 2026-12-10). 그래서 동작이 끝나면 레버 꺼짐으로 안다.
 //   - 응답 기한(켜기 ack_timeout_s, 동작 action_timeout_s)을 넘기면 고장 — x 로 끄고 다시 시도하지 않는다.
 //   - 동작 중 펌웨어 재시작(LA,boot)·막힘·오류·순서 틀린 응답·연결 끊김 → 고장.
-//   - 고장은 사람이 끄기(set_enabled false → x → LA,off)를 해야 풀린다. 그 전엔 켜기·동작을 받지 않는다.
+//   - 고장은 상태·까닭으로 알리기만 하고 잠그지 않는다: 다음 켜기·동작 요청을 받으면 풀린다(2026-12-10 사용자 결정 — 시험이 번거로움).
 //   - 동작 취소 = x (펌웨어가 움직이던 것도 바로 멈추고 쌓인 명령을 버림). 장전 여부를 모르므로 고장으로 둔다.
 // 응답은 펌웨어가 명령을 끝냈다는 뜻이지 레버·공의 실제 움직임을 잰 것이 아니다.
 #pragma once
@@ -110,8 +111,6 @@ class LauncherLogic {
 
   std::string start_goal(LaunchMode mode, double now) {
     if (const auto r = refuse_common(); !r.empty()) return r;
-    if (mode == LaunchMode::kFire && !cocked_) return "장전 응답을 받은 적이 없음 — 먼저 장전";
-    if (mode != LaunchMode::kFire && cocked_) return "이미 장전됨 — 발사하거나 확인한 뒤 다시 장전";
     mode_ = mode;
     expect_.clear();
     if (mode != LaunchMode::kFire) expect_.push_back(LauncherReply::kCocked);
@@ -155,7 +154,6 @@ class LauncherLogic {
     if (r.kind == LauncherReply::kState) {
       if (cb_.lever) cb_.lever(r.lever_deg);
       if (op_ == Op::kNone) {
-        if (lever_on_ && !r.on) { fail("펌웨어 상태는 레버 꺼짐인데 다리는 켜짐으로 알고 있었음"); return; }
         lever_on_ = r.on;
       }
       if (first) note(std::string("펌웨어 확인 — 레버 ") + (r.on ? "켜짐" : "꺼짐"));
@@ -221,6 +219,7 @@ class LauncherLogic {
     if (r.kind == LauncherReply::kFired) cocked_ = false;
     if (!expect_.empty()) { phase("firing"); return; }
     op_ = Op::kNone;
+    lever_on_ = false;   // 펌웨어가 끝에서 힘을 풂(launcher.h release)
     const char* what = mode_ == LaunchMode::kCock ? "장전" : mode_ == LaunchMode::kFire ? "발사" : "장전+발사";
     end_goal(GoalEnd::kSucceeded, std::string(what) + " 끝 (펌웨어 응답, 실제 움직임은 재지 않음)");
     query(now);
@@ -258,7 +257,6 @@ class LauncherLogic {
     if (!cfg_.firing_enabled) return "launcher.firing_enabled=false — 설정에서 켜야 함";
     if (!link_) return "ESP32 포트가 열려 있지 않음";
     if (!identified_) return "펌웨어 발사대 응답을 아직 받지 못함";
-    if (!fault_.empty()) return "고장 상태(" + fault_ + ") — 확인 뒤 끄기(set_enabled false)로 풀기";
     if (op_ != Op::kNone) return "다른 발사대 명령이 진행 중";
     return "";
   }
@@ -266,6 +264,7 @@ class LauncherLogic {
   void start_op(Op op, double now) {
     op_ = op;
     op_at_ = now;
+    fault_.clear();   // 고장은 잠그지 않음 — 새 요청이 오면 풂
     if (op != Op::kGoal) enabling_ = false;
     changed();
   }
