@@ -19,18 +19,23 @@
 
 <br><br>
 
-<b>프론티어 탐사</b> — 처음 보는 공간을 1분 안에 지도로 (판단 14 ms, 실물 · 2.5 배속)<br>
-<img src="docs/assets/cover_explore.gif" width="760" alt="LIMO Pro 가 미로를 스스로 돌며 프론티어를 골라 지도를 만드는 실물 화면과 통합 뷰어">
+<b>프론티어 탐사</b> — 처음 보는 공간을 스스로 돌며 지도로 만든다 (판단 14 ms, 실물 · 5 배속)<br>
+<img src="docs/assets/cover_explore.gif" width="860" alt="LIMO Pro 가 미로를 스스로 돌며 프론티어를 골라 지도를 만드는 실물 화면과 통합 뷰어">
 
 <br><br>
 
-<b>발사 모드</b> — 불 앞 1.2 m 에 서서 차체를 돌려 조준하고 탁구공으로 맞힌다 (축 오차 1 cm 안, 4 배 슬로모션)<br>
-<img src="docs/assets/cover_launch.gif" width="760" alt="LIMO Pro 가 과녁 앞에 정렬해 탁구공을 쏴 과녁을 넘어뜨리는 실물 화면">
+<b>물체 지도</b> — 돌며 찾은 불 · 사람 · 소화기 · 문을 지도에 위치로 남기고, 누르면 그 자리로 간다 (실물 · 4 배속)<br>
+<img src="docs/assets/cover_patrol.gif" width="860" alt="LIMO Pro 가 순찰하는 실물 화면과, 찾은 사람 · 소화기 · 문이 지도와 목록에 쌓이는 통합 뷰어">
 
 <br><br>
 
-<b>연기 모드</b> — 라이다 · 카메라를 가리고 바퀴 · IMU · 초음파만으로 20.4 m (평균 오차 0.10 m)<br>
-<img src="docs/assets/cover_smoke.gif" width="760" alt="천으로 센서를 가린 LIMO Pro 가 초음파와 바퀴 · IMU 로 위치를 추정하며 달리는 실물 화면과 통합 뷰어">
+<b>발사 모드</b> — 불 앞 1.2 m 에 서서 차체를 돌려 조준하고 탁구공으로 맞힌다 (축 오차 1 cm 안, 실물 · 1.5 배속)<br>
+<img src="docs/assets/cover_launch.gif" width="700" alt="LIMO Pro 가 과녁 앞에 정렬해 탁구공을 쏴 과녁을 넘어뜨리는 실물 화면">
+
+<br><br>
+
+<b>연기 모드</b> — 라이다 · 카메라를 가리고, 저장 지도 위에서 바퀴 · IMU · 초음파로 위치를 잡으며 20.4 m (평균 오차 0.10 m, 실물 · 약 7 배속)<br>
+<img src="docs/assets/cover_smoke.gif" width="860" alt="천으로 센서를 가린 LIMO Pro 가 초음파와 바퀴 · IMU 로 위치를 추정하며 달리는 실물 화면과 통합 뷰어">
 
 <br><br>
 
