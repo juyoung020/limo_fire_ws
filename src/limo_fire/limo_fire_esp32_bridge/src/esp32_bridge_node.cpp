@@ -2,7 +2,7 @@
 //   센서: 초음파 HC-SR04 × 2 → sensor_msgs/Range, 열화상 → sensor_msgs/Image(32FC1 °C) + sensor_msgs/Temperature(최고 온도),
 //         레이더 → geometry_msgs/PoseArray + 속도 Float32MultiArray. 토픽·프레임은 시뮬(Webots LimoFire)과 같다.
 //   발사대: 액션 /launcher/launch (limo_fire_msgs/action/Launch: 장전·발사·장전+발사, 취소 = x), 서비스 /launcher/enable (std_srvs/SetBool),
-//         상태 /launcher/state(짧은 영문, TRANSIENT_LOCAL) · /launcher/status(한글 한 줄, TRANSIENT_LOCAL), 레버 /launcher/joint_states.
+//         상태 /launcher/state(짧은 영문, TRANSIENT_LOCAL) · /launcher/status(한글 한 줄, TRANSIENT_LOCAL). 레버 명령 각은 /diagnostics 에만.
 //   초음파 보정(sonar_calib.hpp): 온도 음속 · 센서마다 scale·offset_m · 가운데값 필터 — 돌리는 중에 ros2 param set 으로 바꿀 수 있다.
 //   건강: /diagnostics (diagnostic_updater) — 포트·살아 있음·줄 종류별 빈도·깨진 줄·펌웨어 재시작·발사대 고장.
 // 시각(header.stamp)은 다리가 줄을 받은 시각이다(ESP32 ms 시계는 호스트와 달라 쓰지 않는다 — USB 지연 수 ms).
@@ -31,7 +31,6 @@
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
 #include "sensor_msgs/msg/image.hpp"
-#include "sensor_msgs/msg/joint_state.hpp"
 #include "sensor_msgs/msg/range.hpp"
 #include "sensor_msgs/msg/temperature.hpp"
 #include "std_msgs/msg/float32_multi_array.hpp"
@@ -75,11 +74,10 @@ class Esp32Bridge : public rclcpp::Node {
     lc.ack_timeout_s = declare_parameter<double>("launcher.ack_timeout_s", 3.0);
     lc.action_timeout_s = declare_parameter<double>("launcher.action_timeout_s", 8.0);
     lc.query_period_s = declare_parameter<double>("launcher.query_period_s", 1.0);
-    lever_joint_ = declare_parameter<std::string>("launcher.lever_joint", "launcher_lever_joint");
     if (names_.empty() || fov_ <= 0.0 || min_ < 0.0 || max_ <= min_ || hb_timeout_ <= 0.0 || no_echo_warn_ <= 0.0)
       throw std::invalid_argument("esp32_bridge: ultrasonic.names·field_of_view·min/max_range·no_echo_warn_s·heartbeat_timeout 확인");
-    if (lc.ack_timeout_s <= 0.0 || lc.action_timeout_s <= 0.0 || lc.query_period_s <= 0.0 || lever_joint_.empty())
-      throw std::invalid_argument("esp32_bridge: launcher.ack_timeout_s·action_timeout_s·query_period_s·lever_joint 확인");
+    if (lc.ack_timeout_s <= 0.0 || lc.action_timeout_s <= 0.0 || lc.query_period_s <= 0.0)
+      throw std::invalid_argument("esp32_bridge: launcher.ack_timeout_s·action_timeout_s·query_period_s 확인");
     if (speed_of(baud_) == B0) throw std::invalid_argument("esp32_bridge: 지원하지 않는 baud " + std::to_string(baud_));
 
     for (const auto& n : names_) {
@@ -103,13 +101,12 @@ class Esp32Bridge : public rclcpp::Node {
     cb.feedback = [this](const std::string& p) { goal_feedback(p); };
     cb.goal_done = [this](GoalEnd e, const std::string& m) { goal_done(e, m); };
     cb.changed = [this] { publish_state(); };
-    cb.lever = [this](double deg) { publish_lever(deg); };
+    cb.lever = [this](double deg) { lever_deg_ = deg; };   // 서보 명령 각(펌웨어 기록, 잰 각 아님) — /diagnostics 에만 싣는다
     logic_ = std::make_unique<LauncherLogic>(lc, std::move(cb));
     if (launcher_on_) {
       const auto latched = rclcpp::QoS(10).transient_local().reliable();   // 늦게 붙은 쪽은 마지막 것이 지금 상태
       state_pub_ = create_publisher<std_msgs::msg::String>("/launcher/state", latched);
       status_pub_ = create_publisher<std_msgs::msg::String>("/launcher/status", latched);
-      joint_pub_ = create_publisher<sensor_msgs::msg::JointState>("/launcher/joint_states", 10);
       enable_srv_ = create_service<SetBool>(
           "/launcher/enable",
           [this](std::shared_ptr<rmw_request_id_t> h, std::shared_ptr<SetBool::Request> req) { on_enable(h, req); });
@@ -495,15 +492,6 @@ class Esp32Bridge : public rclcpp::Node {
     last_status_ = text;
     RCLCPP_INFO(get_logger(), "발사대: %s [%s]", text.c_str(), last_state_.c_str());
   }
-  void publish_lever(double deg) {
-    lever_deg_ = deg;
-    if (!joint_pub_) return;
-    sensor_msgs::msg::JointState j;   // 서보 명령 각(펌웨어 기록) — 잰 각이 아니다. URDF 에 이 관절은 없다(README)
-    j.header.stamp = now();
-    j.name = {lever_joint_};
-    j.position = {deg * M_PI / 180.0};
-    joint_pub_->publish(j);
-  }
 
   // ---------------- 진단 (/diagnostics, 1 Hz)
   void diag_link(diagnostic_updater::DiagnosticStatusWrapper& st) {
@@ -580,7 +568,7 @@ class Esp32Bridge : public rclcpp::Node {
   rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
   std::vector<double> sonar_seen_, sonar_echo_;   // 초음파마다 마지막 줄·마지막 메아리 시각 (mono, 0 = 아직 없음)
   std::vector<std::string> names_, frames_;
-  std::string thermal_frame_, radar_frame_, lever_joint_;
+  std::string thermal_frame_, radar_frame_;
   bool launcher_on_ = true;
   diagnostic_updater::Updater diag_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr thermal_pub_;
@@ -589,7 +577,6 @@ class Esp32Bridge : public rclcpp::Node {
   rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr radar_vel_pub_;
   std::vector<rclcpp::Publisher<sensor_msgs::msg::Range>::SharedPtr> pubs_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_, status_pub_;
-  rclcpp::Publisher<sensor_msgs::msg::JointState>::SharedPtr joint_pub_;
   rclcpp::Service<SetBool>::SharedPtr enable_srv_;
   rclcpp_action::Server<Launch>::SharedPtr action_;
   std::shared_ptr<GoalHandle> goal_;

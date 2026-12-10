@@ -119,7 +119,6 @@ approach_aim: /global_costmap/costmap 로 설 자리 검사 → /compute_path_to
 | `/global_costmap/costmap` | OccupancyGrid | Nav2 → approach_aim | 설 자리 · 공 길 검사 |
 | `/launcher/launch` | limo_fire_msgs/action/Launch (액션) | approach_aim → esp32_bridge | 장전 + 발사 한 번 |
 | `/launcher/state` · `status` | std_msgs/String | esp32_bridge → approach_aim · 뷰어 | 레버 상태 |
-| `/launcher/joint_states` | JointState | esp32_bridge → joint_state_publisher | 레버 각 (모델 그림) |
 
 서비스: `/launcher/approach_aim/start` · `cancel` (Trigger), `/launcher/enable` (SetBool).
 

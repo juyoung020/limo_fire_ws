@@ -36,5 +36,4 @@ esp32_bridge:
       firing_enabled: true       # 기본 켬(2026-11-20 사용자 결정). true 일 때만 레버 켜기·장전·발사를 받는다. 공이 날아갈 쪽이 빈 시험 공간에서만 launch 인자로 켠다
       ack_timeout_s: 3.0         # e·x 응답 기한 (펌웨어는 한 loop 안에 답함)
       action_timeout_s: 8.0      # 동작 명령 뒤 마지막 응답까지 (펌웨어 s ≈ 2.5 s: 장전 ≈ 0.23+1.0+0.47+0.3 s, 발사 ≈ 0.08+0.2+0.17 s — config.h 각·속도·버팀으로 셈)
-      query_period_s: 1.0        # 쉴 때·펌웨어를 아직 모를 때 상태 질의(?) 간격 → /launcher/joint_states
-      lever_joint: launcher_lever_joint   # /launcher/joint_states 이름 (URDF 에는 없는 관절 — 레버 서보 명령 각, rad)
+      query_period_s: 1.0        # 쉴 때·펌웨어를 아직 모를 때 상태 질의(?) 간격. 답에 실린 레버 명령 각은 /diagnostics (esp32_bridge: launcher) 에

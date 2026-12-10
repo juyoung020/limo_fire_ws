@@ -25,7 +25,6 @@
 #include "limo_fire_msgs/action/launch.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
-#include "sensor_msgs/msg/joint_state.hpp"
 #include "sensor_msgs/msg/range.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/set_bool.hpp"
@@ -91,14 +90,15 @@ class BridgeHostSim : public ::testing::Test {
         });
     range_sub_ = node_->create_subscription<sensor_msgs::msg::Range>(
         "/ultrasonic/front_left", rclcpp::SensorDataQoS(), [this](sensor_msgs::msg::Range::SharedPtr) { ++ranges_; });
-    joint_sub_ = node_->create_subscription<sensor_msgs::msg::JointState>(
-        "/launcher/joint_states", 10, [this](sensor_msgs::msg::JointState::SharedPtr m) {
-          if (m->name.size() == 1 && m->name[0] == "launcher_lever_joint") ++joints_;
-        });
     diag_sub_ = node_->create_subscription<diagnostic_msgs::msg::DiagnosticArray>(
         "/diagnostics", 10, [this](diagnostic_msgs::msg::DiagnosticArray::SharedPtr m) {
-          for (const auto& s : m->status)
-            if (s.name.find("launcher") != std::string::npos) ++diag_launcher_;
+          for (const auto& s : m->status) {
+            if (s.name.find("launcher") == std::string::npos) continue;
+            ++diag_launcher_;
+            // 레버 명령 각은 /diagnostics 에만 실린다 — 펌웨어 응답을 받았으면 nan 이 아니다
+            for (const auto& kv : s.values)
+              if (kv.key == "lever_command_deg" && kv.value.find("nan") == std::string::npos) ++lever_diag_;
+          }
         });
     action_ = rclcpp_action::create_client<Launch>(node_, "/launcher/launch");
     enable_ = node_->create_client<std_srvs::srv::SetBool>("/launcher/enable");
@@ -114,7 +114,6 @@ class BridgeHostSim : public ::testing::Test {
     enable_.reset();
     state_sub_.reset();
     range_sub_.reset();
-    joint_sub_.reset();
     diag_sub_.reset();
     node_.reset();
     if (rclcpp::ok()) rclcpp::shutdown();
@@ -197,7 +196,6 @@ class BridgeHostSim : public ::testing::Test {
   rclcpp::Node::SharedPtr node_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr state_sub_;
   rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr range_sub_;
-  rclcpp::Subscription<sensor_msgs::msg::JointState>::SharedPtr joint_sub_;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_sub_;
   rclcpp_action::Client<Launch>::SharedPtr action_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr enable_;
@@ -205,7 +203,7 @@ class BridgeHostSim : public ::testing::Test {
   std::thread spin_;
   std::mutex mu_;
   std::vector<std::string> states_;
-  std::atomic<int> ranges_{0}, joints_{0}, diag_launcher_{0};
+  std::atomic<int> ranges_{0}, lever_diag_{0}, diag_launcher_{0};
 };
 }  // namespace
 
@@ -252,11 +250,12 @@ TEST_F(BridgeHostSim, ShotCockFireRefusalsAndCancelAgainstRealFirmware) {
   EXPECT_TRUE(set_enabled(false, &msg)) << msg;
   EXPECT_TRUE(wait_state("off", 2s)) << state();
 
-  // 같은 포트에서 센서 줄도 계속 들어왔고, 레버 관절·진단도 나왔다
+  // 같은 포트에서 센서 줄도 계속 들어왔고, 진단(레버 명령 각 포함)도 나왔다. 레버 관절 토픽은 없앴다
   std::this_thread::sleep_for(1500ms);
   EXPECT_GT(ranges_.load(), 10);
-  EXPECT_GT(joints_.load(), 0);
   EXPECT_GT(diag_launcher_.load(), 0);
+  EXPECT_GT(lever_diag_.load(), 0);
+  EXPECT_TRUE(node_->get_publishers_info_by_topic("/launcher/joint_states").empty());
 
   // 펌웨어가 레버 서보(GPIO 4)만 켜고, 장전(30° → 833 µs)·발사(125° → 1889 µs) 자리로 명령했다. 각도 서보(GPIO 5)는 켜지 않음
   const auto us = lever_pwm_us();

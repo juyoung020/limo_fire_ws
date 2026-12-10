@@ -13,10 +13,8 @@
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
   <!-- 발사대 상하 관절(launcher_pitch_joint): 각도 서보를 떼고 기구로 15° 에 고정했다(2026-11-20) → 15° = 0.2618 rad 로 그린다(zeros).
-       /launcher/joint_states 는 ESP32 다리가 내는 레버 서보 명령 각(launcher_lever_joint)이다 — URDF 에 없는 관절이라 여기서는 쓰이지 않는다.
        조준은 움직이지 않는 launcher_pivot 만 쓴다 -->
   <node pkg="joint_state_publisher" exec="joint_state_publisher" if="$(var joint_states)">
-    <param name="source_list" value="/launcher/joint_states" value-sep=","/>
     <param name="zeros.launcher_pitch_joint" value="0.2618"/>
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>

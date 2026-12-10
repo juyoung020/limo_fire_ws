@@ -20,8 +20,7 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 | 서비스 | `/launcher/enable` | `std_srvs/SetBool` | 기본 | `true` 레버 PWM 켜기(쉼 자리로) · `false` 끄기(늘 받음, 고장 풀기). 펌웨어 응답(`LA,on`·`LA,off`)을 받은 뒤 답한다 |
 | 토픽 | `/launcher/state` | `std_msgs/String` | TRANSIENT_LOCAL | `disconnected`(포트 없음·펌웨어 응답 아직) · `off` · `ready`(레버 켜짐) · `busy` · `cocked` · `fault` |
 | 토픽 | `/launcher/status` | `std_msgs/String` | TRANSIENT_LOCAL | 한글 한 줄: 마지막 결과·거절·고장 까닭 |
-| 토픽 | `/launcher/joint_states` | `sensor_msgs/JointState` — `launcher_lever_joint` 위치(rad) | 기본 | 레버 서보 **명령 각**(펌웨어가 알려 준 값, 잰 각 아님). 쉴 때 1 s 마다·동작 뒤. URDF 에 이 관절은 없다(아래) |
-| 토픽 | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` (`diagnostic_updater`, 1 Hz) | 기본 | `esp32_bridge: link` — 포트·baud·살아 있음 나이·줄 종류별 빈도(`rate_US_hz` `rate_TH_hz` `rate_RD_hz` `rate_HB_hz` `rate_LA_hz`)·깨진 줄 수·펌웨어 부팅 수. `esp32_bridge: launcher` — 상태·장전·레버·마지막 결과(고장이면 ERROR) |
+| 토픽 | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` (`diagnostic_updater`, 1 Hz) | 기본 | `esp32_bridge: link` — 포트·baud·살아 있음 나이·줄 종류별 빈도(`rate_US_hz` `rate_TH_hz` `rate_RD_hz` `rate_HB_hz` `rate_LA_hz`)·깨진 줄 수·펌웨어 부팅 수. `esp32_bridge: launcher` — 상태·장전·레버·레버 서보 **명령 각**(`lever_command_deg`, 펌웨어가 알려 준 값, 잰 각 아님)·마지막 결과(고장이면 ERROR) |
 
 이름은 그대로 두었다: `/ultrasonic/*` 는 연기 모드·Nav2 초음파 층·임무 BT·녹화가 쓰고, `/thermal/*`·`/radar/*` 는 아직 쓰는 패키지가 없다(임무 BT 는 잠정 이름 `/thermal/image_raw`·`/radar/people` 을 적어 둠 — 맞출 때 그쪽에서).
 `/thermal/max` 는 2026-11-20 `std_msgs/Float32` → `sensor_msgs/Temperature` 로 바꿨다(머리 시각·프레임이 생김, 쓰는 곳 없었음).
@@ -36,7 +35,7 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 - 펌웨어를 아직 모르면(포트를 연 직후) 1 s 마다 `?` 로 묻는다. 열화상 줄(≈ 3 KB)과 발사대 응답이 섞여도 줄 단위로 나눠 읽는다.
 
 선택한 것과 남긴 것:
-- 레버는 URDF 관절이 아니다. 기구가 레버 각을 공 위치로 바꾸는 모양이 모델에 없어서 관절을 지어내지 않았다(TF 발행자도 만들지 않음). `/launcher/joint_states` 의 `launcher_lever_joint` 는 기록·화면용이다.
+- 레버는 URDF 관절이 아니다. 기구가 레버 각을 공 위치로 바꾸는 모양이 모델에 없어서 관절을 지어내지 않았다(TF 발행자도 만들지 않음). 레버 명령 각은 `/diagnostics` 에만 싣는다 — 예전 `/launcher/joint_states`(`launcher_lever_joint`)는 받아 쓰는 곳도, 녹화하는 곳도 없어 2026-12-10 없앴다.
 - 발사대 각(`launcher_pitch_joint`)은 서보가 없어 이 다리가 내지 않는다. `limo_fire_description` `description.launch.xml` 의 `joint_state_publisher` 가 고정값 15°(`zeros`)로 그린다.
 - 레이더: [`radar_msgs`](https://github.com/ros-perception/radar_msgs)(`RadarTracks`)가 Humble 에 있지만(`ros-humble-radar-msgs`) 로봇에 깔려 있는지 확인하지 않아 지금은 `PoseArray` + 속도 배열을 그대로 둔다. 바꾸면 쓰는 쪽과 같이.
 - `diagnostic_updater` 는 Humble 패키지(`ros-humble-diagnostic-updater`)다. 로봇에 없으면 `sudo apt install ros-humble-diagnostic-updater`.
