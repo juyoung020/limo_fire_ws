@@ -44,11 +44,6 @@ void declare_params(rclcpp::Node & n)
   n.declare_parameter<bool>("call119.enabled", false);
   n.declare_parameter<std::string>("call119.topic", "/mission/call119");
   n.declare_parameter<std::string>("record_dir", "/tmp/limo_fire_incidents");
-  n.declare_parameter<std::string>("nozzle.command_topic", "/nozzle/command");
-  n.declare_parameter<std::string>("nozzle.pan_joint", "nozzle_pan_joint");
-  n.declare_parameter<std::string>("nozzle.tilt_joint", "nozzle_tilt_joint");
-  n.declare_parameter<double>("nozzle.tolerance_rad", 0.05);
-  n.declare_parameter<double>("nozzle.timeout_s", 3.0);
   n.declare_parameter<std::string>("speaker.service", "/speaker/evacuation");
   n.declare_parameter<double>("people.timeout_s", 1.0);
   n.declare_parameter<std::string>("overlay.topic", "/mission/overlay");

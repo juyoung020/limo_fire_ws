@@ -50,13 +50,7 @@ mission:
       enabled: false
       topic: /mission/call119
 
-    # 노즐·스피커·레이더 — 부품 대기, 이름·타입 잠정
-    nozzle:
-      command_topic: /nozzle/command    # sensor_msgs/JointState (잠정)
-      pan_joint: nozzle_pan_joint
-      tilt_joint: nozzle_tilt_joint
-      tolerance_rad: 0.05
-      timeout_s: 3.0
+    # 스피커·레이더 — 부품 대기, 이름·타입 잠정
     speaker:
       service: /speaker/evacuation      # std_srvs/SetBool (잠정)
     people:

@@ -30,7 +30,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | `src/condition_nodes.cpp` | `IsTopicAlive` `IsAutoMode` `IsFireDetected` `IsSmokeDetected` `IsFireGone` `IsLocalizationStable` `IsSameIncident` `IsServiceAvailable` `IsSmallFire` `IsSurvivorSearchRequested` `IsTemperatureDropped` `IsWithinTimeLimit` `HasUnexploredFrontier` `IsDepthAlignedToColor` |
 | `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `MonitorFromSafeDistance` `SweepSmokeZone` `ExploreFrontiers` |
 | `src/mission_nodes.cpp` | `CreateIncident` `NotifyAdmin` `Call119` `RecordFireLocation` `StartMissionTimer` |
-| `src/hardware_nodes.cpp` | `AimNozzle` `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) `PlayEvacuationGuidance` `TrackPeopleRadar` `TrackPeopleCamera` |
+| `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) `PlayEvacuationGuidance` `TrackPeopleRadar` `TrackPeopleCamera` |
 | `src/launcher_nodes.cpp` | 발사대 모드: `ApproachAimAndShoot`(조준 노드 `/launcher/approach_aim` 의 `~/start` 를 부르고 `~/state` 가 `shot_done` 이면 SUCCESS, 다른 끝·거절·시간 초과는 FAILURE, 멈추면 `~/cancel`) · `WaitForReload`(사람이 공을 넣고 `ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty`). 시험 `test/test_launcher_nodes.cpp`(가짜 조준 노드) |
 | `config/limo_fire_bt.yaml` | 실물 설정. 시뮬은 위에 `limo_fire_bt_sim.yaml` (토픽 바꿔 읽기·주기 문턱·리모컨 검사 끔) |
 
@@ -46,7 +46,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 탐사 | `/explore/enable`·`/explore/state` (limo_fire_explore 합친 탐사) | 있음 |
 | 관리자 알림 | `/mission/events` 에 냄. 받는 웹 앱(limo_fire_report)은 아직 없음 | 내기만 |
 | 119 신고 | `call119.enabled: false`(기본)면 로그만. 켜면 `/mission/call119` 에 내고 받는 곳이 없으면 실패 | 중계 없음 |
-| 펌프·노즐·스피커·열화상 | `/pump/set`, `/nozzle/command`+`/joint_states`, `/speaker/evacuation`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
+| 펌프·스피커·열화상 | `/pump/set`, `/speaker/evacuation`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
 | 레이더 사람 추적 | 연기 모드에서 `/radar/targets`(esp32_bridge, PoseArray)가 5 Hz 넘게 오면 표적 수를 사람 수로, 아니면 카메라 person | 실물 토픽 |
 
 부품이 없으면 그 고급 모드는 진입 조건에서 걸러진다. 연기 모드는 스피커(`/speaker/evacuation`)가 없으면 `SPEAKER_FAULT` 로 끝나므로 시뮬 S5 는 가짜 스피커가 있어야 한다.

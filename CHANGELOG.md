@@ -47,6 +47,7 @@
 ### Removed
 
 - 아무도 받지 않던 발사대 레버 각 토픽(/launcher/joint_states) — 레버 명령 각은 진단(/diagnostics)에서 봄
+- 임무 BT 의 물 노즐 조준 동작과 노즐 설정 (발사대 모드로 바뀐 뒤 어느 트리에서도 안 씀)
 
 ### Fixed
 
