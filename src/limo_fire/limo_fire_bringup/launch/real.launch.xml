@@ -8,18 +8,19 @@
                           → 뷰어 📌 2D Pose Estimate 로 위치 → 📍 순찰점 찍기 → ▶ 순찰 시작
      새 곳 (기본):        뷰어 🗺 프론티어 탐사 → ▶ 시작 (리모컨 SWB 위). 다 돌면 save_map.launch.xml name:=<이름>. 처음부터 다시 그리려면 지도 칸의 "지도 초기화"
      PC 에서 원격으로 볼 때는 로봇은 viewer:=false, PC 에서 ros2 launch limo_fire_viewer viewer.launch.xml robot:=<로봇 IP>
-     임무 BT 까지:      bt:=true (켜면 불을 보면 스스로 다가가 대응한다 — 순찰을 안 켜도. 그래서 기본은 끔, 순찰은 찍어서 순찰 click_patrol 이 맡음)
+     모든 켜고 끄는 인자는 기본 true (2026-12-11, 시연 때 누가 켜도 다 켜지게): 임무 BT(불을 보면 스스로 다가가 대응 — 순찰을 안 켜도) · 조준 이동 · 자동 발사 ·
+     주행 모드 확인 건너뜀 · Nav2 깊이 층 · 연기 모드 기록 토픽. 리모컨 오토(SWB 위)일 때만 바퀴가 움직이니 시연 땐 리모컨 든 사람 한 명. 끄려면 그 인자만 false
      주행을 내는 것(순찰 · 탐사 · 조준 · 여기로 가기)은 한 번에 하나 — 뷰어가 하나를 켜면 나머지를 멈춘다 (탐사는 Nav2 없이 /cmd_vel 을 바로 냄).
      순찰을 탐사 스택(우리 회피)으로: nav_action:=/explore/navigate_to_pose. 기본은 Nav2
-     발사대 조준은 기본으로 미리보기만(aim_motion:=false — 다가갈 자리·거리·좌우만 계산). 다가가 맞추려면 aim_motion:=true aim_drive_verified:=true
-     (주행 모드 확인 — limo_fire_hardware README), 실측 장착값은 aim_config:=<복사해 고친 approach_aim.yaml>. 공은 기본으로 안 나간다(자동 발사 끔 — 발사대 터미널). aim_auto_fire:=true 면 조준 뒤 한 발 — 임무 BT 발사대 모드는 이것까지 켜야 쏜다
+     발사대 조준은 기본으로 다가가 맞추고(aim_motion · aim_drive_verified 켬) 조준이 끝나면 한 발 쏜다(aim_auto_fire 켬 — 임무 BT 발사대 모드도 이것으로 쏨).
+     미리보기만(자리·거리·좌우 계산)은 aim_motion:=false aim_auto_fire:=false. 주행 모드 확인은 limo_fire_hardware README, 실측 장착값은 aim_config:=<복사해 고친 approach_aim.yaml>
      대시보드 limo_base 나 robot.launch.xml 을 따로 켜 두었으면 robot:=false (섀시 포트는 드라이버 하나만) -->
 <launch>
   <arg name="robot" default="true" description="센서·섀시·EKF (robot.launch.xml). 따로 켜 두었으면 false"/>
   <arg name="slam" default="true" description="true(기본): Cartographer 로 지도를 만들며 주행 (새 곳 탐사, 지도 초기화 가능). false: 저장 지도(map)·AMCL 로 순찰"/>
   <arg name="map" default="$(find-pkg-share limo_fire_navigation)/maps/lab_1116b.yaml" description="slam:=false 일 때 쓰는 지도"/>
   <arg name="explore" default="true" description="합친 탐사(시뮬과 같은 코드)를 멈춘 채 늘 띄운다 — 뷰어 프론티어 탐사 단추로 언제든 켜고 끔"/>
-  <arg name="bt" default="false" description="임무 BT (순찰·불 대응). 순찰은 뷰어 순찰 단추로 켜지만 불을 보면 순찰과 상관없이 스스로 다가가 대응한다 — 그래서 기본 끔(순찰은 click_patrol 이 맡음)"/>
+  <arg name="bt" default="true" description="임무 BT (순찰·불 대응). 기본 켬(2026-12-11 사용자 결정: 시연 때 누가 켜도 다 켜지게) — 불을 보면 순찰과 상관없이 스스로 다가가 대응한다(리모컨 오토일 때). 끄려면 false"/>
   <arg name="patrol_file" default="" description="임무 BT 순찰점 파일. 비면(기본) 뷰어 📍 순찰점 찍기로 찍은 점만 순찰하고, 찍기 전에는 기다린다"/>
   <arg name="perception" default="true" description="YOLO 화재 모델 탐지 + 물체 지도"/>
   <arg name="perception_override" default="$(find-pkg-share limo_fire_perception)/config/yolo_fire.yaml"
@@ -30,12 +31,12 @@
   <arg name="esp32_port" default="/dev/esp32" description="ESP32 시리얼 (udev 이름 또는 /dev/serial/by-id/…)"/>
   <arg name="aim" default="true" description="발사대 조준 노드(/launcher/approach_aim) + 불 관측 전달(/fire_observation_bridge) — 뷰어 발사 칸"/>
   <arg name="aim_config" default="$(find-pkg-share limo_fire_hardware)/config/approach_aim.yaml" description="조준 설정 (실측 장착값은 복사해 고친 판을 줌)"/>
-  <arg name="aim_motion" default="false" description="true: 조준 시작이 Nav2·제자리 회전으로 실제로 다가가 맞춤. false(기본): 자리·거리·좌우 미리보기만"/>
-  <arg name="aim_auto_fire" default="false" description="true: 조준이 끝나면 장전+발사 한 번(aim_motion:=true 필요). 임무 BT(bt:=true)의 발사대 모드는 이게 켜져 있어야 쏜다 — 끄면 aim_ready 로 실패"/>
-  <arg name="aim_drive_verified" default="false" description="/limo_status.motion_mode 0·2(차동·메카넘)를 확인했을 때만 true — 아니면 조준 노드가 움직임을 거절"/>
+  <arg name="aim_motion" default="true" description="true(기본): 조준 시작이 Nav2·제자리 회전으로 실제로 다가가 맞춤. false: 자리·거리·좌우 미리보기만"/>
+  <arg name="aim_auto_fire" default="true" description="true: 조준이 끝나면 장전+발사 한 번(aim_motion:=true 필요). 임무 BT(bt:=true)의 발사대 모드는 이게 켜져 있어야 쏜다 — 끄면 aim_ready 로 실패"/>
+  <arg name="aim_drive_verified" default="true" description="true(기본): 주행 모드 확인을 건너뛰고 조준 회전을 허락 — 섀시를 차동·메카넘(/limo_status.motion_mode 0·2)으로 두고 켤 것. false: 조준 노드가 움직임을 거절"/>
   <arg name="camera_pitch" default="0.1250" description="깊이 카메라 숙임 (rad, robot.launch.xml 과 같은 기본값). depth_obstacles 바닥 점검이 0.5° 넘게 다르다고 하면 그 값으로"/>
-  <arg name="nav_depth" default="false" description="true: Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). 기본 false = 라이다만"/>
-  <arg name="smoke_debug" default="false" description="true: 연기 모드 기록용 토픽(/smoke_mode/wall_fix · entry_check, /smoke_slam_handover/state · status — 받는 노드 없음, 녹화·분석용)도 냄. 연기 모드 시험 녹화 때 켬"/>
+  <arg name="nav_depth" default="true" description="true(기본): Nav2 장애물 지도에 깊이 카메라 층 (낮은 상자·책상 상판·전선). false = 라이다만"/>
+  <arg name="smoke_debug" default="true" description="true: 연기 모드 기록용 토픽(/smoke_mode/wall_fix · entry_check, /smoke_slam_handover/state · status — 받는 노드 없음, 녹화·분석용)도 냄. 연기 모드 시험 녹화 때 켬"/>
   <arg name="nav_action" default="/navigate_to_pose"
        description="순찰(임무 BT 순찰 · click_patrol) 주행 액션: /navigate_to_pose = Nav2 (기본) · /explore/navigate_to_pose = 탐사 스택 (A* + 지역 계획기 + 깊이 층 + 초음파 — limo_fire_explore README 주행 목표 서버). 불 대응·연기 구역 훑기는 늘 Nav2"/>
 

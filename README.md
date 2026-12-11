@@ -263,11 +263,13 @@ ros2 launch limo_fire_bringup real.launch.xml                                  #
 ros2 launch limo_fire_bringup real.launch.xml slam:=false [map:=<지도 yaml>]   # 저장 지도로 순찰만
 ```
 
-센서 · 섀시 · ESP32 · 지도 만들기 · Nav2 · YOLO · 탐사 · 순찰 · 조준 · 연기 모드 · 통합 뷰어가 모두 **멈춘 채** 뜬다. 바퀴는 뷰어에서 모드를 켜야 움직인다(리모컨 오토, SWB 위).
-ESP32 가 안 꽂혀 있어도 launch 는 돌고 그 칸만 "안 옴"과 까닭이 뜬다. 불을 보면 스스로 다가가 쏘게 하려면(로봇이 움직이고 공이 나가니 주변을 비운다):
+센서 · 섀시 · ESP32 · 지도 만들기 · Nav2 · YOLO · 탐사 · 순찰 · 조준 · 연기 모드 · 임무 BT · 통합 뷰어가 모두 뜬다. 켜고 끄는 인자는 전부 기본 true 라(2026-12-11) 누가 켜도 같다.
+**임무 BT 가 켜져 있어 불을 보면 스스로 다가가 조준하고 한 발 쏜다**(리모컨 오토, SWB 위일 때만 바퀴가 움직임 — 주변을 비우고 리모컨 든 사람 한 명).
+ESP32 가 안 꽂혀 있어도 launch 는 돌고 그 칸만 "안 옴"과 까닭이 뜬다. 스스로 다가가 쏘는 것만 빼려면 `bt:=false aim_auto_fire:=false`:
 
 ```bash
-ros2 launch limo_fire_bringup real.launch.xml bt:=true aim_motion:=true aim_drive_verified:=true aim_auto_fire:=true
+ros2 launch limo_fire_bringup real.launch.xml                                    # 기본: 전부 켬
+ros2 launch limo_fire_bringup real.launch.xml bt:=false aim_auto_fire:=false     # 스스로 다가가 쏘는 것만 뺌
 ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty   # 쏜 뒤 공을 다시 넣었을 때
 ```
 

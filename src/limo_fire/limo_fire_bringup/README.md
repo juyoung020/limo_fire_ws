@@ -18,11 +18,12 @@ ros2 launch limo_fire_bringup real.launch.xml slam:=false      # 저장 지도(m
 | YOLO · 물체 지도 | `/perception/object_detector` `/perception/object_map` | 늘 (보기만) |
 | 프론티어 탐사 | `/explore/explorer` (`/app`) | 뷰어 🗺 프론티어 탐사 |
 | 순찰 (찍은 점을 Nav2 로) | `/click_patrol` | 뷰어 📍 순찰 |
-| 발사대 조준 | `/launcher/approach_aim` · `/fire_observation_bridge` | 뷰어 🎯 발사 (기본은 미리보기만 — `aim_motion:=true aim_drive_verified:=true` 면 다가감) |
+| 발사대 조준 | `/launcher/approach_aim` · `/fire_observation_bridge` | 뷰어 🎯 발사 (기본은 다가가 맞추고 한 발 — 미리보기만은 `aim_motion:=false aim_auto_fire:=false`) |
 | 통합 뷰어 (이 컴퓨터 화면) | `/limo_fire_viewer` | — |
 
 - 바뀐 기본값(2026-11-24): `slam` false→**true**, `viewer` false→**true**(RViz 인자 `rviz` 는 화면을 뷰어 하나로 하며 지움), 발사대 조준 `aim` 새로 **true**. ESP32 다리 `esp32` 는 그대로 true(이제 `real.launch.xml` 인자로도 받음).
   임무 BT `bt` 는 그대로 false — 켜면 순찰을 안 켜도 불을 보면 스스로 다가가므로 "모드를 켜기 전엔 안 움직임" 과 맞지 않는다. 순찰은 찍어서 순찰(`click_patrol`)이 맡는다.
+- 바뀐 기본값(2026-12-11, 시연 때 누가 켜도 다 켜지게): 켜고 끄는 인자 전부 **true** — `bt`(불을 보면 스스로 다가감) · `aim_motion` · `aim_auto_fire`(조준 뒤 한 발) · `aim_drive_verified`(주행 모드 확인 건너뜀 — 섀시를 차동·메카넘으로 둘 것) · `nav_depth` · `smoke_debug`. 끄려면 그 인자만 false.
 - 하드웨어가 없을 때: ESP32 가 안 꽂혔으면 다리가 1 초마다 포트를 다시 열며 떠 있고 뷰어 열화상·초음파·레이더 칸에 "ESP32 와 연결 안 됨"(다리가 아예 없으면 "다리 노드 소식 없음").
   화면이 없거나(ssh) PC 에서 원격으로 볼 때는 `viewer:=false`. 대시보드 `limo_base`·`robot.launch.xml` 을 따로 켰으면 `robot:=false`. 다른 인자는 `ros2 launch limo_fire_bringup real.launch.xml --show-args`.
 
