@@ -1,0 +1,504 @@
+// 연기 모드를 켜면 이어서 하는 일: 한 바퀴 초음파 → 허프로 시작 자세 확인 → 열화상 시야로 지도 바닥을 훑는 수색 (README "연기 속 수색").
+// smoke_mode 는 고치지 않고 바깥에서 얹는다: 돌기는 smoke_mode 가 하고(spin_localize), 이 노드는 같은 메아리를 모아
+//   벽 선(sonar_lines.hpp)으로 펴서 지도 전체에서 찾은 자세가 켜기 직전 자세에서 max_shift · max_turn 안이면 그것을, 아니면 켜기 직전 자세를
+//   /initialpose 로 준다 (한 바퀴 뒤 smoke_mode 가 스스로 찾은 자세는 이걸로 덮는다). 그다음 Nav2 로 한 자리씩 가서 멈춰 본다.
+// 멈춤: ~/set false · 연기 모드 꺼짐 · 리모컨 수동(SWB) · 위치 불확실성 큼 · 시간 초과. 멈춘 뒤 다시 하려면 ~/set true.
+#include <algorithm>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <optional>
+#include <string>
+#include <vector>
+
+#include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "nav2_msgs/action/navigate_to_pose.hpp"
+#include "nav_msgs/msg/occupancy_grid.hpp"
+#include "rclcpp/rclcpp.hpp"
+#include "rclcpp_action/rclcpp_action.hpp"
+#include "sensor_msgs/msg/image.hpp"
+#include "sensor_msgs/msg/joy.hpp"
+#include "sensor_msgs/msg/range.hpp"
+#include "std_msgs/msg/bool.hpp"
+#include "std_msgs/msg/string.hpp"
+#include "std_srvs/srv/set_bool.hpp"
+#include "tf2/utils.h"
+#include "tf2_geometry_msgs/tf2_geometry_msgs.hpp"
+#include "tf2_ros/buffer.h"
+#include "tf2_ros/transform_listener.h"
+#include "visualization_msgs/msg/marker_array.hpp"
+
+#include "limo_fire_navigation/smoke_search.hpp"
+#include "limo_fire_navigation/sonar_lines.hpp"
+#include "limo_fire_navigation/spin_localize.hpp"
+
+namespace limo_fire_navigation {
+
+using Nav = nav2_msgs::action::NavigateToPose;
+using Marker = visualization_msgs::msg::Marker;
+
+class SmokeSearch : public rclcpp::Node {
+ public:
+  SmokeSearch() : Node("smoke_search"), tf_(get_clock()), tfl_(tf_) {
+    auto_start_ = declare_parameter<bool>("auto_start", true);
+    explore_ = declare_parameter<bool>("explore", true);
+    SearchParams sp;
+    sp.clearance = declare_parameter<double>("clearance", sp.clearance);
+    sp.fov = declare_parameter<double>("thermal_fov_deg", 55.0) * M_PI / 180;
+    sp.view = declare_parameter<double>("thermal_view", sp.view);
+    sp.min_gain = declare_parameter<double>("min_gain", sp.min_gain);
+    fov_ = sp.fov;
+    view_ = sp.view;
+    board_ = SearchBoard(sp);
+    mirror_ = declare_parameter<bool>("thermal_mirror", false);
+    fire_c_ = declare_parameter<double>("fire_c", 50.0);
+    person_c_ = declare_parameter<double>("person_c", 27.0);
+    person_over_ = declare_parameter<double>("person_over", 4.0);
+    blob_px_ = declare_parameter<int>("blob_px", 4);
+    confirm_ = declare_parameter<int>("confirm_frames", 4);
+    done_ratio_ = declare_parameter<double>("done_ratio", 0.95);
+    dwell_s_ = declare_parameter<double>("dwell", 3.0);
+    total_s_ = declare_parameter<double>("timeout", 600.0);
+    goal_s_ = declare_parameter<double>("goal_timeout", 60.0);
+    max_sigma_ = declare_parameter<double>("max_sigma", 0.6);
+    max_shift_ = declare_parameter<double>("hough.max_shift", 0.15);
+    max_turn_ = declare_parameter<double>("hough.max_turn_deg", 8.0) * M_PI / 180;
+    echo_max_ = declare_parameter<double>("hough.echo_max", 1.8);
+    free_margin_ = declare_parameter<double>("hough.free_margin", 0.15);
+    stamp_off_ = declare_parameter<double>("hough.stamp_offset", 0.09);
+    imu_scale_ = declare_parameter<double>("hough.imu_scale", 0.9968);
+    auto_button_ = declare_parameter<int>("rc.button", 1);
+    auto_value_ = declare_parameter<int>("rc.auto_value", 2);
+
+    const auto latched = rclcpp::QoS(1).transient_local().reliable();
+    const auto sensor = rclcpp::SensorDataQoS();
+    status_pub_ = create_publisher<std_msgs::msg::String>("smoke_search/status", latched);
+    marker_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("smoke_search/markers", latched);
+    pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose", 1);
+    active_sub_ = create_subscription<std_msgs::msg::Bool>("smoke_mode/active", latched, [this](std_msgs::msg::Bool::SharedPtr m) { on_active(m->data); });
+    map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched, [this](nav_msgs::msg::OccupancyGrid::SharedPtr m) { on_map(*m); });
+    sigma_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>("smoke_mode/pose", 10, [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m) {
+      sigma_ = std::sqrt(std::max(m->pose.covariance[0], m->pose.covariance[7]));
+    });
+    rc_sub_ = create_subscription<sensor_msgs::msg::Joy>("rc_state", sensor, [this](sensor_msgs::msg::Joy::SharedPtr m) {
+      rc_auto_ = static_cast<int>(m->buttons.size()) > auto_button_ && m->buttons[auto_button_] == auto_value_;
+      if (!rc_auto_ && phase_ != Phase::kIdle) finish("리모컨이 수동으로 바뀜");
+    });
+    image_sub_ = create_subscription<sensor_msgs::msg::Image>("thermal/image", sensor, [this](sensor_msgs::msg::Image::SharedPtr m) { on_thermal(*m); });
+    for (const char* s : {"ultrasonic/front_left", "ultrasonic/front_right"})
+      range_subs_.push_back(create_subscription<sensor_msgs::msg::Range>(s, sensor, [this](sensor_msgs::msg::Range::SharedPtr m) {
+        if (phase_ == Phase::kSpin && turning_ && std::isfinite(m->range) && m->range > m->min_range && m->range < echo_max_) raw_.push_back(*m);
+      }));
+    set_srv_ = create_service<std_srvs::srv::SetBool>("smoke_search/set", [this](std_srvs::srv::SetBool::Request::SharedPtr q, std_srvs::srv::SetBool::Response::SharedPtr r) {
+      if (!q->data) {
+        finish("사람이 멈춤");
+        r->success = true;
+      } else if (!smoke_) {
+        r->message = "연기 모드가 꺼져 있음";
+      } else if (phase_ != Phase::kIdle) {
+        r->message = "이미 하는 중";
+      } else if (!rc_auto_) {
+        r->message = "리모컨이 수동임 (SWB 위로)";
+      } else {
+        begin_search();
+        r->success = true;
+      }
+      if (r->message.empty()) r->message = status_;
+    });
+    nav_ = rclcpp_action::create_client<Nav>(this, "navigate_to_pose");
+    timer_ = create_wall_timer(std::chrono::milliseconds(100), [this] { tick(); });
+    marker_timer_ = create_wall_timer(std::chrono::seconds(1), [this] { publish_markers(); });
+    say("준비됨 — 연기 모드를 켜면 시작");
+  }
+
+ private:
+  enum class Phase { kIdle, kSpin, kSettle, kPick, kDrive, kDwell };
+  struct Hot {
+    bool fire;
+    double x, y, temp;
+    int hits;
+  };
+
+  static double yaw_of(const geometry_msgs::msg::TransformStamped& t) { return tf2::getYaw(t.transform.rotation); }
+  std::optional<Pose2> look(const std::string& to, const std::string& from, std::optional<rclcpp::Time> t = {}) {
+    try {
+      const auto s = t ? tf_.lookupTransform(to, from, *t) : tf_.lookupTransform(to, from, tf2::TimePointZero);
+      return Pose2{s.transform.translation.x, s.transform.translation.y, yaw_of(s)};
+    } catch (const tf2::TransformException&) {
+      return {};
+    }
+  }
+  double since(const rclcpp::Time& t) { return (now() - t).seconds(); }
+
+  void say(const std::string& s) {
+    if (s == status_) return;
+    status_ = s;
+    RCLCPP_INFO(get_logger(), "%s", s.c_str());
+    std_msgs::msg::String m;
+    m.data = s;
+    status_pub_->publish(m);
+  }
+
+  void on_active(bool on) {
+    const bool first = !heard_active_;   // 이 노드가 뜰 때 이미 켜져 있던 연기 모드에는 스스로 안 움직임
+    heard_active_ = true;
+    if (on == smoke_) return;
+    smoke_ = on;
+    if (!on) return finish("연기 모드가 꺼짐");
+    if (!auto_start_ || first) return;
+    if (!rc_auto_) return say("리모컨이 수동이라 시작하지 않음 (SWB 위로)");
+    const auto mo = look("map", "odom"), ob = look("odom", "base_link");
+    if (!mo || !ob) return say("지도 위 위치를 몰라 시작하지 않음");
+    prior_ = *mo;
+    ob0_ = *ob;
+    last_yaw_ = ob->yaw;
+    turned_ = 0.0;
+    raw_.clear();
+    echoes_.clear();
+    conv_yaw_ = ob->yaw;
+    conv_turn_ = 0.0;
+    still_since_.reset();
+    turning_ = false;
+    phase_ = Phase::kSpin;
+    phase_t_ = now();
+    say("한 바퀴 돌며 초음파 모으는 중");
+  }
+
+  void on_map(const nav_msgs::msg::OccupancyGrid& m) {
+    Grid g;
+    g.width = m.info.width, g.height = m.info.height, g.resolution = m.info.resolution;
+    g.origin_x = m.info.origin.position.x, g.origin_y = m.info.origin.position.y, g.origin_yaw = tf2::getYaw(m.info.origin.orientation);
+    g.data = m.data;
+    board_.set_map(g);
+  }
+
+  // 모은 메아리 중 TF 가 온 것을 odom 좌표 센서 자세로 (돈 양은 imu_scale 만큼 고침)
+  void convert_echoes() {
+    std::vector<sensor_msgs::msg::Range> keep;
+    for (const auto& m : raw_) {
+      const rclcpp::Time te = rclcpp::Time(m.header.stamp) + rclcpp::Duration::from_seconds(stamp_off_);
+      const auto b = look("odom", "base_link", te), s = look("odom", m.header.frame_id, te);
+      if (!b || !s) {
+        if (since(te) < 1.0) keep.push_back(m);
+        continue;
+      }
+      conv_turn_ += std::remainder(b->yaw - conv_yaw_, 2 * M_PI);
+      conv_yaw_ = b->yaw;
+      const Pose2 p = compose(spin_scaled_base(*b, ob0_.yaw, conv_turn_, imu_scale_), compose(inverse(*b), *s));
+      echoes_.push_back({p.x, p.y, p.yaw, m.range, m.field_of_view});
+    }
+    raw_.swap(keep);
+  }
+
+  void tick() {
+    const auto ob = look("odom", "base_link");
+    if (!ob || phase_ == Phase::kIdle) return;
+    if (phase_ == Phase::kSpin) return spin_tick(*ob);
+    if (sigma_ > max_sigma_) return finish("위치를 믿기 어려움 (불확실성 큼)");
+    if (since(start_) > total_s_) return finish("시간 초과");
+    const auto rp = look("map", "base_link"), cam = look("map", "thermal_link");
+    if (!rp || !cam || !board_.ready()) return;
+    if (phase_ == Phase::kSettle) {
+      if (since(phase_t_) < 2.0) return;
+      phase_ = Phase::kPick;
+    }
+    board_.mark(*cam);
+    if (phase_ == Phase::kDrive && since(phase_t_) > goal_s_) {
+      cancel_goal();
+      fail_goal("너무 오래 걸림");
+    } else if (phase_ == Phase::kDwell && since(phase_t_) > dwell_s_) {
+      phase_ = Phase::kPick;
+    } else if (phase_ == Phase::kPick) {
+      pick(*rp);
+    }
+  }
+
+  void spin_tick(const Pose2& ob) {
+    convert_echoes();
+    const double d = std::remainder(ob.yaw - last_yaw_, 2 * M_PI);
+    turned_ += d;
+    last_yaw_ = ob.yaw;
+    turning_ = std::fabs(d) > 0.025;   // 멈춰 선 동안의 메아리는 같은 자리 표만 늘려 벽 선을 치우치게 한다
+    if (std::fabs(d) > 0.01) still_since_.reset();
+    else if (!still_since_) still_since_ = now();
+    const bool still = still_since_ && since(*still_since_) > 1.0;
+    if (std::fabs(turned_) >= 5.76 && still) return localize(ob);
+    if (since(phase_t_) > 40.0 || (still && std::fabs(turned_) > 0.5 && since(*still_since_) > 4.0))
+      finish("한 바퀴를 다 못 돎 (" + std::to_string(static_cast<int>(std::fabs(turned_) * 180 / M_PI)) + "°) — 수색 안 함");
+  }
+
+  void localize(const Pose2& ob) {
+    convert_echoes();
+    const Pose2 base0 = spin_scaled_base(ob, ob0_.yaw, turned_, imu_scale_);   // 돈 양을 고친 지금 몸 자세 (odom)
+    Pose2 found = compose(prior_, base0);
+    std::string note = "지도가 없어 켜기 직전 위치를 씀";
+    if (board_.ready()) {
+      const Pose2 c = compose(prior_, ob0_);
+      std::vector<SonarHit> hits;
+      for (const auto& l : sonar_hough_lines(echoes_, ob0_.x, ob0_.y, SonarLineParams{})) {
+        const double len = std::hypot(l.x1 - l.x0, l.y1 - l.y0);
+        const int n = std::max(1, static_cast<int>(std::lround(len / 0.03)));
+        for (int k = 0; k <= n; ++k) {
+          const double dx = l.x0 + (l.x1 - l.x0) * k / n - ob0_.x, dy = l.y0 + (l.y1 - l.y0) * k / n - ob0_.y;
+          const Pose2 m = compose(prior_, Pose2{ob0_.x, ob0_.y, std::atan2(dy, dx)});
+          hits.push_back({m.x, m.y, m.yaw, std::hypot(dx, dy), 0.0});
+        }
+      }
+      SpinParams p;
+      p.arc_points = 1;
+      p.free_margin = free_margin_;   // 로봇에서 벽 선까지는 비어 있어야 함 — 없으면 좁은 길을 따라 밀린 자리도 똑같이 맞는다
+      const size_t points = hits.size();
+      const SpinResult r = spin_localize_global(make_dist_field(board_.grid(), 1.0), board_.grid(), hits, c.x, c.y, std::fabs(turned_), p);
+      const double shift = std::hypot(r.dx, r.dy);
+      char buf[300];
+      const bool use = r.accepted && shift <= max_shift_ && std::fabs(r.dyaw) <= max_turn_;
+      std::snprintf(buf, sizeof(buf), "허프: 메아리 %zu 점 %zu · 유사도 %.0f %% · 켜기 직전에서 %.2f m %+.1f° → %s%s", echoes_.size(), points, 100 * r.inlier, shift,
+                    r.dyaw * 180 / M_PI, use ? "씀" : "안 쓰고 켜기 직전 위치 유지", r.accepted ? "" : (" (" + r.why + ")").c_str());
+      note = buf;
+      if (use) {
+        const double cs = std::cos(r.dyaw), sn = std::sin(r.dyaw), x = found.x - c.x, y = found.y - c.y;
+        found = {c.x + cs * x - sn * y + r.dx, c.y + sn * x + cs * y + r.dy, std::remainder(found.yaw + r.dyaw, 2 * M_PI)};
+      }
+    }
+    geometry_msgs::msg::PoseWithCovarianceStamped m;
+    m.header.frame_id = "map";
+    m.header.stamp = now();
+    m.pose.pose = pose_msg(found);
+    m.pose.covariance[0] = m.pose.covariance[7] = 0.01;
+    m.pose.covariance[35] = 0.003;
+    pose_pub_->publish(m);
+    RCLCPP_INFO(get_logger(), "%s · 자세 (%.3f, %.3f, %.1f°)", note.c_str(), found.x, found.y, found.yaw * 180 / M_PI);
+    say(note);
+    if (!explore_) {
+      phase_ = Phase::kIdle;
+      return;
+    }
+    begin_search();
+  }
+
+  void begin_search() {
+    start_ = phase_t_ = now();
+    phase_ = Phase::kSettle;
+    sigma_ = 0.0;
+    bad_.clear();
+    hots_.clear();
+    fails_ = visits_ = 0;
+    board_.reset_seen();
+  }
+
+  void pick(const Pose2& rp) {
+    board_.update_reach(rp.x, rp.y);
+    if (board_.ratio() >= done_ratio_) return finish("바닥을 다 봄");
+    const auto g = board_.next(rp, bad_);
+    if (!g) return finish("더 볼 자리가 없음");
+    if (!nav_->action_server_is_ready()) return finish("Nav2 가 없음");
+    goal_ = g->pose;
+    Nav::Goal goal;
+    goal.pose.header.frame_id = "map";
+    goal.pose.header.stamp = now();
+    goal.pose.pose = pose_msg(goal_);
+    rclcpp_action::Client<Nav>::SendGoalOptions o;
+    const int id = ++goal_id_;
+    o.goal_response_callback = [this, id](rclcpp_action::ClientGoalHandle<Nav>::SharedPtr h) {
+      if (id != goal_id_ || phase_ != Phase::kDrive) {   // 답이 오기 전에 멈췄음
+        if (h) nav_->async_cancel_goal(h);
+        return;
+      }
+      if (!h) return fail_goal("Nav2 가 거절");
+      handle_ = h;
+    };
+    o.result_callback = [this, id](const rclcpp_action::ClientGoalHandle<Nav>::WrappedResult& r) {
+      if (id != goal_id_ || phase_ != Phase::kDrive) return;
+      handle_.reset();
+      if (r.code != rclcpp_action::ResultCode::SUCCEEDED) return fail_goal("못 감");
+      fails_ = 0;
+      ++visits_;
+      phase_ = Phase::kDwell;
+      phase_t_ = now();
+      say(progress("살펴보는 중"));
+    };
+    phase_ = Phase::kDrive;
+    phase_t_ = now();
+    nav_->async_send_goal(goal, o);
+    char b[120];
+    std::snprintf(b, sizeof(b), "가는 중 (%.2f, %.2f) %.0f°", goal_.x, goal_.y, goal_.yaw * 180 / M_PI);
+    say(progress(b));
+  }
+
+  void fail_goal(const char* why) {
+    bad_.push_back(goal_);
+    RCLCPP_WARN(get_logger(), "목표 (%.2f, %.2f) %s", goal_.x, goal_.y, why);
+    if (++fails_ >= 4) return finish("목표를 이어서 4 번 못 감");
+    phase_ = Phase::kPick;
+  }
+  void cancel_goal() {
+    ++goal_id_;
+    if (handle_) nav_->async_cancel_goal(handle_);
+    handle_.reset();
+  }
+  void finish(const std::string& why) {
+    if (phase_ == Phase::kIdle) return;
+    const bool searched = phase_ != Phase::kSpin;
+    cancel_goal();
+    phase_ = Phase::kIdle;
+    say(searched ? progress("수색 끝: " + why) : why);
+  }
+  std::string progress(const std::string& s) const {
+    int f = 0, p = 0;
+    for (const auto& h : hots_)
+      if (h.hits >= confirm_) (h.fire ? f : p) += 1;
+    char b[300];
+    std::snprintf(b, sizeof(b), "%s · 본 바닥 %.0f %% · 들른 곳 %d · 불 %d · 사람 후보 %d", s.c_str(), 100 * board_.ratio(), visits_, f, p);
+    return b;
+  }
+
+  void on_thermal(const sensor_msgs::msg::Image& m) {
+    if (phase_ != Phase::kPick && phase_ != Phase::kDrive && phase_ != Phase::kDwell) return;
+    const size_t n = static_cast<size_t>(m.width) * m.height;
+    if (m.encoding != "32FC1" || m.data.size() < n * 4 || n == 0) return;
+    const auto cam = look("map", m.header.frame_id);
+    if (!cam) return;
+    std::vector<float> t(n);
+    std::memcpy(t.data(), m.data.data(), n * 4);
+    std::vector<float> s = t;
+    std::nth_element(s.begin(), s.begin() + n / 2, s.end());
+    const double warm = std::max(person_c_, s[n / 2] + person_over_);
+    // 뜨거운 화소 덩어리(4 방향) → 가운데 열 = 방향
+    std::vector<char> used(n, 0);
+    for (size_t i = 0; i < n; ++i) {
+      if (used[i] || !(t[i] >= warm)) continue;
+      std::vector<size_t> st{i}, blob;
+      used[i] = 1;
+      double col = 0.0, top = -1e9;
+      while (!st.empty()) {
+        const size_t k = st.back();
+        st.pop_back();
+        blob.push_back(k);
+        const size_t x = k % m.width, y = k / m.width;
+        col += x + 0.5;
+        top = std::max<double>(top, t[k]);
+        const auto push = [&](size_t j) {
+          if (!used[j] && t[j] >= warm) used[j] = 1, st.push_back(j);
+        };
+        if (x > 0) push(k - 1);
+        if (x + 1 < m.width) push(k + 1);
+        if (y > 0) push(k - m.width);
+        if (y + 1 < m.height) push(k + m.width);
+      }
+      const bool fire = top >= fire_c_;
+      if (static_cast<int>(blob.size()) < (fire ? 1 : blob_px_)) continue;
+      double f = 0.5 - col / blob.size() / m.width;   // 왼쪽 +
+      if (mirror_) f = -f;
+      const double a = cam->yaw + 2.0 * f * std::tan(0.5 * fov_) / std::sqrt(1 + std::pow(2.0 * f * std::tan(0.5 * fov_), 2));
+      const double r = std::max(0.3, cast(board_.grid(), cam->x, cam->y, a, 0.1, view_, view_) - 0.1);
+      add_hot(fire, cam->x + r * std::cos(a), cam->y + r * std::sin(a), top);
+    }
+  }
+  void add_hot(bool fire, double x, double y, double temp) {
+    for (auto& h : hots_)
+      if (h.fire == fire && std::hypot(h.x - x, h.y - y) < 0.8) {
+        const double w = 1.0 / std::min(++h.hits, 20);
+        h.x += w * (x - h.x), h.y += w * (y - h.y), h.temp = std::max(h.temp, temp);
+        if (h.hits == confirm_) RCLCPP_WARN(get_logger(), "%s 찾음: (%.2f, %.2f) 최고 %.1f °C", fire ? "불" : "사람 후보", h.x, h.y, h.temp);
+        return;
+      }
+    hots_.push_back({fire, x, y, temp, 1});
+  }
+
+  static geometry_msgs::msg::Pose pose_msg(const Pose2& p) {
+    geometry_msgs::msg::Pose m;
+    m.position.x = p.x, m.position.y = p.y;
+    tf2::Quaternion q;
+    q.setRPY(0, 0, p.yaw);
+    m.orientation = tf2::toMsg(q);
+    return m;
+  }
+  Marker marker(const char* ns, int id, int type, double scale, float r, float g, float b, float a) {
+    Marker k;
+    k.header.frame_id = "map";
+    k.header.stamp = now();
+    k.ns = ns, k.id = id, k.type = type;
+    k.pose.orientation.w = 1.0;
+    k.scale.x = k.scale.y = k.scale.z = scale;
+    k.color.r = r, k.color.g = g, k.color.b = b, k.color.a = a;
+    return k;
+  }
+  void publish_markers() {
+    if (!board_.ready() || (phase_ == Phase::kIdle && !board_.floor_area())) return;
+    visualization_msgs::msg::MarkerArray out;
+    Marker clear;
+    clear.action = Marker::DELETEALL;
+    out.markers.push_back(clear);
+    Marker seen = marker("seen", 0, Marker::CUBE_LIST, 0.1, 0.2f, 0.8f, 0.3f, 0.3f);
+    const Grid& g = board_.grid();
+    for (int y = 0; y < g.height; y += 2)
+      for (int x = 0; x < g.width; x += 2) {
+        const long i = static_cast<long>(y) * g.width + x;
+        if (!board_.seen_floor(i)) continue;
+        const auto [px, py] = board_.center(i);
+        geometry_msgs::msg::Point p;
+        p.x = px, p.y = py;
+        seen.points.push_back(p);
+      }
+    if (!seen.points.empty()) out.markers.push_back(seen);
+    if (phase_ == Phase::kDrive || phase_ == Phase::kDwell) {
+      Marker k = marker("goal", 0, Marker::ARROW, 0.06, 0.1f, 0.4f, 1.0f, 1.0f);
+      k.scale.x = 0.35;
+      k.pose = pose_msg(goal_);
+      out.markers.push_back(k);
+    }
+    int id = 0;
+    for (const auto& h : hots_) {
+      if (h.hits < confirm_) continue;
+      Marker k = marker(h.fire ? "fire" : "person", id, Marker::SPHERE, 0.25, 1.0f, h.fire ? 0.1f : 0.7f, 0.0f, 0.9f);
+      k.pose.position.x = h.x, k.pose.position.y = h.y;
+      out.markers.push_back(k);
+      Marker t = marker("label", id++, Marker::TEXT_VIEW_FACING, 0.2, 1.0f, 1.0f, 1.0f, 1.0f);
+      t.pose.position.x = h.x, t.pose.position.y = h.y + 0.25;
+      char b[60];
+      std::snprintf(b, sizeof(b), "%s %.0f°C", h.fire ? "불" : "사람?", h.temp);
+      t.text = b;
+      out.markers.push_back(t);
+    }
+    marker_pub_->publish(out);
+  }
+
+  tf2_ros::Buffer tf_;
+  tf2_ros::TransformListener tfl_;
+  bool auto_start_, explore_, mirror_, turning_ = false, smoke_ = false, heard_active_ = false, rc_auto_ = false;
+  double fov_, view_, fire_c_, person_c_, person_over_, done_ratio_, dwell_s_, total_s_, goal_s_, max_sigma_, max_shift_, max_turn_, echo_max_, stamp_off_, imu_scale_, free_margin_;
+  int blob_px_, confirm_, auto_button_, auto_value_, fails_ = 0, visits_ = 0, goal_id_ = 0;
+  double sigma_ = 0.0, last_yaw_ = 0.0, turned_ = 0.0, conv_yaw_ = 0.0, conv_turn_ = 0.0;
+  Phase phase_ = Phase::kIdle;
+  std::string status_;
+  Pose2 prior_, ob0_, goal_;
+  std::optional<rclcpp::Time> still_since_;
+  rclcpp::Time phase_t_, start_;
+  std::vector<sensor_msgs::msg::Range> raw_;
+  std::vector<SonarEcho2> echoes_;
+  SearchBoard board_;
+  std::vector<Pose2> bad_;
+  std::vector<Hot> hots_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_;
+  rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;
+  rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr active_sub_;
+  rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr sigma_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Joy>::SharedPtr rc_sub_;
+  rclcpp::Subscription<sensor_msgs::msg::Image>::SharedPtr image_sub_;
+  std::vector<rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr> range_subs_;
+  rclcpp::Service<std_srvs::srv::SetBool>::SharedPtr set_srv_;
+  rclcpp_action::Client<Nav>::SharedPtr nav_;
+  rclcpp_action::ClientGoalHandle<Nav>::SharedPtr handle_;
+  rclcpp::TimerBase::SharedPtr timer_, marker_timer_;
+};
+
+}  // namespace limo_fire_navigation
+
+int main(int argc, char** argv) {
+  rclcpp::init(argc, argv);
+  rclcpp::spin(std::make_shared<limo_fire_navigation::SmokeSearch>());
+  rclcpp::shutdown();
+  return 0;
+}
