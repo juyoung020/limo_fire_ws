@@ -82,6 +82,7 @@ RosContext::RosContext(rclcpp::Node::SharedPtr node)
   explore_enable_ = node_->create_client<std_srvs::srv::SetBool>(explorer + "/enable");
   explore_state_sub_ = node_->create_subscription<std_msgs::msg::String>(explorer + "/state",
       rclcpp::QoS(1).reliable().transient_local(), [this](std_msgs::msg::String::ConstSharedPtr m) {
+        explore_state_ = m->data;
         // 탐사 패널 버튼 등 BT 밖에서 탐사를 켜면 순찰을 끈다 (둘이 같이 목표를 내면 서로 끊는다)
         if (m->data == "running" && patrol_enabled_ && !bt_exploring_) {set_patrol(false, "EXPLORE_STARTED");}
       });
@@ -358,6 +359,20 @@ void RosContext::set_patrol(bool on, const std::string & why)
     q->data = false;   // 순찰과 탐사가 같이 목표를 내지 않게 탐사를 끈다
     explore_enable_->async_send_request(q);
   }
+}
+
+bool RosContext::stop_outside_explore(const std::string & why)
+{
+  if (bt_exploring_ || (explore_state_ != "running" && explore_state_ != "navigating")) {return false;}
+  if (!explore_enable_->service_is_ready()) {
+    RCLCPP_WARN(logger(), "BT 밖에서 켠 탐사를 끄려 했으나 %s 서비스 없음", explore_enable_->get_service_name());
+    return false;
+  }
+  auto q = std::make_shared<std_srvs::srv::SetBool::Request>();
+  q->data = false;
+  explore_enable_->async_send_request(q);
+  event("{\"event\":\"EXPLORE_STOPPED\",\"reason\":\"" + why + "\"}");
+  return true;
 }
 
 void RosContext::event(const std::string & json)

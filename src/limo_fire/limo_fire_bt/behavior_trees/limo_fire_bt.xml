@@ -182,7 +182,9 @@
           </WhileDoElse>
         </ReactiveSequence>
       </ReactiveFallback>
-      <StopRobot cmd_vel_topic="/cmd_vel" action_name="{patrol_nav}"/>
+      <!-- 여기 오면 불·연기를 본 것: 순찰 목표를 취소하고, 운용 화면 단추로 켠 탐사(BT 밖)가 돌고 있으면 그것도 끈다
+           (탐사 노드와 발사대 조준 노드가 같이 바퀴 명령을 내지 않게). BT 가 켠 탐사는 위 ReactiveFallback 이 이미 멈췄다 -->
+      <StopRobot cmd_vel_topic="/cmd_vel" action_name="{patrol_nav}" stop_outside_explore="true"/>
     </Sequence>
   </BehaviorTree>
 
@@ -402,18 +404,34 @@
     <Fallback name="FrontierMode_OrFail">
       <Sequence name="FrontierMode_Body">
         <StartMissionTimer start_time="{frontier_start}"/>
-        <ReactiveSequence name="ExploreWithMonitors">
-          <IsLocalizationStable pose_topic="/amcl_pose" max_xy_std_m="0.3" max_yaw_std_rad="0.2"
-                                _onFailure="fail_reason:='LOCALIZATION_UNSTABLE'"/>
-          <IsTopicAlive topic="/scan" min_hz="7" window_s="2.0" _onFailure="fail_reason:='LIDAR_TOPIC_LOST'"/>
-          <IsWithinTimeLimit start_time="{frontier_start}" limit_sec="300"
-                             _onFailure="fail_reason:='EXPLORATION_TIMEOUT'"/>
-          <ExploreFrontiers explorer="{explorer_ns}"
-                            objects_topic="/perception/objects"
-                            survivors="{survivors}" _onFailure="fail_reason:='EXPLORATION_FAILED'"/>
-        </ReactiveSequence>
+        <Script code="explore_interrupted:=false"/>
+        <!-- 탐사 중에도 새 불·연기를 감시한다 (지금 사건 자리 불은 IncidentManager 가 처리함으로 적어 DetectHazard 에 안 걸림).
+             보이면 탐사를 멈추고(ExploreFrontiers onHalted → 탐사 끔) 성공으로 끝내, 다음 사이클 BasicPatrol 의 DetectHazard 가
+             그 불로 사건 → 신고 → 고급 모드(작은 불이면 발사대)로 간다 -->
+        <ReactiveFallback name="ExploreUntilNewHazard">
+          <Sequence name="NewHazardWhileExploring">
+            <SubTree ID="DetectHazard" _autoremap="true"/>
+            <Script code="explore_interrupted:=true"/>
+            <ForceSuccess>
+              <NotifyAdmin event="EXPLORATION_INTERRUPTED" incident="{incident_id}" location="{fire_location}" reason="NEW_HAZARD"/>
+            </ForceSuccess>
+          </Sequence>
+          <ReactiveSequence name="ExploreWithMonitors">
+            <IsLocalizationStable pose_topic="/amcl_pose" max_xy_std_m="0.3" max_yaw_std_rad="0.2"
+                                  _onFailure="fail_reason:='LOCALIZATION_UNSTABLE'"/>
+            <IsTopicAlive topic="/scan" min_hz="7" window_s="2.0" _onFailure="fail_reason:='LIDAR_TOPIC_LOST'"/>
+            <IsWithinTimeLimit start_time="{frontier_start}" limit_sec="300"
+                               _onFailure="fail_reason:='EXPLORATION_TIMEOUT'"/>
+            <ExploreFrontiers explorer="{explorer_ns}"
+                              objects_topic="/perception/objects"
+                              survivors="{survivors}" _onFailure="fail_reason:='EXPLORATION_FAILED'"/>
+          </ReactiveSequence>
+        </ReactiveFallback>
         <ForceSuccess>
-          <NotifyAdmin event="EXPLORATION_DONE" incident="{incident_id}" location="{fire_location}" people="{survivors}"/>
+          <Fallback>
+            <ScriptCondition code="explore_interrupted == true"/>
+            <NotifyAdmin event="EXPLORATION_DONE" incident="{incident_id}" location="{fire_location}" people="{survivors}"/>
+          </Fallback>
         </ForceSuccess>
       </Sequence>
       <Sequence name="FrontierMode_OnFailure">
@@ -617,6 +635,7 @@
     <Action ID="StopRobot">
       <input_port name="action_name" type="std::string" default="/navigate_to_pose">목표를 취소할 Nav2 액션</input_port>
       <input_port name="cmd_vel_topic" type="std::string" default="/cmd_vel">0 속도 발행 (Twist·TwistStamped 는 그래프에서 고름)</input_port>
+      <input_port name="stop_outside_explore" type="bool" default="false">true: 운용 화면 단추로 켠(BT 밖) 탐사도 끔 — 불 대응 시작 때</input_port>
     </Action>
     <Action ID="SweepSmokeZone">
       <input_port name="action_name" type="std::string" default="/navigate_to_pose"/>

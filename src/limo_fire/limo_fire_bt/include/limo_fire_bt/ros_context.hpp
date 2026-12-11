@@ -120,6 +120,9 @@ public:
   void set_patrol(bool on, const std::string & why);
   // 임무 BT 가 탐사를 켰는가 (ExploreFrontiers) — 그때 탐사가 running 이 되어도 순찰을 끄지 않는다
   void set_bt_exploring(bool on) {bt_exploring_ = on;}
+  // BT 밖(운용 화면 탐사 단추)에서 켠 탐사가 돌고 있으면 끈다 — 불 대응(조준 노드)과 탐사가 같이 바퀴 명령을 내지 않게.
+  // 끄면 true + 관리자 알림 EXPLORE_STOPPED
+  bool stop_outside_explore(const std::string & why);
 
   // 관리자 알림: /mission/events 에 한 줄 JSON + 로그
   void event(const std::string & json);
@@ -173,6 +176,7 @@ private:
   bool survivor_search_ = false;
   bool patrol_enabled_ = true;
   bool bt_exploring_ = false;
+  std::string explore_state_;   // 탐사 노드 ~/state 마지막 값 (idle·running·paused·done·navigating)
   rclcpp::ServiceBase::SharedPtr patrol_srv_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr patrol_pub_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr explore_enable_;

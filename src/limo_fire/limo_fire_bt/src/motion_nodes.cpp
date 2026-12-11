@@ -254,12 +254,14 @@ public:
   static PortsList providedPorts()
   {
     return {InputPort<std::string>("cmd_vel_topic", "/cmd_vel", "0 속도 발행 (Twist·TwistStamped 는 그래프에서 고름)"),
-      InputPort<std::string>("action_name", "/navigate_to_pose", "목표를 취소할 Nav2 액션")};
+      InputPort<std::string>("action_name", "/navigate_to_pose", "목표를 취소할 Nav2 액션"),
+      InputPort<bool>("stop_outside_explore", false, "true: 운용 화면 단추로 켠(BT 밖) 탐사도 끔 — 불 대응 시작 때")};
   }
   NodeStatus tick() override
   {
     if (!nav_) {nav_ = std::make_unique<NavGoal>(*ctx_, need<std::string>(*this, "action_name"));}
     nav_->cancel_all();
+    if (need<bool>(*this, "stop_outside_explore")) {ctx_->stop_outside_explore("HAZARD_DETECTED");}
     // 속도 토픽 타입은 그래프에서 고른다: 실물 섀시·Humble 시뮬은 Twist, Jazzy 시뮬 바퀴 제어기는 TwistStamped.
     // 아직 받는 쪽이 없으면 이번에는 0 속도를 건너뛴다 (Nav2 목표 취소만으로도 멈춘다)
     const std::string topic = ctx_->resolve(need<std::string>(*this, "cmd_vel_topic"));
