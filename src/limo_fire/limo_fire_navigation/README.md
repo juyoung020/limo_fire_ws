@@ -312,7 +312,7 @@ Nav2 장애물 지도(전역·지역 costmap)가 라이다(바닥 위 0.111 m �
 정답은 `limo_fire_sim` `GroundTruthPose`(월드에서 LIMO `supervisor TRUE`) 의 `/sim/ground_truth` — 평가에만 쓰고 주행·위치 추정에는 안 쓴다.
 
 ```bash
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze viewer:=false      # 먼저 시뮬 (Nav2 가 다 켜질 때까지)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze slam:=false viewer:=false   # 먼저 시뮬 — 저장 지도 (Nav2 가 다 켜질 때까지)
 ros2 run limo_fire_navigation nav_benchmark --ros-args -p use_sim_time:=true \
   -p world_file:=sim/webots/worlds/limo_fire_maze.yaml -p label:=wheel_imu -p smoke:=true -p report_dir:=docs/benchmarks
 ```

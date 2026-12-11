@@ -30,8 +30,8 @@ flowchart LR
   - AMCL 처음 위치 (0, 0, 0): 시뮬 지도는 시작 자리에서 만들어서 시작 자리가 원점이다. 2D Pose Estimate 없이 바로 주행한다.
 
 ```bash
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze                   # 저장 지도 + AMCL + Nav2
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze slam:=true        # 지도 만들기 (Cartographer)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze                   # 지도 만들기 (Cartographer, 기본)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze slam:=false       # 저장 지도 + AMCL + Nav2
 ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=true  # + YOLO·물체 지도
 ```
 

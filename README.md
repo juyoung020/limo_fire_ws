@@ -276,7 +276,7 @@ ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty   # 쏜 뒤 공을 �
 **시뮬레이션에서**
 
 ```bash
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze     # Webots + 저장 지도 + Nav2 (slam:=true · perception:=true)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze     # Webots + 지도 만들기 + Nav2 (저장 지도는 slam:=false · perception:=true)
 ```
 
 | 목적 | 시뮬레이터 | 위치 |

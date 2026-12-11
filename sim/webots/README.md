@@ -5,8 +5,8 @@ LIMO 모델·센서 플러그인은 교수님 `webots_ros2_limo` 를 고치지 �
 
 ```bash
 source ~/limo_fire_ws/env.sh
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze                    # 저장 지도 + AMCL + Nav2
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze slam:=true         # Cartographer 로 지도 만들며 Nav2
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze                    # Cartographer 로 지도 만들며 Nav2 (기본)
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze slam:=false        # 저장 지도 + AMCL + Nav2
 ros2 launch limo_fire_bringup save_map.launch.xml name:=sim/limo_fire_maze            # 지도 저장 (slam 중에)
 ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=true   # + YOLO·물체 지도
 ```

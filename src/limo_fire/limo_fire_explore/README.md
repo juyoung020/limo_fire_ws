@@ -26,7 +26,7 @@
 # 실물: 탐사 노드는 늘 떠 있음 — 순찰(임무 BT 순찰 · click_patrol)만 이 서버로
 ros2 launch limo_fire_bringup real.launch.xml bt:=true nav_action:=/explore/navigate_to_pose
 # 시뮬
-ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_obstacles bt:=true explore:=true nav_action:=/explore/navigate_to_pose
+ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_obstacles slam:=false bt:=true explore:=true nav_action:=/explore/navigate_to_pose
 # 손으로 한 점
 ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose "{pose: {header: {frame_id: map}, pose: {position: {x: 1.0, y: 0.5}, orientation: {w: 1.0}}}}"
 ```
