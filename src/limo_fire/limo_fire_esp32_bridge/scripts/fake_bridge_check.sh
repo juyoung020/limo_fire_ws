@@ -45,11 +45,9 @@ sleep 2.5
 img=$(timeout 8 ros2 topic echo --csv --field width /thermal/image 2>/dev/null | head -n 1)
 mx=$(timeout 8 ros2 topic echo --csv --field data /thermal/max 2>/dev/null | head -n 5)
 tg=$(timeout 8 ros2 topic echo --csv --field poses /radar/targets 2>/dev/null | head -n 3)
-vel=$(timeout 8 ros2 topic echo --csv --field data /radar/velocities 2>/dev/null | head -n 3)
 check "sensors: /thermal/image 폭 32" '[ "$img" = "32" ]'
 check "sensors: /thermal/max ≈ 80 °C" '[ -n "$mx" ] && echo "$mx" | awk "{ if (\$1<79.9 || \$1>80.1) bad=1 } END { exit bad }"'
 check "sensors: /radar/targets 가 나옴" '[ -n "$tg" ]'
-check "sensors: /radar/velocities 가 나옴" '[ -n "$vel" ]'
 stop_fake
 
 if [ "$fail" = 0 ]; then echo "전부 통과"; else echo "실패 있음 (다리 로그 /tmp/bridge_check.log)"; fi

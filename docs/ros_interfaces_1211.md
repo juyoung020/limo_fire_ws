@@ -15,7 +15,7 @@
   3. **Cartographer `/constraint_list` 가 한 장 약 99 MB 다.** 지도 만들기를 2 시간 넘게 이어서 커졌다. 받는 쪽이 없을 때는 만들지 않지만, 뷰어나 RViz 가 이 토픽을 구독하면 젯슨이 2 초마다 100 MB 를 직렬화한다.
   4. `/cmd_vel` 을 내는 노드가 5 개다(Nav2 · 복구 동작 · 탐사 · 조준 · 연기 모드 제자리 돌기). 한 번에 하나만 내는 것은 뷰어와 BT 가 지킨다. 지금 둘 다 안 떠 있으니 사람이 서비스로 직접 켤 때 조심해야 한다.
   5. `/scan_self_filter` 이름의 노드가 3 개 보이고 `get_state` 에 답하지 않는다(laser_filters 프로세스 하나).
-  6. 코드에는 있는데 **받거나 내는 쪽이 없는 이름**: `/pump/set`, `/speaker/evacuation`(BT, 잠정), `/mission/call119`·`/mission/events`(받는 노드 없음), `/launcher/reloaded`(사람이 손으로 냄). 9.6 에 정리했다.
+  6. 코드에는 있는데 **받거나 내는 쪽이 없는 이름**: `/pump/set`, `/speaker/evacuation`(BT, 잠정), `/mission/events`(받는 노드 없음), `/launcher/reloaded`(사람이 손으로 냄). 9.6 에 정리했다.
 - QoS 불일치는 없다(모든 발행·구독 쌍 확인).
 
 ## 1. 조사 방법
@@ -728,12 +728,10 @@ YOLO (TensorRT) 화재 모델 탐지·분할 · 패키지: limo_fire_perception 
 ### 9.2 떠 있는 노드 안에서 설정으로 꺼진 것
 | 노드 | 꺼진 것 | 설정 |
 |---|---|---|
-| esp32_bridge | `/radar/velocities` (표적별 속도) | `radar.publish_velocities: false` (받는 노드 없음) |
 | smoke_mode | `/scan_localization` (AMCL 용 스캔) | `publish_scan_localization` — 지도 만들기에선 끔 |
 | smoke_mode | `/smoke_mode/wall_fix` · `entry_check` | `debug` — 지금 **켜짐**(smoke_debug:=true) |
 | object_detector | `/perception/detection_image`(원본·JPEG) | 구독자가 있을 때만 그림 |
 | approach_aim | 실제로 다가가기·발사 | `motion_enabled` · `auto_fire_enabled` · `yaw_rate_drive_mode_verified` — 지금 false (15:28 판 기본값) |
-| 임무 BT | 119 신고 실제 발행 | `call119.enabled: false` |
 | explorer | `/cmd_vel` 대신 `/explore/cmd_debug` 에만 | `dry_run` — 지금 false(실제 주행) |
 
 ### 9.3 어느 launch 에도 없는 실행 파일 (사람이 `ros2 run` 으로)
@@ -770,7 +768,6 @@ YOLO (TensorRT) 화재 모델 탐지·분할 · 패키지: limo_fire_perception 
 |---|---|---|
 | `/pump/set` (SetBool) | 임무 BT 펌프 노드 | **서버 코드가 없다** (잠정 이름) |
 | `/speaker/evacuation` (SetBool) | 임무 BT 대피 방송 | **서버 코드가 없다** (잠정) |
-| `/mission/call119` | 임무 BT 119 신고 | 받는 노드 없음. `call119.enabled: false` 라 기본은 로그만 |
 | `/mission/events` | 임무 BT 관리자 알림 (JSON 한 줄) | 받는 노드 없음 (녹화용) |
 | `/launcher/reloaded` (Empty) | 임무 BT 장전 기다림 (`WaitForReload`, 90 s) | 내는 노드 없음. 사람이 `ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty` |
 | `/thermal/image_raw` | BT `IsTemperatureDropped` 기본값 | 실제 토픽은 `/thermal/image`. 다만 이 조건은 트리에서 쓰지 않는다(모델 정의만) |

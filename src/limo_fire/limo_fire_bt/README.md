@@ -45,7 +45,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 연기 모드 | `/smoke_mode/set` (limo_fire_navigation) | 있음 |
 | 탐사 | `/explore/enable`·`/explore/state` (limo_fire_explore 합친 탐사) | 있음 |
 | 관리자 알림 | `/mission/events` 에 냄. 받는 웹 앱(limo_fire_report)은 아직 없음 | 내기만 |
-| 119 신고 | `call119.enabled: false`(기본)면 로그만. 켜면 `/mission/call119` 에 내고 받는 곳이 없으면 실패 | 중계 없음 |
+| 119 신고 | 로그와 `/mission/events` 에만 남김 | 중계 없음 |
 | 펌프·스피커·열화상 | `/pump/set`, `/speaker/evacuation`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
 | 레이더 사람 추적 | 연기 모드에서 `/radar/targets`(esp32_bridge, PoseArray)가 5 Hz 넘게 오면 표적 수를 사람 수로, 아니면 카메라 person | 실물 토픽 |
 

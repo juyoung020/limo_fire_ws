@@ -45,11 +45,6 @@ mission:
     frontier:
       free_max: 25              # /map 값 이 이하 = 빈 칸 (Nav2 map_server free_thresh 0.25 와 같게)
 
-    # 119 신고: false 면 보내지 않고 로그만 (시험 중 오신고 방지). 실제 신고 중계 노드는 아직 없음
-    call119:
-      enabled: false
-      topic: /mission/call119
-
     # 스피커·레이더 — 부품 대기, 이름·타입 잠정
     speaker:
       service: /speaker/evacuation      # std_srvs/SetBool (잠정)

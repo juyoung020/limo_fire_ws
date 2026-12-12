@@ -196,7 +196,7 @@ ESP32-S3 하나([firmware/limo_fire_esp32](../firmware/limo_fire_esp32/README.md
 |---|---|---|---|---|---|
 | 초음파 앞 왼쪽 · 오른쪽 | `/ultrasonic/front_left` · `/ultrasonic/front_right` | `sensor_msgs/Range` (메아리 없음 = `+inf`) | 각 14.3 Hz (펌웨어 `US` 28~29 Hz = 둘 합) | `ultrasonic_<이름>_link` | `smoke_mode`, Nav2 초음파 층, 뷰어, 녹화 |
 | 열화상 | `/thermal/image` · `/thermal/max` | `sensor_msgs/Image` (`32FC1` 32×24 °C) · `sensor_msgs/Temperature` | 3.9 Hz | `thermal_link` | 뷰어, 녹화 |
-| 레이더 | `/radar/targets` · `/radar/velocities` | `geometry_msgs/PoseArray` · `std_msgs/Float32MultiArray` | 11.3 Hz (펌웨어 `RD` 11~12 Hz) | `radar_link` | 뷰어, 녹화 |
+| 레이더 | `/radar/targets` | `geometry_msgs/PoseArray` | 11.3 Hz (펌웨어 `RD` 11~12 Hz) | `radar_link` | 뷰어, 녹화 |
 | 살아 있음 · 발사대 | `/diagnostics` · `/launcher/state` | `diagnostic_msgs/DiagnosticArray` · `std_msgs/String` | 1 Hz (`HB`) | — | 뷰어, 조준 |
 
 - 포트는 한 프로그램만 열어야 한다. 11-25 `lever_jog.py`(레버 각 찾기)와 다리가 같이 열자 둘이 바이트를 나눠 읽어 초음파 3 Hz · 열화상 0 · `HB` 0 으로 보였다 — `fuser /dev/esp32` 로 먼저 본다.

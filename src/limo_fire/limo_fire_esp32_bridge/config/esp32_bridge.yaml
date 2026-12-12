@@ -28,8 +28,7 @@ esp32_bridge:
     thermal:
       frame_id: thermal_link     # 장착 자리는 URDF (limo_fire_description). /thermal/image = 32FC1 (°C), /thermal/max = sensor_msgs/Temperature
     radar:
-      frame_id: radar_link       # /radar/targets (PoseArray, REP-103 m), /radar/velocities (m/s, LD2450 원본 부호 — 실물 확인 전)
-      publish_velocities: false  # /radar/velocities 는 받는 쪽이 없어 끔 (2026-11-26 토픽 정리)
+      frame_id: radar_link       # /radar/targets (PoseArray, REP-103 m)
     launcher:
       # 탁구공 발사대 레버 서보(GPIO 4). 발사대 각은 기구로 15° 고정 — 각도 명령은 없다(펌웨어 include/launcher.h)
       enabled: true              # false: 발사대 인터페이스를 만들지 않음 (ESP32-C3 처럼 발사대가 없는 판)

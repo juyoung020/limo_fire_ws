@@ -136,7 +136,6 @@ approach_aim: /global_costmap/costmap 로 설 자리 검사 → /compute_path_to
 | 토픽 | 까닭 | 다시 켜기 |
 |---|---|---|
 | `/camera/color/image_raw/compressedDepth` · `theora`, `/camera/depth/image_raw/compressed` · `compressedDepth` · `theora` | 아무도 안 받는 영상 압축 판 (드라이버 기본이 4 가지 다 냄) | `orbbec_dabai_dc1.yaml` `*.enable_pub_plugins` |
-| `/radar/velocities` | 받는 쪽 없음 | `esp32_bridge.yaml` `radar.publish_velocities: true` |
 | `/map_updates` · `/smoke_mode/map_updates` · `/explore/plan_map_updates` · `/local_plan` | 뷰어가 구독만 하고 내는 노드가 없음 (지도는 통째로 옴, RPP 는 local_plan 을 안 냄) | `viewer.yaml` |
 
 ## 내부 토픽 (지울 수 없거나 Nav2 · 드라이버 몫, 약 90 개)

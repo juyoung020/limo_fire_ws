@@ -123,8 +123,7 @@ public:
   }
 };
 
-// 119 신고. call119.enabled: false(기본)면 실제로 보내지 않고 로그만 남긴다 (시험 중 오신고 방지).
-// true 면 call119.topic 에 내는데, 받는 쪽(신고 중계)이 없으면 FAILURE → 트리가 다시 시도
+// 119 신고. 실제로 보내지 않고 로그와 관리자 알림(/mission/events)에만 남긴다 (신고 중계 노드 없음, 시험 중 오신고 방지)
 class Call119 : public RosSync
 {
 public:
@@ -136,27 +135,10 @@ public:
     f.add<int>("incident", "incident");
     f.add<MapPoint>("location", "location");
     const std::string json = "{\"event\":\"CALL_119\"" + f.str() + "}";
-    if (!ctx_->param<bool>("call119.enabled")) {
-      RCLCPP_WARN(ctx_->logger(), "[119 신고 막힘: call119.enabled=false] %s", json.c_str());
-      return NodeStatus::SUCCESS;
-    }
-    if (!pub_) {
-      pub_ = ctx_->node()->create_publisher<std_msgs::msg::String>(ctx_->param<std::string>("call119.topic"),
-          rclcpp::QoS(10).reliable());
-    }
-    if (pub_->get_subscription_count() == 0) {
-      RCLCPP_ERROR(ctx_->logger(), "119 신고 받을 곳 없음 (%s)", pub_->get_topic_name());
-      return NodeStatus::FAILURE;
-    }
-    std_msgs::msg::String m;
-    m.data = json;
-    pub_->publish(m);
+    RCLCPP_WARN(ctx_->logger(), "[119 신고 (로그만)] %s", json.c_str());
     ctx_->event(json);
     return NodeStatus::SUCCESS;
   }
-
-private:
-  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr pub_;
 };
 
 // 사건 위치(yaml)와 탐지 결과 영상 한 장(ppm)을 record_dir 에 남긴다

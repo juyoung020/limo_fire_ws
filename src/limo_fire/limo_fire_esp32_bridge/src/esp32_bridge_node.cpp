@@ -1,6 +1,6 @@
 // ESP32 ↔ ROS 다리 — 펌웨어 firmware/limo_fire_esp32 하나(센서 + 발사대 레버)의 USB 시리얼을 이 노드 하나만 연다.
 //   센서: 초음파 HC-SR04 × 2 → sensor_msgs/Range, 열화상 → sensor_msgs/Image(32FC1 °C) + sensor_msgs/Temperature(최고 온도),
-//         레이더 → geometry_msgs/PoseArray + 속도 Float32MultiArray. 토픽·프레임은 시뮬(Webots LimoFire)과 같다.
+//         레이더 → geometry_msgs/PoseArray. 토픽·프레임은 시뮬(Webots LimoFire)과 같다.
 //   발사대: 액션 /launcher/launch (limo_fire_msgs/action/Launch: 장전·발사·장전+발사, 취소 = x), 서비스 /launcher/enable (std_srvs/SetBool),
 //         상태 /launcher/state(짧은 영문, TRANSIENT_LOCAL) · /launcher/status(한글 한 줄, TRANSIENT_LOCAL). 레버 명령 각은 /diagnostics 에만.
 //   초음파 보정(sonar_calib.hpp): 온도 음속 · 센서마다 scale·offset_m · 가운데값 필터 — 돌리는 중에 ros2 param set 으로 바꿀 수 있다.
@@ -33,7 +33,6 @@
 #include "sensor_msgs/msg/image.hpp"
 #include "sensor_msgs/msg/range.hpp"
 #include "sensor_msgs/msg/temperature.hpp"
-#include "std_msgs/msg/float32_multi_array.hpp"
 #include "std_msgs/msg/string.hpp"
 #include "std_srvs/srv/set_bool.hpp"
 
@@ -90,10 +89,6 @@ class Esp32Bridge : public rclcpp::Node {
     thermal_pub_ = create_publisher<sensor_msgs::msg::Image>("/thermal/image", rclcpp::SensorDataQoS());
     thermal_max_pub_ = create_publisher<sensor_msgs::msg::Temperature>("/thermal/max", rclcpp::SensorDataQoS());
     radar_pub_ = create_publisher<geometry_msgs::msg::PoseArray>("/radar/targets", rclcpp::SensorDataQoS());
-    // 레이더 표적별 속도는 받는 쪽이 없어 기본 끔 (radar.publish_velocities)
-    if (declare_parameter<bool>("radar.publish_velocities", false)) {
-      radar_vel_pub_ = create_publisher<std_msgs::msg::Float32MultiArray>("/radar/velocities", rclcpp::SensorDataQoS());
-    }
 
     LauncherLogic::Callbacks cb;
     cb.send = [this](const std::string& l) { return write_line(l); };
@@ -385,7 +380,7 @@ class Esp32Bridge : public rclcpp::Node {
     thermal_max_pub_->publish(mx);
   }
 
-  // LD2450 (x 오른쪽 + · y 앞, mm) → REP-103 (x 앞 · y 왼쪽, m): x_ros = y, y_ros = −x. 속도는 LD2450 원본 부호 그대로 m/s
+  // LD2450 (x 오른쪽 + · y 앞, mm) → REP-103 (x 앞 · y 왼쪽, m): x_ros = y, y_ros = −x
   void handle_radar(const Line& l) {
     const auto r = as_radar(l);
     if (!r) { ++bad_; RCLCPP_DEBUG(get_logger(), "레이더 줄 형식 틀림"); return; }
@@ -393,17 +388,14 @@ class Esp32Bridge : public rclcpp::Node {
     geometry_msgs::msg::PoseArray pa;
     pa.header.stamp = stamp;
     pa.header.frame_id = radar_frame_;
-    std_msgs::msg::Float32MultiArray v;
     for (const auto& t : r->targets) {
       geometry_msgs::msg::Pose p;
       p.position.x = t.y_mm * 1e-3;
       p.position.y = -t.x_mm * 1e-3;
       p.orientation.w = 1.0;
       pa.poses.push_back(p);
-      v.data.push_back(static_cast<float>(t.v_cms * 1e-2));
     }
     radar_pub_->publish(pa);
-    if (radar_vel_pub_) {radar_vel_pub_->publish(v);}
   }
 
   // ---------------- 발사대 ROS 쪽
@@ -574,7 +566,6 @@ class Esp32Bridge : public rclcpp::Node {
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr thermal_pub_;
   rclcpp::Publisher<sensor_msgs::msg::Temperature>::SharedPtr thermal_max_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr radar_pub_;
-  rclcpp::Publisher<std_msgs::msg::Float32MultiArray>::SharedPtr radar_vel_pub_;
   std::vector<rclcpp::Publisher<sensor_msgs::msg::Range>::SharedPtr> pubs_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_, status_pub_;
   rclcpp::Service<SetBool>::SharedPtr enable_srv_;

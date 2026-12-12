@@ -15,7 +15,6 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 | 토픽 | `/thermal/image` | `sensor_msgs/Image` (`32FC1`, 32×24, 값 = °C, 약 4 Hz) | 센서 | `thermal_link` (URDF, 자리 잠정) |
 | 토픽 | `/thermal/max` | `sensor_msgs/Temperature` (그 프레임 화소 최고 °C, `variance` 0 = 모름) | 센서 | `thermal_link` |
 | 토픽 | `/radar/targets` | `geometry_msgs/PoseArray` (있는 표적만, 최대 3, 위치 m, 약 10 Hz) | 센서 | `radar_link` (URDF, 자리 잠정) |
-| 토픽 | `/radar/velocities` | `std_msgs/Float32MultiArray` (`/radar/targets` 와 같은 차례, m/s, LD2450 원본 부호) | 센서 | — |
 | 액션 | `/launcher/launch` | `limo_fire_msgs/action/Launch` — 목표 `mode` `COCK`·`FIRE`·`SHOT`, 피드백 `phase` (`enabling`·`cocking`·`firing`), 결과 `success`·`message`·`cocked` | 기본 | 장전·발사·장전+발사 (≈ 4.0 · 0.46 · 4.5 s, 펌웨어 응답 기준). **취소 = 펌웨어 `x`** |
 | 서비스 | `/launcher/enable` | `std_srvs/SetBool` | 기본 | `true` 레버 PWM 켜기(쉼 자리로) · `false` 끄기(늘 받음, 고장 풀기). 펌웨어 응답(`LA,on`·`LA,off`)을 받은 뒤 답한다 |
 | 토픽 | `/launcher/state` | `std_msgs/String` | TRANSIENT_LOCAL | `disconnected`(포트 없음·펌웨어 응답 아직) · `off` · `ready`(레버 켜짐) · `busy` · `cocked` · `fault` |

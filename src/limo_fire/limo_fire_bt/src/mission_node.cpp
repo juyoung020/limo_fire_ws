@@ -41,8 +41,6 @@ void declare_params(rclcpp::Node & n)
   n.declare_parameter<double>("hit_window_s", 1.0);
   n.declare_parameter<double>("approx_distance_m", 2.0);
   n.declare_parameter<int>("frontier.free_max", 25);
-  n.declare_parameter<bool>("call119.enabled", false);
-  n.declare_parameter<std::string>("call119.topic", "/mission/call119");
   n.declare_parameter<std::string>("record_dir", "/tmp/limo_fire_incidents");
   n.declare_parameter<std::string>("speaker.service", "/speaker/evacuation");
   n.declare_parameter<double>("people.timeout_s", 1.0);
