@@ -430,6 +430,9 @@ int main(int argc, char** argv) {
   std::string sonar_profile;                        // --sonar-profile 파일.png: 돈 방향(가로 0 ~ 360°) × 거리(세로 0 ~ 2 m) 그래프 — 빨강 = 초음파가 잰 거리, 청록 = 같은 때 같은 원뿔(15°) 안 라이다의 가장 가까운 거리. 같은 자세 방식(map_base)
   double spin_rcd = 0.0;                            // --spin-rcd m: 첫 위치 찾기 시험에 RCD 가운데(정면으로 본 순간) 메아리만 — 같은 센서의 이어진 메아리가 이 안으로 같은 거리면 한 무리
   bool spin_flat = false;                           // --spin-flat: 첫 위치 시험에 호를 편 벽 선분(sonar_flatten.hpp) 점만 — 원뿔 폭 0, 빈 곳 줄은 본 자리 → 점
+  // --spin-hough: 호 펴기를 Hough 공통 접선(sonar_lines.hpp)으로 · --spin-rcd-hough: 정면으로 본 무리(RCD) 메아리만 Hough 표를 줌. --hough-votes N: 선의 최소 표
+  bool spin_hough = false, spin_rcd_hough = false;
+  SonarLineParams line_params;
   FlatParams flat_params;                           // --flat-max m · --flat-tol m · --flat-span ° · --flat-min-len m: 호 펴기 설정 (sonar_flatten.hpp 기본)
   double spin_ref = 0.0;                            // --spin-sonar-ref L: 회전 구간 밖(±--spin-ref-excl s) 메아리를 라이다 정답 자세로 쌓은 초음파 점유 격자에서
                                                     //   로그 승산 L 넘는 칸을 지도에 더해 찾기 (라이다 높이엔 없는 의자 받침 · 상자 아래 — 지도 딸 때 초음파도 쌓는 흉내)
@@ -484,6 +487,9 @@ int main(int argc, char** argv) {
     else if (k == "--sonar-profile" && i + 1 < argc) sonar_profile = argv[++i];
     else if (k == "--spin-rcd" && i + 1 < argc) spin_rcd = std::stod(argv[++i]);
     else if (k == "--spin-flat") spin_flat = true;
+    else if (k == "--spin-hough") spin_flat = spin_hough = true;
+    else if (k == "--spin-rcd-hough") spin_flat = spin_hough = spin_rcd_hough = true;
+    else if (k == "--hough-votes" && i + 1 < argc) line_params.min_votes = std::stoi(argv[++i]);
     else if (k == "--sonar-flat") sonar_flat = true;
     else if (k == "--spin-beam" && i + 1 < argc) spin_beam = std::stod(argv[++i]);
     else if (k == "--flat-max" && i + 1 < argc) flat_params.max_range = std::stod(argv[++i]);
@@ -1740,7 +1746,30 @@ int main(int argc, char** argv) {
           const int id = sid.emplace(e.frame, static_cast<int>(sid.size())).first->second;
           fe.push_back({id, e.t, e.s.x, e.s.y, e.s.yaw, e.r, e.fov});
         }
-        const auto walls = sonar_flatten(fe, flat_params);
+        std::vector<FlatWall> walls;
+        if (spin_hough) {   // 벽 선 = 호들의 공통 접선. RCD 면 도는 방향 폭이 min_span 넘는 무리(벽을 정면으로 지난 순간)의 메아리만
+          std::vector<FlatEcho> src;
+          for (const auto& e : fe)
+            if (e.r <= flat_params.max_range) src.push_back(e);
+          std::vector<SonarEcho2> votes;
+          if (spin_rcd_hough) {
+            for (const auto& gr : sonar_rcd_groups(src, flat_params.rcd_tol, flat_params.rcd_gap, flat_params.rcd_min)) {
+              double span = 0.0;
+              for (size_t q = 1; q < gr.size(); ++q) span += std::fabs(std::remainder(src[gr[q]].syaw - src[gr[q - 1]].syaw, 2 * M_PI));
+              if (span < flat_params.min_span) continue;
+              for (size_t q : gr) votes.push_back({src[q].sx, src[q].sy, src[q].syaw, src[q].r, src[q].fov});
+            }
+          } else {
+            for (const auto& e : src) votes.push_back({e.sx, e.sy, e.syaw, e.r, e.fov});
+          }
+          for (const auto& l : sonar_hough_lines(votes, ob0->x, ob0->y, line_params)) {
+            FlatWall w;
+            w.x0 = l.x0, w.y0 = l.y0, w.x1 = l.x1, w.y1 = l.y1, w.vx = ob0->x, w.vy = ob0->y, w.echoes = l.support, w.groups = 1;
+            walls.push_back(w);
+          }
+        } else {
+          walls = sonar_flatten(fe, flat_params);
+        }
         std::vector<OdomEcho> keep;
         for (const auto& q : sonar_flat_points(walls, 0.03)) {
           const double dx = q.px - q.vx, dy = q.py - q.vy;

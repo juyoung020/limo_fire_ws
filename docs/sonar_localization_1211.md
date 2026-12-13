@@ -76,7 +76,7 @@
 - 깊이는 절대값으로 정하지 않는다(맑은데도 한 자리에서 11 %, 계산도 다시 확인 필요)
 - 들어갈 때 먼저 멈추고, 한 바퀴 대신 연기 직전 라이다 위치를 이어받는다
 
-## `feat/smoke-search` 브랜치에만 있는 것 (main 에는 이 문서와 그림만)
+## 함께 들어온 코드 · 설정 (PC 빌드 · 단위 시험만 확인, 실물 확인 전)
 
 - `smoke_search` 노드 · `config/smoke_search.yaml` · 시험: 연기 모드 뒤 허프 위치 확인 → 열화상 수색. **수색 주행은 실물 시험 전**, launch · 뷰어에 안 이어짐
 - `smoke_replay --spin-hough` · `--spin-rcd-hough` · `--hough-votes N`
