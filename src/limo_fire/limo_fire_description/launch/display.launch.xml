@@ -5,7 +5,7 @@
   <arg name="platform" default="real" description="real: 실물 LIMO, webots: Webots 모델"/>
   <arg name="gui" default="true" description="true: 관절 슬라이더(joint_state_publisher_gui) · false: description.launch.xml 의 joint_state_publisher"/>
 
-  <group>   <!-- group 으로 가둠: Humble 에서 include 인자가 밖으로 샘 (docs/exam Q27) -->
+  <group>   <!-- group 으로 가둠: Humble 에서 include 인자가 밖으로 샘 -->
     <include file="$(find-pkg-share limo_fire_description)/launch/description.launch.xml">
       <arg name="platform" value="$(var platform)"/>
       <arg name="joint_states" value="$(not $(var gui))"/>

@@ -14,7 +14,7 @@
 - 모듈의 주 노드 토픽은 이름공간 바로 아래(`/explore/status`, `/perception/detections`). 이름 규칙·옛 이름 표는 [conventions.md "이름"](conventions.md#이름-노드토픽서비스launch--2026-11-18).
 - 근거 파일은 `src/limo_fire/<패키지>/src/…`, 탐사 공용 헤더는 `train/explore/scripts/…`.
 
-## 시험 대비 한 장 — 모듈마다 입력 · 출력 · launch · 확인 명령
+## 한 장 요약 — 모듈마다 입력 · 출력 · launch · 확인 명령
 
 | 모듈 | 노드 | 받는 것 | 내는 것 | launch | 확인 |
 |---|---|---|---|---|---|
