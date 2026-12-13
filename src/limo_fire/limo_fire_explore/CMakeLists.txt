@@ -41,7 +41,7 @@ target_link_libraries(limo_fire_explore_core PUBLIC yaml-cpp)
 set_target_properties(limo_fire_explore_core PROPERTIES POSITION_INDEPENDENT_CODE ON)
 
 # 합친 탐사 노드 explorer: 위층 규칙(프론티어 후보 0 번) + 아래층 규칙 추종기(A* + 경로 추종) — 시뮬 low_explore_check --upper cand 와 같은 코드 (README "합친 탐사")
-# 컴포넌트(공유 라이브러리)로만 만든다: app.launch.xml 이 인식 노드와 한 프로세스 · 한 스레드 컨테이너에 올린다
+# 컴포넌트(공유 라이브러리)로만 만든다: app.launch.xml 이 한 스레드 컨테이너 /app 에 올린다
 find_package(rclcpp_components REQUIRED)
 add_library(explorer_component SHARED src/explorer_node.cpp)
 target_link_libraries(explorer_component limo_fire_explore_core limo_fire_perception::limo_fire_shared_image)

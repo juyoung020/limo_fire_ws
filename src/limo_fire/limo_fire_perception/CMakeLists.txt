@@ -53,7 +53,7 @@ if(TENSORRT_INCLUDE_DIR AND NVINFER_LIB)
     $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include> ${TENSORRT_INCLUDE_DIR})
   target_link_libraries(trt_yolo PUBLIC ${NVINFER_LIB} CUDA::cudart opencv_core opencv_imgproc)
 
-  # 노드는 컴포넌트(공유 라이브러리)로 만든다: 서로·탐사 노드와 한 프로세스(app.launch.xml)에 올리면 탐지·마스크를 복사 없이 주고받는다.
+  # 노드는 컴포넌트(공유 라이브러리)로 만든다: perception.launch.xml 이 둘을 한 프로세스(/perception_container)에 올려 탐지·마스크를 복사 없이 주고받는다.
   # 같은 이름의 실행 파일(object_detector, object_map)도 함께 만들어져 따로 띄울 수도 있다
   add_library(object_detector_component SHARED src/object_detector_node.cpp)
   target_link_libraries(object_detector_component trt_yolo opencv_imgcodecs)

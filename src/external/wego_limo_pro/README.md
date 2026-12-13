@@ -10,8 +10,8 @@ GitHub [WeGo-Robotics/limo_pro](https://github.com/WeGo-Robotics/limo_pro) `7ef3
 | `OrbbecSDK_ROS2` | Orbbec Dabai DC1 드라이버(`orbbec_camera`) | [orbbec/OrbbecSDK_ROS2](https://github.com/orbbec/OrbbecSDK_ROS2) `0b2b33d` 에 WeGo 가 손댄 것 |
 | `robot_localization` | EKF (`params/limo_ekf.yaml`) | |
 | `wego`, `wego_2d_nav`, `wego_msgs` | 대시보드가 부르는 launch·Nav2·Cartographer 설정 | 우리 판: `limo_fire_bringup`, `limo_fire_navigation` |
-| `limo_ros2_application` | 차선 따라가기 예제 | 우리 판: `lane_tracking.launch.xml` |
-| `dl_ros2_application`, `dl_ros2_msgs` | 딥러닝 주행·YOLO·사진 찍기·라벨러·TensorRT 변환 예제 | 우리 판: `dl_tracking.launch.xml` |
+| `limo_ros2_application` | 차선 따라가기 예제 | 안 씀 (감싸던 우리 launch 는 2026-12-13 지움) |
+| `dl_ros2_application`, `dl_ros2_msgs` | 딥러닝 주행·YOLO·사진 찍기·라벨러·TensorRT 변환 예제 | 안 씀 (감싸던 우리 launch 는 2026-12-13 지움) |
 | `lift_ctr` | 리프트 제어 (설명 없음) | |
 
 ## 넣지 않은 것 (로봇에만 있음)

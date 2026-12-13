@@ -1,26 +1,16 @@
-<!-- 우리 노드 전부를 한 프로세스 · 한 스레드에 (컨테이너 /app, rclcpp component_container = 한 스레드 실행기, 프로세스 안 전달 켬).
-     먼저 로봇 드라이버: ros2 launch limo_fire_bringup robot.launch.xml   (센서·섀시·EKF — 따로 프로세스)
-     그리고:          ros2 launch limo_fire_explore app.launch.xml [perception:=true] [stack:=true] [debug:=true] [dry_run:=false]
-     /app 안:  /explore/explorer (탐사: 위층 규칙 + 아래층 A*)
-               + perception:=true 면 /perception/object_detector (YOLO, GPU 비동기) · /perception/object_map (물체 지도)
-     흐름: 카메라 → object_detector → (탐지·마스크, 복사 없음) → object_map → /perception/objects → explorer → /cmd_vel
+<!-- 탐사 노드를 한 프로세스 · 한 스레드에 (컨테이너 /app, rclcpp component_container = 한 스레드 실행기, 프로세스 안 전달 켬).
+     혼자 띄우지 않는다 — 실물 real.launch.xml · 시뮬 sim.launch.xml 이 include 한다 (지도는 mapping.launch.xml, 인식은 perception.launch.xml 의 /perception_container).
+     /app 안:  /explore/explorer (탐사: 위층 규칙 + 아래층 A*). 물체는 /perception/objects 로 받는다 (→ "○○ 로 가" 후보)
      늘 꺼진 채 뜬다 → 통합 뷰어(limo_fire_viewer) 🗺 탐사 → ▶ 탐사 시작 또는 ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}" (리모컨 오토일 때만)
      "○○ 로 가": ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}" (빈 글 = 지움) · 진행 /explore/goal_status -->
 <launch>
   <arg name="dry_run" default="true" description="true: /cmd_vel 안 냄 (/explore/cmd_debug 에만) · false: 실제 주행"/>
-  <arg name="perception" default="false" description="true: YOLO 탐지 + 물체 지도를 같은 프로세스에 (찾은 물체가 지도에 남고 '○○ 로 가' 후보가 됨)"/>
-  <arg name="stack" default="false" description="true: Cartographer(지도 TF map → odom) 같이"/>
   <arg name="debug" default="false" description="true: 화면 표시 토픽(/explore/candidates …)도 냄 — 통합 뷰어 탐사 후보 (real · sim.launch.xml 은 true)"/>
   <arg name="require_rc" default="true" description="true: 리모컨 오토(/rc_state)일 때만 주행 · false: 리모컨이 없는 시뮬(sim.launch.xml)만"/>
   <arg name="record" default="" description="입력·명령 녹화 파일 (비우면 안 씀 — low_explore_replay 로 다시 돌림)"/>
-  <arg name="perception_config" default="yolo_fire.yaml" description="인식 설정 (limo_fire_perception/config) — 우리 화재 7 종 탐지기"/>
-  <arg name="objects_file" default="" description="물체 지도 파일 (있으면 켤 때 읽음)"/>
+  <arg name="perception_config" default="yolo_fire.yaml" description="인식 클래스 이름 파일 (limo_fire_perception/config) — '○○ 로 가' 이름 맞추기"/>
   <arg name="camera_in_app" default="false" description="true: 카메라 드라이버(Orbbec)를 /app 안에 — 카메라 → 우리 노드가 공유 메모리·UDP 없이 프로세스 안. robot.launch.xml camera:=false 와 같이"/>
   <arg name="params_override" default="$(find-pkg-share limo_fire_explore)/config/explorer.yaml" description="explorer.yaml 위에 덮을 설정 (시뮬: explorer_sim.yaml)"/>
-
-  <group if="$(var stack)">
-    <include file="$(find-pkg-share limo_fire_bringup)/launch/mapping.launch.xml"/>
-  </group>
 
   <!-- CUDA 커널을 쓸 때만 올림(지연 로딩): GPU·CPU 메모리를 줄인다 -->
   <set_env name="CUDA_MODULE_LOADING" value="LAZY"/>
@@ -37,19 +27,9 @@
     </composable_node>
   </node_container>
 
-  <!-- 인식 두 노드의 정의는 perception.launch.xml 한 곳 — 여기서는 그 파일로 /app 에 올린다 (group: 조건 + Humble 인자 샘 막기) -->
-  <group if="$(var perception)">
-    <include file="$(find-pkg-share limo_fire_perception)/launch/perception.launch.xml">
-      <arg name="new_container" value="false"/>
-      <arg name="container" value="/app"/>
-      <arg name="config" value="$(var perception_config)"/>
-      <arg name="objects_file" value="$(var objects_file)"/>
-    </include>
-  </group>
-
   <!-- 카메라를 /app 안에 (camera_in_app:=true, robot.launch.xml camera:=false 와 짝). 이 노드만 프로세스 안 전달을 끔: 드라이버가 transient_local 발행자
        (depth_to_color 등)를 만들어 켜면 rclcpp 가 거부. 그래도 같은 DDS 참가자 안이라 Fast DDS 가 프로세스 안으로 바로 넘김(공유 메모리·UDP 안 거침).
-       대가: 카메라 SDK 가 죽으면 /app(탐사·인식)도 같이 죽음. 로봇 시험 차례는 docs/runtime_io.md "카메라를 /app 에" -->
+       대가: 카메라 SDK 가 죽으면 /app(탐사)도 같이 죽음. 로봇 시험 차례는 docs/runtime_io.md "카메라를 /app 에" -->
   <group if="$(var camera_in_app)">
     <load_composable_node target="/app">
       <composable_node pkg="orbbec_camera" plugin="orbbec_camera::OBCameraNodeDriver" name="camera" namespace="camera">

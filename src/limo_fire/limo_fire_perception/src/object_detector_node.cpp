@@ -6,7 +6,7 @@
 // GPU 가 일하는 동안 poll_period 타이머가 "끝났나" 만 물어(cudaEventQuery — 기다리지 않음) 끝났으면 결과를 꺼내 발행한다.
 //   영상 받음 → 빈 GPU 면 바로 걸기 · 일하는 중이면 가장 최근 장 하나만 쥠(앞 것은 버림 — 늦은 탐지보다 최신 탐지)
 //   끝남 → 결과 꺼냄 → 쥔 장이 있으면 GPU 에 먼저 걸고 → 앞 장 결과 발행 (GPU 와 겹침)
-// 그래서 한 스레드 컨테이너(app.launch.xml — object_map · explorer 와 같이)에서도 추론을 기다리며 실행기를 막지 않는다.
+// 그래서 한 스레드 컨테이너(/perception_container — object_map 과 같이)에서도 추론을 기다리며 실행기를 막지 않는다.
 // 결과 영상(~/detection_image)은 구독자가 있을 때만, 초당 image_max_hz 장까지만 만들고(탐지는 장마다), vis_release_s 초 동안 구독자가 없으면 그 GPU 버퍼·그래프를 푼다
 // 컴포넌트라 카메라 드라이버·object_map 과 한 프로세스에 올리면 영상·탐지·마스크를 복사 없이 주고받는다
 #include <chrono>

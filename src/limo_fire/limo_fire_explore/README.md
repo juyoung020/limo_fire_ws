@@ -93,12 +93,12 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
 > **구성:** 위층 규칙(`scripts/cand_view.h` 후보 0 번 = 점수 1 등, 지금 목표 붙듦 — `Ctl::cand_pick`) + 아래층 A* 경로 추종(규칙 추종기 — 유일한 아래층).
 > 노드에는 이 위층 하나만 있다 — 기준선 위층(fuel · slot0)은 2026-11-18 노드에서 빼고 시뮬 도구(`low_explore_check --upper …` · `combine_run`)에만 남겼다.
 > 위층 언어 모델(로봇 안 서버에 묻던 것)은 2026-11-23 에 지웠다 — 쓰지 않는다. 그때 코드는 이 커밋 전 이력에.
-> 실행: ① `robot.launch.xml` → ② `ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=false [perception:=true]` + 통합 뷰어 → 리모컨 SWB 위 + 뷰어 탐사 단추. 멈춤은 SWB 내림.
+> 실행: `ros2 launch limo_fire_bringup real.launch.xml`(로봇 · Cartographer · 인식 · 탐사 `/app` · 통합 뷰어 한 번에, 탐사는 꺼진 채) → 리모컨 SWB 위 + 뷰어 탐사 단추. 멈춤은 SWB 내림.
 
-**한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 `/explore/explorer`(+ 손으로 `perception:=true` 를 주면 `/perception/object_detector` · `/perception/object_map` 도)를
-컨테이너 `/app` 하나(`component_container` — 실행기 스레드 하나)에 올린다. 그 스레드가 차례로: 영상을 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 물체 지도에 → `/scan` 한 장마다 걸음 하나
-(`on_scan_tf`: 감각 `sense` → 깊이 `read_depth` → 위층 `decide` → A* 추종 → `publish_cmd`). 오래 걸리는 것(GPU · TF)은 모두 묻기만 하고 기다리지 않는다.
-실물 한 번에 실행(`real.launch.xml`, 11-20 ~)은 `perception:=false` 로 탐사만 `/app` 에 올리고 인식은 `/perception_container` 에 따로 띄운다. 프로세스·스레드·토픽 표는 [docs/runtime_io.md](../../../docs/runtime_io.md).
+**한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 `/explore/explorer` 를
+컨테이너 `/app` 하나(`component_container` — 실행기 스레드 하나)에 올린다(11-18 ~ 11-20 에는 인식 둘도 같은 `/app` 에 있어, 그 스레드가 영상을 GPU 에 걸고 → 끝난 탐지를 물체 지도에 넣는 일도 했다). 그 스레드가 `/scan` 한 장마다 걸음 하나
+(`on_scan_tf`: 감각 `sense` → 깊이 `read_depth` → 위층 `decide` → A* 추종 → `publish_cmd`). 오래 걸리는 것(TF)은 묻기만 하고 기다리지 않는다.
+11-20 부터 인식은 `/perception_container`(`perception.launch.xml`)에 따로 뜬다. `app.launch.xml` 은 손으로 띄우지 않고 `real.launch.xml`(실물) · `sim.launch.xml`(시뮬)이 include 한다 (2026-12-13 부터 — `stack`·`perception` 인자는 없앰). 프로세스·스레드·토픽 표는 [docs/runtime_io.md](../../../docs/runtime_io.md).
 
 시뮬(`low_explore_check` · `combine_run`)과 **같은 코드·같은 값**으로 로봇이 탐사한다. 위층이 로봇이 쌓은 지도에서 목표를 고르고(결정 차례 1 s), 아래층 규칙 추종기(로봇 지도 A* `plan_ref.h` + 경로 추종 `path_step_*` — `RobotEnv::low_act` 계층형 가지)가 0.1 s 마다 `/cmd_vel` 을 낸다.
 Nav2 는 쓰지 않는다. Cartographer 는 지도 자세(TF `map → base_link`)만 준다. 관측 설정은 `train/explore/sim/config/env.yaml` 그대로.
@@ -244,39 +244,34 @@ launch 인자는 `dry_run` · `record` 등뿐이고, 나머지 값(`camera_layer
 cd $WS && git pull --rebase --autostash && source env.sh
 colcon build --packages-select limo_fire_explore limo_fire_navigation limo_fire_perception limo_fire_viewer && source install/local_setup.bash
 
-# 터미널 1 — 센서·섀시·EKF (대시보드 limo_base 가 떠 있으면 켜지 않는다 — 섀시 포트는 하나만)
-ros2 launch limo_fire_bringup robot.launch.xml
+# 터미널 1 — 로봇 한 번에: 센서·섀시·EKF + Cartographer + Nav2 + 인식 + /app(explorer, 꺼진 채) + 통합 뷰어
+#   (대시보드 limo_base 가 떠 있으면 robot:=false — 섀시 포트는 하나만. PC 에서 볼 때는 viewer:=false, PC 에서 viewer.launch.xml robot:=<로봇 IP>)
+#   real.launch.xml 은 탐사에 dry_run:=false 를 넘긴다 — dry run 을 고르는 인자가 없어, ▶ 를 누르면 (리모컨 오토일 때) 바로 주행한다
+ros2 launch limo_fire_bringup real.launch.xml
 
-# 터미널 2 — 1) dry run 먼저: Cartographer + /app(explorer [+ 인식]), /cmd_vel 안 냄
-ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=true [perception:=true]
-# 터미널 3 — 화면 (통합 뷰어)
-ros2 launch limo_fire_viewer viewer.launch.xml
-#   뷰어 🗺 탐사 → ▶ 탐사 시작. 확인할 것:
+# 점검표를 다 확인한 뒤에만 — 뷰어 🗺 탐사 → ▶ 탐사 시작 (리모컨 SWB 위). 확인할 것:
+ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"    # 버튼과 같음
 ros2 topic echo /explore/status          # running · 리모컨 오토 · 목표 칸 · 명령 · 시간
 ros2 topic echo /explore/cmd_debug       # 낼 명령 (v ≤ 1.0 m/s, ω ≤ 3.14 rad/s)
 #   리모컨 SWB 를 내렸다 올림 → /explore/state paused 로 바뀌고, 올려도 paused 그대로인지 (다시 버튼을 눌러야 running)
-
-# 2) 점검표를 다 확인한 뒤에만 — 실제 주행
-ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=false [perception:=true]
-ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"    # 버튼과 같음
 ros2 topic echo /explore/done            # true 면 끝 (지도 닫힘)
 ```
 
 **멈추는 법** (어느 것이든): 리모컨 SWB 를 내림(오토 해제 — 섀시가 ROS 명령을 안 받고 노드도 꺼짐) · RViz 버튼 OFF ·
-`ros2 service call /explore/enable std_srvs/srv/SetBool "{data: false}"` · 터미널 2 Ctrl+C (마지막 명령이 남지 않게 SWB 를 먼저 내린다).
+`ros2 service call /explore/enable std_srvs/srv/SetBool "{data: false}"` · 터미널 1 Ctrl+C (`real.launch.xml` 전체가 꺼짐. 마지막 명령이 남지 않게 SWB 를 먼저 내린다).
 
 **실제 주행 전 점검표**
 - [ ] 충전기를 뺐다 (꽂힌 채 움직이지 않는다)
 - [ ] 주행할 곳이 비었다 — 사람·깨질 것 치움, 지도가 닫히는 공간(문 닫음)
 - [ ] 사람이 로봇 곁에서 리모컨을 들고 있다 (SWB 를 바로 내릴 수 있게)
 - [ ] 리모컨이 켜졌고 오토 모드 (SWB 위) — `ros2 topic echo /rc_state --field buttons` 의 둘째 값이 2
-- [ ] dry run 에서 `/explore/status` 가 running, 목표·`/explore/cmd_debug` 가 말이 되고, SWB 내림 → paused 를 봤다
+- [ ] 처음 ▶ 뒤 `/explore/status` 가 running, 목표·`/explore/cmd_debug` 가 말이 되고, SWB 내림 → paused 를 봤다 (`real.launch.xml` 은 dry run 없이 바로 주행 — SWB 를 바로 내릴 수 있게)
 - [ ] 다른 주행 노드(Nav2 목표·click_patrol·임무 BT·teleop)가 `/cmd_vel` 을 안 낸다 — `ros2 topic info /cmd_vel` 의 발행자가 없거나 explorer 뿐
 - [ ] 젯슨 시간: `/explore/status` 의 평균 걸음 + 관측 + 위층이 100 ms 안 (넘으면 멈추고 알림)
 
-### 탐사 중 "○○ 로 가" (물체 지도 · `perception:=true`)
+### 탐사 중 "○○ 로 가" (물체 지도)
 
-`app.launch.xml perception:=true` 면 YOLO 분할 + 물체 지도(limo_fire_perception)가 같은 프로세스 `/app` 에 같이 뜬다. 지시는 explorer 가 직접 받는다.
+`real.launch.xml`(인식 `perception` 기본 true)이면 YOLO 분할 + 물체 지도(limo_fire_perception)가 `/perception_container` 에 뜨고, explorer 는 `/perception/objects` 를 받는다. 지시는 explorer 가 직접 받는다.
 
 규칙으로 바로 감 (`include/limo_fire_explore/object_pick.h`, 저장 지도 `object_goto` 와 같은 코드 — 시험 `test/test_object_pick.cpp`):
 글에 물체 이름(`fire-1` · `fire_extinguisher-2` — `/perception/objects` 의 id)이 있으면 그 물체, 아니면 클래스 낱말(`goal_class_words` "소화기=fire_extinguisher" 꼴 · 클래스 이름 그대로)로

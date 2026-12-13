@@ -69,9 +69,7 @@
   <group if="$(var explore)">
     <set_parameter name="use_sim_time" value="true"/>
     <include file="$(find-pkg-share limo_fire_explore)/launch/app.launch.xml">
-      <arg name="stack" value="false"/>
       <arg name="debug" value="true"/>
-      <arg name="perception" value="false"/>
       <arg name="dry_run" value="false"/>
       <arg name="require_rc" value="false"/>
       <arg name="params_override" value="$(find-pkg-share limo_fire_explore)/config/explorer_sim.yaml"/>

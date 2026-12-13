@@ -76,9 +76,7 @@
        멈춘 채 뜨고 뷰어 프론티어 탐사 단추(/explore/enable)로 켬. 인식은 아래 perception 이 따로 띄움 -->
   <group if="$(var explore)">
     <include file="$(find-pkg-share limo_fire_explore)/launch/app.launch.xml">
-      <arg name="stack" value="false"/>
       <arg name="debug" value="true"/>
-      <arg name="perception" value="false"/>
       <arg name="dry_run" value="false"/>
     </include>
   </group>

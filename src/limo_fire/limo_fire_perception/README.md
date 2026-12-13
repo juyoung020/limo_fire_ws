@@ -8,7 +8,7 @@ ros2 launch limo_fire_perception perception.launch.xml          # 탐지 + 물�
 
 - `object_detector`·`object_map` 는 컴포넌트(`limo_fire_perception::ObjectDetectorNode`, `::ObjectMapNode`). 같은 이름의 실행 파일도 있다
 - 로봇 한 번에 실행(`real.launch.xml`, 11-20 ~)과 시뮬(`sim.launch.xml perception:=true`)은 이 파일(`perception.launch.xml`)로 둘을 자기 컨테이너 `/perception_container` 에 올린다 (프로세스 안 전달로 탐지·마스크를 복사 없이).
-  손으로 `limo_fire_explore app.launch.xml perception:=true` 를 띄우면 탐사 노드와 같은 한 스레드 컨테이너 `/app` 에 올라간다.
+  탐사 노드(`/app`)와는 다른 프로세스다 — 둘을 `/app` 하나에 올리던 `limo_fire_explore app.launch.xml perception` 인자는 2026-12-13 에 없앴다.
   YOLO 는 스레드를 따로 두지 않는다: 실행기 콜백이 GPU 에 걸고, GPU 에 건 장이 있을 때만 도는 `poll_period`(2 ms) 타이머가 끝났나 묻기만 한다(아래 "한 스레드")
 - 카메라 드라이버(Orbbec) 컨테이너에는 올리지 않는다: 드라이버가 transient_local 발행자를 만들어 프로세스 안 전달을 켤 수 없고
   (켜면 rclcpp 가 노드 생성을 거부), 같은 프로세스여도 직렬화는 그대로라 이득이 작은데 YOLO 가 죽으면 카메라도 같이 죽는다
@@ -204,7 +204,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 - **물체 지도 파일**: 한 줄에 물체 하나 — 클래스 · 번호 · 가운데 x y z · 방향 · 본 횟수 · 최고 점수 · 넓이 · 너비 · 마지막 본 시각 · 발자국 칸(`gx,gy,횟수`). map 좌표.
   `objects_file` 이 있으면 켤 때 읽고(저장한 지도로 다시 돌 때), `~/save` 는 그 파일에, `~/save_to`(std_msgs/String 경로)는 준 경로에 쓴다.
   `limo_fire_bringup save_map.launch.xml` 이 지도와 같은 이름으로 `<이름>_objects.txt` 를 옆에 저장한다. 다시 돌 때 `objects_file:=…/<이름>_objects.txt`.
-- 탐사 중 보기: `ros2 launch limo_fire_explore app.launch.xml … perception:=true` — 탐사 RViz 가 같은 `/perception/markers` 를 그린다.
+- 탐사 중 보기: `ros2 launch limo_fire_bringup real.launch.xml` (탐사·인식이 같이 뜸) — 통합 뷰어가 `/perception/objects` 를 지도에 그린다.
 
 ## 바닥 광선 거리 (가상 깊이)
 

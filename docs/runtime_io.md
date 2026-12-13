@@ -3,7 +3,7 @@
 로봇에서 합친 탐사(규칙 위층 + A*)와 물체 지도를 돌릴 때 **어느 프로세스·스레드가 무엇을 받아 무엇을 내는지** 한 곳에 모은다.
 계획이 아니라 **지금 코드**(2026-11-18 한 프로세스 정리 뒤) 기준이다. 센서 자체의 사양·실측 주기 근거는 [sensor_topics.md](sensor_topics.md), 이름·메시지 규약은 [conventions.md](conventions.md).
 
-**몇 줄로**: 로봇 드라이버(`robot.launch.xml`)는 따로 프로세스들이고, 탐사는 프로세스 `/app`(실행기 스레드 하나, `app.launch.xml`)다. 실물 한 번에 실행(`real.launch.xml`)은 인식을 `/perception_container` 로 따로 띄운다(11-20). 아래 "한 스레드" 설명은 `app.launch.xml perception:=true` 로 인식까지 `/app` 에 올렸을 때다.
+**몇 줄로**: 로봇 드라이버(`robot.launch.xml`)는 따로 프로세스들이고, 탐사는 프로세스 `/app`(실행기 스레드 하나, `app.launch.xml`)다. 인식은 컨테이너 `/perception_container`(`perception.launch.xml`)에 따로 뜬다(11-20). 로봇은 `real.launch.xml`(시뮬은 `sim.launch.xml`) 하나로 띄우고, 둘이 `app.launch.xml`·`perception.launch.xml` 을 include 한다(2026-12-13 부터 — `app.launch.xml` 의 `stack`·`perception` 인자는 없앰). 아래 "한 스레드" 설명(인식까지 `/app` 안)은 11-18 ~ 11-20 의 옛 구성이다.
 그 한 스레드가 차례로: 영상을 받아 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 꺼내 물체 지도에 넣고 → 라이다 한 장마다 탐사 걸음 하나
 (지도·관측 → 규칙 위층(점수 1 등 후보) → A* 추종) → `/cmd_vel`. 위층은 규칙이라 밖에 묻는 서버가 없다.
 
@@ -19,21 +19,20 @@
 | 모듈 | 노드 | 받는 것 | 내는 것 | launch | 확인 |
 |---|---|---|---|---|---|
 | 로봇 (섀시·센서) | `/limo/limo_fire_base` · `/ydlidar_ros2_driver_node` · `/camera/camera` · `/ekf_filter_node_odom` | `/cmd_vel` | `/odom` `/imu` `/rc_state` `/scan` `/camera/color/image_raw` `/camera/depth/image_raw` `/odometry/filtered` TF | `limo_fire_bringup robot.launch.xml` | `ros2 topic hz /scan` · `ros2 topic echo /rc_state --once` |
-| 지도 (SLAM) | `cartographer_node` · `cartographer_occupancy_grid_node` | `/scan` `/imu` `/odometry/filtered` | `/map`, TF `map→odom`(단독 `mapping.launch.xml` 기본) 또는 `/tracked_pose`(`real`·`sim` 은 `map_odom_tf:=false` → `smoke_mode` 가 `map→odom`) | `app.launch.xml stack:=true` (= `limo_fire_bringup mapping.launch.xml`) | `ros2 run tf2_ros tf2_echo map base_link` |
-| 탐사 | `/explore/explorer` (컨테이너 `/app`) | `/scan` `/odom` `/imu` `/camera/depth/*` `/rc_state` TF, `/explore/goal` `/perception/objects` | `/cmd_vel`(dry_run:=false) `/explore/status` `/explore/state` `/explore/done` `/explore/goal_status`, debug 면 `/explore/cmd_debug` `/explore/candidates` `/explore/candidates_text` `/explore/goal_marker` | `limo_fire_explore app.launch.xml` | `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"` · `ros2 topic echo /explore/status` |
-| 물체로 가기 | (탐사 안) `/explore/explorer` | `/explore/goal` (글, 빈 글 = 지움) | `/explore/goal_status` | `app.launch.xml perception:=true` | `ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}"` · `ros2 topic echo /explore/goal_status` |
-| 인식 | `/perception/object_detector` · `/perception/object_map` (`real.launch.xml` 은 컨테이너 `/perception_container`, `app.launch.xml perception:=true` 면 `/app`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `app.launch.xml perception:=true` | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
+| 지도 (SLAM) | `cartographer_node` · `cartographer_occupancy_grid_node` | `/scan` `/imu` `/odometry/filtered` | `/map`, TF `map→odom`(단독 `mapping.launch.xml` 기본) 또는 `/tracked_pose`(`real`·`sim` 은 `map_odom_tf:=false` → `smoke_mode` 가 `map→odom`) | `real.launch.xml`(`slam:=true` 기본 → `limo_fire_bringup mapping.launch.xml map_odom_tf:=false`) | `ros2 run tf2_ros tf2_echo map base_link` |
+| 탐사 | `/explore/explorer` (컨테이너 `/app`) | `/scan` `/odom` `/imu` `/camera/depth/*` `/rc_state` TF, `/explore/goal` `/perception/objects` | `/cmd_vel`(dry_run:=false) `/explore/status` `/explore/state` `/explore/done` `/explore/goal_status`, debug 면 `/explore/cmd_debug` `/explore/candidates` `/explore/candidates_text` `/explore/goal_marker` | `real.launch.xml`(`explore:=true` 기본 → `limo_fire_explore app.launch.xml`) | `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"` · `ros2 topic echo /explore/status` |
+| 물체로 가기 | (탐사 안) `/explore/explorer` | `/explore/goal` (글, 빈 글 = 지움) | `/explore/goal_status` | `real.launch.xml` (탐사 + 인식, 둘 다 기본) | `ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}"` · `ros2 topic echo /explore/goal_status` |
+| 인식 | `/perception/object_detector` · `/perception/object_map` (컨테이너 `/perception_container`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `real.launch.xml`(`perception:=true` 기본 → `limo_fire_perception perception.launch.xml`) | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
 | 주행 (Nav2, 저장 지도) | Nav2 노드들 · `/explore/object_goto` | `/map` `/scan` TF, `/goal_pose`, `/explore/goal` | `/cmd_vel`, `/plan`, `/explore/goal_status` | `limo_fire_bringup navigation.launch.xml` | `ros2 action list` |
 | 화면 | `/limo_fire_viewer` (통합 뷰어) | 위 표시 토픽 | `/explore/enable` 등 모드 단추 서비스 부름 | `limo_fire_viewer viewer.launch.xml` (따로) | |
 
-로봇에서 띄우는 것은 둘뿐이다(화면은 통합 뷰어를 따로 — PC 에서 원격으로도):
+로봇에서 띄우는 것은 하나뿐이다(화면은 통합 뷰어 — 기본 이 컴퓨터 화면, PC 에서 원격으로 볼 때는 로봇 `viewer:=false`):
 
 ```bash
-ros2 launch limo_fire_bringup robot.launch.xml                                  # 1) 로봇 드라이버 (센서·섀시·EKF)
-ros2 launch limo_fire_explore app.launch.xml perception:=true stack:=true debug:=true  # 2) 우리 프로세스 /app (+ Cartographer)
+ros2 launch limo_fire_bringup real.launch.xml   # 로봇 드라이버 + Cartographer + Nav2 + 탐사 /app + 인식 /perception_container + 뷰어 … (다 멈춘 채 뜸)
 ```
 
-`app.launch.xml` 인자: `perception`(인식 같이) · `stack`(Cartographer) · `dry_run`(기본 true — `/cmd_vel` 안 냄) · `debug`(화면 표시 토픽 — 탐사 후보, 기본 false) · `record` · `perception_config` · `objects_file` · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에").
+`app.launch.xml` 은 손으로 띄우지 않는다 — `real`·`sim.launch.xml` 이 include 한다. 인자: `dry_run`(기본 true — `/cmd_vel` 안 냄. `real`·`sim` 은 false 를 넘기고 탐사는 꺼진 채 뜸) · `debug`(화면 표시 토픽 — 탐사 후보, 기본 false, `real`·`sim` 은 true) · `require_rc` · `record` · `perception_config`(클래스 이름 파일 — "○○ 로 가" 이름 맞추기) · `camera_in_app`(카메라 드라이버도 `/app` 안에 — `robot.launch.xml camera:=false` 와 짝, 로봇 확인 전, 아래 "카메라를 /app 에") · `params_override`.
 
 ## 한눈에 — 데이터 흐름
 
@@ -45,27 +44,29 @@ flowchart LR
     OB["/camera/camera<br>Orbbec Dabai DC1"]
     EKF["/ekf_filter_node_odom"]
   end
-  CG["cartographer<br>(stack:=true)"]
-  subgraph APP["/app — 프로세스 하나 · 실행기 스레드 하나 (app.launch.xml)"]
+  CG["cartographer<br>(real·sim: pose_only, TF 안 냄)"]
+  SM["/smoke_mode<br>(navigation.launch.xml)"]
+  subgraph PC["/perception_container — 실행기 스레드 하나 (perception.launch.xml)"]
     YO["/perception/object_detector<br>GPU 비동기"]
     OM["/perception/object_map"]
+  end
+  subgraph APP["/app — 프로세스 하나 · 실행기 스레드 하나 (app.launch.xml)"]
     EX["/explore/explorer"]
-    DS(["깊이 구독 하나<br>shared_image"])
   end
   RV["RViz"]
   USER(("사람"))
 
   OB -- "컬러 30 Hz" --> YO
   YO -- "탐지 · 마스크 (프로세스 안, 복사 없음)" --> OM
-  OB -- "깊이 30 Hz" --> DS
-  DS -- "같은 포인터" --> OM
-  DS -- "같은 포인터" --> EX
+  OB -- "깊이 30 Hz" --> OM
+  OB -- "깊이 30 Hz" --> EX
   YD -- "/scan 10 Hz" --> EX
   YD --> CG
   LB -- "/odom · /imu · /rc_state" --> EX
   EKF --> CG
-  CG -- "TF map→odom" --> EX
-  CG -- "TF map→odom" --> OM
+  CG -- "/tracked_pose (smoke_slam_handover 거쳐)" --> SM
+  SM -- "TF map→odom" --> EX
+  SM -- "TF map→odom" --> OM
   OM -- "/perception/objects 10 Hz" --> EX
   USER -- "/explore/goal" --> EX
   EX -- "/cmd_vel 10 Hz" --> LB
@@ -82,10 +83,11 @@ flowchart LR
 | launch | 프로세스 (노드) | 켜는 조건 |
 |---|---|---|
 | `limo_fire_bringup/robot.launch.xml` | `robot_state_publisher` · `joint_state_publisher` · `/limo/limo_fire_base` · `/camera/camera_container`(컴포넌트 `/camera/camera`) · `/ydlidar_ros2_driver_node` · `/ekf_filter_node_odom` · `esp32_bridge` · `rviz2` · `jetson_clocks`(한 번 돌고 끝) | 섀시·EKF 는 `base:=true`(기본), 카메라는 `camera:=true`(기본 — `false` 면 `/app` 이 올림), ESP32 는 `esp32:=true`, RViz 는 `viz:=true` |
-| `limo_fire_explore/app.launch.xml` | **`/app`** (`component_container` — 한 스레드 실행기, 컴포넌트 `/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`, 모두 `use_intra_process_comms`) | 인식은 `perception:=true` (화면은 통합 뷰어 따로) |
-| ↳ `stack:=true` | `mapping.launch.xml`: `cartographer_node` · `cartographer_occupancy_grid_node` | |
+| `limo_fire_bringup/real.launch.xml` | 아래 것들을 include: `robot.launch.xml` · `mapping.launch.xml`(`map_odom_tf:=false` — `cartographer_node` · `cartographer_occupancy_grid_node`) · `navigation.launch.xml`(Nav2 · `smoke_mode` · `smoke_slam_handover`) · `app.launch.xml` · `perception.launch.xml` · 순찰 · 조준 · 녹화 · 임무 BT · 뷰어 | 실물은 이것 하나로 띄운다. 켜고 끄는 인자(`robot` `slam` `explore` `perception` `bt` `viewer` `esp32` `aim` `recorder` …) 기본 true |
+| `limo_fire_explore/app.launch.xml` | **`/app`** (`component_container` — 한 스레드 실행기, 컴포넌트 `/explore/explorer`, `use_intra_process_comms`) | `real`·`sim` 의 `explore:=true` |
+| `limo_fire_perception/perception.launch.xml` | **`/perception_container`** (한 스레드 실행기, `/perception/object_detector` · `/perception/object_map`, 프로세스 안 전달) | `real` 의 `perception:=true`(기본) · `sim` 의 `perception:=true` |
 
-- 시뮬(`sim.launch.xml perception:=true`)은 인식만 `limo_fire_perception/perception.launch.xml`(자기 컨테이너 `/perception_container`)로 띄운다 — 탐사 노드 없이.
+- 시뮬(`sim.launch.xml`)도 같은 짜임이다: 탐사는 `explore`(기본 `slam` 과 같음)면 `/app`, 인식은 `perception:=true` 면 `/perception_container`.
 - 저장 지도 주행(`navigation.launch.xml`)의 "○○ 로 가" 는 `limo_fire_navigation object_goto`(따로 프로세스, Nav2 액션). `/app` 과 같이 띄우지 않는다(둘 다 `/explore/goal` 을 받음).
 - `env.sh` 는 RMW 를 정하지 않으므로 Humble 기본(Fast DDS 2.6)이다. 프로세스 사이는 DDS(직렬화 → 공유 메모리·UDP → 역직렬화), `/app` 안은 프로세스 안 전달(포인터).
   `env.sh` 가 `FASTRTPS_DEFAULT_PROFILES_FILE` 로 공유 메모리 칸을 4 MB 로 키운 설정을 고른다(아래 "DDS 설정") — 카메라와 `/app` 을 모두 `env.sh` 셸에서 띄운다.
@@ -163,15 +165,14 @@ Fast DDS 문서: "Setting a segment_size close to or smaller than the data size 
 
 ### 카메라를 /app 에 (`camera_in_app:=true` — 기본 꺼짐, 로봇에서 확인 전)
 
-```bash
-ros2 launch limo_fire_bringup robot.launch.xml camera:=false                                  # 카메라만 빼고 드라이버들
-ros2 launch limo_fire_explore app.launch.xml perception:=true camera_in_app:=true [stack:=true]  # Orbbec 컴포넌트도 /app 에
-```
+`robot.launch.xml camera:=false`(카메라만 빼고 드라이버들) + `app.launch.xml camera_in_app:=true`(Orbbec 컴포넌트도 `/app` 에) 짝이다.
+**`real.launch.xml` 에는 이 둘을 넘길 인자가 아직 없다** — 로봇에서 시험하려면 먼저 `real.launch.xml` 에 인자를 더해 `robot.launch.xml` 에 `camera:=false`, `app.launch.xml` 에 `camera_in_app:=true` 가 가게 해야 한다.
+2026-12-13 지금은 인식이 `/perception_container` 라, 카메라를 `/app` 에 올려도 프로세스 안으로 받는 것은 `explorer`(깊이)뿐이고 `object_detector` 는 그대로 프로세스 사이로 받는다 (아래 이득 표는 인식도 `/app` 에 있던 때 잰 것).
 
 - Orbbec 컴포넌트(`orbbec_camera::OBCameraNodeDriver`, 같은 `config/orbbec_dabai_dc1.yaml`, 이름 `/camera/camera` 그대로)를 `/app` 에 올리고 **이 노드만** 프로세스 안 전달을 끈다
   (드라이버의 transient_local 발행자 `depth_to_color` 등 때문에 켜면 rclcpp 가 거부). 같은 프로세스 = 같은 DDS 참가자라 Fast DDS 가 영상을 공유 메모리·UDP 없이 받는 쪽에 바로 넘긴다
   (직렬화 1 · 역직렬화 1 은 남음 — 깊이는 구독 하나라 1 번).
-- 대가: 카메라 SDK 가 죽거나 멈추면 `/app`(탐사·인식·`/cmd_vel`)도 같이 죽는다. 드라이버 스레드(SDK 프레임 콜백 · 컬러 스레드)가 `/app` 에 들어오고, 드라이버의 실행기 콜백(TF 10 Hz 등)이 우리 한 스레드 실행기에서 돈다.
+- 대가: 카메라 SDK 가 죽거나 멈추면 `/app`(탐사·`/cmd_vel`)도 같이 죽는다. 드라이버 스레드(SDK 프레임 콜백 · 컬러 스레드)가 `/app` 에 들어오고, 드라이버의 실행기 콜백(TF 10 Hz 등)이 우리 한 스레드 실행기에서 돈다.
   그래서 기본은 꺼 두고, 로봇에서 아래로 이득이 확인되면 기본을 바꾼다.
 - 기대 이득 (이 PC 합성 카메라 — 깊이 + 컬러 30 Hz, 받기 깊이 2 + 컬러 1, 4 MB 칸, 30 s × 3 번 번갈아. 이때 PC 에 다른 사람 작업이 돌아 부하 평균 24):
 
@@ -183,13 +184,13 @@ ros2 launch limo_fire_explore app.launch.xml perception:=true camera_in_app:=tru
 
   (합성 발행자는 장마다 1.5 MB 를 채우는 몫도 들어 있다 — 실물 드라이버의 MJPG 풀기·정렬 몫은 그대로라 로봇 이득은 CPU 2 % 안팎·지연 1 ms 안팎으로 본다.)
 
-**로봇에서 확인할 차례** (주행 없음 — `dry_run` 기본):
+**로봇에서 확인할 차례** (주행 없음 — 탐사를 켜지 않는다. `real.launch.xml` 은 탐사에 `dry_run:=false` 를 넘기지만 탐사는 꺼진 채 뜬다. 위 인자를 더한 뒤):
 1. 두 터미널 모두 `source env.sh`(DDS 4 MB 설정), `colcon build --packages-select limo_fire_bringup limo_fire_perception limo_fire_explore`.
-2. 앞: `robot.launch.xml` + `app.launch.xml perception:=true` 를 띄우고 60 s 동안 `pidstat -u -p $(pgrep -f __node:=camera_container),$(pgrep -f __node:=app) 5`,
+2. 앞: `real.launch.xml` 을 그대로 띄우고 60 s 동안 `pidstat -u -p $(pgrep -f __node:=camera_container),$(pgrep -f __node:=app),$(pgrep -f __node:=perception_container) 5`,
    `ros2 topic hz /camera/depth/image_raw` · `/camera/color/image_raw`, `object_detector` 5 초 로그의 "콜백 최대 ms", `/explore/status` 의 걸음 ms.
-3. 뒤: 둘 다 끄고 위 두 줄(`camera:=false` · `camera_in_app:=true`)로 띄움. `/app` 로그에 `Loaded node '/camera/camera' in container '/app'`,
-   `ros2 component list` 의 `/app` 아래 `/camera/camera` · `/explore/explorer` · `/perception/object_detector` · `/perception/object_map`.
-4. 같은 것을 잼: `pidstat -u -p $(pgrep -f __node:=app) 5`(앞의 두 프로세스 합과 견줌) · 주기 · 콜백 최대 · 걸음 ms. `ros2 topic info -v /camera/color/image_raw` 에 발행 `/camera/camera` 와 받기 `/perception/object_detector`.
+3. 뒤: 끄고 `camera:=false` · `camera_in_app:=true` 가 가게 다시 띄움. `/app` 로그에 `Loaded node '/camera/camera' in container '/app'`,
+   `ros2 component list` 의 `/app` 아래 `/camera/camera` · `/explore/explorer` (인식 둘은 `/perception_container` 아래).
+4. 같은 것을 잼: `pidstat -u -p $(pgrep -f __node:=app),$(pgrep -f __node:=perception_container) 5`(앞의 세 프로세스 합과 견줌) · 주기 · 콜백 최대 · 걸음 ms. `ros2 topic info -v /camera/color/image_raw` 에 발행 `/camera/camera` 와 받기 `/perception/object_detector`.
 5. 영상 한 장이 `/app` 안에서 끝나는지: `sudo strace -f -c -e trace=sendmsg,sendto -p $(pgrep -f __node:=app)` 10 s — UDP 는 발견·`/perception/*` 의 RViz 몫만이어야 함.
 6. 판정: 주기가 같거나 오르고 CPU 합이 줄면 이득. 카메라 USB 를 뺐다 꽂는 시험은 하지 않는다(`/app` 이 같이 죽을 수 있음 — 죽으면 이 선택지를 버림).
 
@@ -403,7 +404,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 아래 표는 QoS·주기·뜻까지 적은 손 표 (위 생성 칸이 이름·타입의 기준).
 
-컨테이너 `/app` 의 한 스레드 실행기(`perception:=true` 면 인식과 같이). `/scan` 한 장이 걸음 하나(0.1 s)다: 장과 그때의 오도메트리·IMU·깊이를 줄에 두고, **장 시각의** TF `map→base_link` 가 오면(5 ms 마다 다시 봄, `tf_timeout` 0.2 s 넘으면 건너뜀) 처리한다.
+컨테이너 `/app` 의 한 스레드 실행기(탐사만 — 인식은 `/perception_container`). `/scan` 한 장이 걸음 하나(0.1 s)다: 장과 그때의 오도메트리·IMU·깊이를 줄에 두고, **장 시각의** TF `map→base_link` 가 오면(5 ms 마다 다시 봄, `tf_timeout` 0.2 s 넘으면 건너뜀) 처리한다.
 
 | 방향 | 토픽·서비스 | 타입 | QoS | 주기 | frame_id·뜻 |
 |---|---|---|---|---|---|
@@ -495,7 +496,8 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 ```bash
 cargo build --release --manifest-path tools/io_table/Cargo.toml        # 한 번
 source env.sh
-ros2 launch limo_fire_explore app.launch.xml perception:=true debug:=true &   # 센서 없이도 입출력은 다 만들어짐 (dry run). object_detector 는 로봇(TensorRT)에서만
+ros2 launch limo_fire_explore app.launch.xml debug:=true &   # 탐사 /app — 센서 없이도 입출력은 다 만들어짐 (dry run 기본)
+ros2 launch limo_fire_perception perception.launch.xml &       # 인식 /perception_container. object_detector 는 로봇(TensorRT)에서만
 ros2 run limo_fire_navigation object_goto --ros-args -r __ns:=/explore --params-file install/limo_fire_explore/share/limo_fire_explore/config/explorer.yaml &
 tools/io_table/target/release/io_table check     # 다르면 끝 코드 1 과 + / − 줄. 안 떠 있는 노드는 건너뜀 (--all 이면 실패)
 tools/io_table/target/release/io_table write     # 떠 있는 노드 칸을 지금 입출력으로 새로 씀

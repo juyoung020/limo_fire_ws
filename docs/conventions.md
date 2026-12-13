@@ -57,7 +57,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 - **모듈 이름공간**: 모듈의 주 노드는 이름공간을 쓰고 토픽은 이름공간 바로 아래(`/explore/status`). 같은 이름공간의 다른 노드는 자기 이름 아래(`~/` → `/explore/<노드>/<이름>`).
 - **센서·드라이버·표준 토픽은 그대로**: `/scan` `/odom` `/imu` `/camera/*` `/cmd_vel` `/map` `/tf` `/tf_static` `/rc_state`.
 - **팀원 모듈 이름은 그 사람이 정한다** (임무 BT `/mission/*`, 연기 모드, ESP32 다리) — 우리 이름을 바꿀 때는 그쪽의 참조만 고친다.
-- **launch 파일 = 띄우는 것의 이름**: `robot.launch.xml`(로봇 센서·섀시) · `app.launch.xml`(탐사 — 프로세스 `/app`, `perception:=true` 면 인식도) · `perception.launch.xml`(인식, 컨테이너 `/perception_container` — `real.launch.xml` 이 씀) · `navigation.launch.xml`(Nav2).
+- **launch 파일 = 띄우는 것의 이름**: `robot.launch.xml`(로봇 센서·섀시) · `app.launch.xml`(탐사 — 프로세스 `/app`, 탐사만) · `perception.launch.xml`(인식, 컨테이너 `/perception_container`) — 둘 다 `real.launch.xml`·`sim.launch.xml` 이 include 한다 · `navigation.launch.xml`(Nav2).
   노드 하나만 띄우는 launch 는 노드 이름(`approach_aim.launch.xml`). 설정 파일도 노드 이름(`config/explorer.yaml`).
 
 | 모듈 (패키지) | 노드 | 주요 입출력 | launch |
@@ -65,10 +65,10 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 | 탐사 (`limo_fire_explore`) | `/explore/explorer` | `/explore/status` `/explore/state` `/explore/done` `/explore/goal` `/explore/goal_status`, 서비스 `/explore/enable` `/explore/reset`, 액션 `/explore/navigate_to_pose` (nav2_msgs/NavigateToPose — 주행 목표 서버, 상태 `navigating`) (debug: `/explore/goal_marker` `/explore/candidates` `/explore/candidates_text` `/explore/cmd_debug`) | `app.launch.xml` (컨테이너 `/app`)
 | 주행 (`limo_fire_navigation`) | `/explore/object_goto` (저장 지도만) | `/explore/goal` `/explore/goal_status` | `navigation.launch.xml` |
 | 지도 초기화 (`limo_fire_navigation`) | `/map_reset` | 서비스 `/map_reset/reset`, `/map_reset/epoch`(UInt32, latched) `/map_reset/status` — 같은 launch 의 Cartographer 를 다시 띄움 | `mapping.launch.xml` |
-| 인식 (`limo_fire_perception`) | `/perception/object_detector` | `/perception/detections` `/perception/mask` `/perception/detection_image` | `app.launch.xml perception:=true` · `perception.launch.xml`(시뮬) |
+| 인식 (`limo_fire_perception`) | `/perception/object_detector` | `/perception/detections` `/perception/mask` `/perception/detection_image` | `perception.launch.xml` (`real.launch.xml` · `sim.launch.xml perception:=true`) |
 | ESP32 (`limo_fire_esp32_bridge`) | `/esp32_bridge` | `/ultrasonic/*` `/thermal/image` `/thermal/max` `/radar/*` `/diagnostics`, 발사대: 액션 `/launcher/launch`, 서비스 `/launcher/enable`, `/launcher/state` `/launcher/status` | `robot.launch.xml`(`esp32` 기본 true) · `real.launch.xml` |
 | 발사대 조준 (`limo_fire_hardware`) | `/launcher/approach_aim` · `/fire_observation_bridge` | `/launcher/approach_aim/{state,status}`, 서비스 `…/start` `…/cancel`, `/fire/observations` | `approach_aim.launch.xml` · `real_camera_aim.launch.xml` · `real.launch.xml`(`aim` 기본 true) |
-| 인식 (`limo_fire_perception`) | `/perception/object_map` | `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects`, 토픽 `/perception/save_objects_to` | `app.launch.xml perception:=true` · `perception.launch.xml`(시뮬) |
+| 인식 (`limo_fire_perception`) | `/perception/object_map` | `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects`, 토픽 `/perception/save_objects_to` | `perception.launch.xml` (`real.launch.xml` · `sim.launch.xml perception:=true`) |
 | 운용 화면 (`limo_fire_viewer`) | `/limo_fire_viewer` | 표시 토픽은 받기만(config/viewer.yaml). 냄: `/clicked_point` `/initialpose` `/goal_pose`. 부름: `/explore/enable` `/smoke_mode/set` `/smoke_mode/save_map` `/mission/set_patrol` `/click_patrol/{start,stop,undo,clear}` `/map_reset/reset` `/launcher/approach_aim/{start,cancel,get_parameters}` `/launcher/enable`(false 만) `/recorder/record` | `viewer.launch.xml` (`real.launch.xml` 기본 · `sim.launch.xml viewer:=true`) |
 | 녹화 (`limo_fire_recorder`) | `/recorder` | 서비스 `/recorder/record` (limo_fire_msgs/Record: 시작·멈춤, 이름 끝 말), `/recorder/status` (RecorderStatus, latched) — 녹화는 안쪽 노드 `/recorder_bag` 가 구독 | `recorder.launch.xml` (`real.launch.xml`·`sim.launch.xml` 기본, `recorder:=false` 로 끔) |
 

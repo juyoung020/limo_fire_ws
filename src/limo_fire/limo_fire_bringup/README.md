@@ -51,12 +51,10 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 | # | 어디서 | 명령 (모두 `source ~/limo_fire_ws/env.sh` 뒤) | 무엇 |
 |---|---|---|---|
-| 1 | 로봇 | `ros2 launch limo_fire_bringup robot.launch.xml` | 센서·섀시·EKF (항상 먼저) |
-| 2 | 로봇 | `ros2 launch limo_fire_explore app.launch.xml stack:=true dry_run:=false debug:=true` | Cartographer + 탐사 `/explore/explorer`(멈춘 채, Nav2 안 씀) |
-| 3 | PC 또는 로봇 | `ros2 launch limo_fire_viewer viewer.launch.xml` (PC 에서 원격이면 `robot:=<로봇 IP>`) | 운용 화면 |
-| 4 | — | 뷰어 **🗺 탐사 → ▶ 탐사 시작** | 탐사 시작. **■ 탐사 멈춤** 으로 멈춤 |
+| 1 | 로봇 | `ros2 launch limo_fire_bringup real.launch.xml` (PC 에서 볼 때는 `viewer:=false`) | 센서·섀시·EKF + Cartographer + Nav2 + 인식 + 탐사 `/explore/explorer`(멈춘 채, Nav2 안 씀) + 뷰어 (위 "한 줄로 다 켜기") |
+| 2 | PC (원격으로 볼 때만) | `ros2 launch limo_fire_viewer viewer.launch.xml` (테일스케일이면 `robot:=<로봇 IP>`) | 운용 화면 |
+| 3 | — | 뷰어 **🗺 탐사 → ▶ 탐사 시작** | 탐사 시작. **■ 탐사 멈춤** 으로 멈춤 |
 
-- 1·2 와 Nav2·인식·순찰·조준·통합 뷰어까지 한 번에면 `ros2 launch limo_fire_bringup real.launch.xml` (위 "한 줄로 다 켜기").
 - 주행 전 확인은 위 [CLAUDE.md "실물 로봇"](../../../CLAUDE.md) 그대로: 충전기 뺌, 주변 비움, 사람 곁에, 리모컨 오토 모드(SWB 위). 멈춤은 뷰어 단추 또는
   `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: false}"`. 리모컨을 오토에서 내리면 탐사가 `paused` 로 멈춘다.
 - 지도를 남기려면 끝난 뒤 `ros2 launch limo_fire_bringup save_map.launch.xml name:=<이름>`.
@@ -71,11 +69,11 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
    (`fastdds discovery -i 0 -p 11811` 를 로봇에서, 양쪽에 `export ROS_DISCOVERY_SERVER=<로봇 IP>:11811`)를 써야 한다(이 저장소에서 아직 안 해 봄 — **확인 필요**).
 2. **로봇 밖으로 열기 (로봇)**: `env.sh` 는 로봇(`~/wego_ws` 가 있는 컴퓨터)에서 `config/fastdds_localhost.xml`(UDP 를 127.0.0.1 로만 —
    WeGo 대시보드의 `ROS_LOCALHOST_ONLY=1` 과 같은 범위, [hardware.md](../../../docs/hardware.md) "기동")을 고른다. 이러면 로봇 밖에서 토픽이 하나도 안 보인다.
-   로봇의 **1·2 터미널 모두** `env.sh` 다음에 `export FASTRTPS_DEFAULT_PROFILES_FILE=$HOME/limo_fire_ws/src/limo_fire/limo_fire_bringup/config/fastdds.xml`
+   로봇 터미널에서 `env.sh` 다음에 `export FASTRTPS_DEFAULT_PROFILES_FILE=$HOME/limo_fire_ws/src/limo_fire/limo_fire_bringup/config/fastdds.xml`
    을 하고 띄운다(이미 떠 있는 노드는 껐다 다시 켜야 바뀜). `ROS_LOCALHOST_ONLY=1` 은 켜지 않는다(공유 메모리 설정과 섞임 — [runtime_io.md "DDS 설정"](../../../docs/runtime_io.md#dds-설정--공유-메모리-칸-4-mb-limo_fire_bringupconfigfastddsxml)).
    대시보드로 켠 WeGo 노드는 여전히 로봇 안에서만 보인다.
 3. **`ROS_DOMAIN_ID` 맞추기**: 로봇과 PC 가 같은 값이어야 한다. 로봇이 따로 정하지 않았으면 0 (지금 로봇 값은 **확인 필요**: 로봇에서 `echo $ROS_DOMAIN_ID`).
-   같은 Wi-Fi 에 다른 팀 로봇·시뮬이 있으면 둘 다 겹치지 않는 값으로(예: `export ROS_DOMAIN_ID=57`) — 1·2·3 터미널 모두.
+   같은 Wi-Fi 에 다른 팀 로봇·시뮬이 있으면 둘 다 겹치지 않는 값으로(예: `export ROS_DOMAIN_ID=57`) — 로봇·PC 터미널 모두.
 4. **방화벽**: PC 에 ufw 가 켜져 있으면 로봇에서 오는 DDS UDP 를 막는다. `sudo ufw status` 로 보고, 켜져 있으면 `sudo ufw allow in proto udp from <로봇 IP>`.
    (DDS 포트는 도메인마다 7400 + 250 × `ROS_DOMAIN_ID` 부터 — [ROS 2 문서 "About domain ID"](https://docs.ros.org/en/humble/Concepts/Intermediate/About-Domain-ID.html))
 5. **PC 빌드** (한 번): [limo_fire_viewer README "실행"](../limo_fire_viewer/README.md#실행) 의 PC 빌드(`cargo` 등 apt 뒤 `colcon build --packages-select limo_fire_msgs limo_description limo_fire_description limo_fire_perception limo_fire_viewer`).
@@ -87,7 +85,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 ### (나) 젯슨에서 바로 (모니터 꽂음)
 
-`env.sh` 그대로 된다(모두 로봇 안). `real.launch.xml` 은 기본으로 이 화면에 뷰어를 띄운다. 따로 켤 때는 위 차례에서 3 을 로봇 터미널에서.
+`env.sh` 그대로 된다(모두 로봇 안). `real.launch.xml` 은 기본으로 이 화면에 뷰어를 띄운다. 뷰어를 따로 켤 때는 위 차례에서 2 를 로봇 터미널에서.
 
 ### 볼 토픽
 
@@ -132,10 +130,8 @@ ros2 run teleop_twist_keyboard teleop_twist_keyboard --ros-args -p speed:=0.2 -p
 | 맵 | `wego/cartographer_launch.py` | `mapping.launch.xml` |
 | 맵 저장 | `save_map.sh` | `save_map.launch.xml` |
 | 네비게이션 | `wego/navigation_diff_launch.py` | `navigation.launch.xml` |
-| 차선 인식 | `limo_ros2_application/track_application_launch.py` | `lane_tracking.launch.xml` (로봇이 움직임) |
-| 딥러닝 주행 | `dl_ros2_application/dl_track_application.launch.py` | `dl_tracking.launch.xml` (로봇이 움직임, `conda activate dl_env` 필요) |
 
-나머지 버튼은 명령 한 줄이라 launch 를 따로 만들지 않았다.
+차선 인식·딥러닝 주행 버튼(제조사 예제)은 안 쓴다 — 감싸던 우리 launch 도 2026-12-13 지웠다. 나머지 버튼은 명령 한 줄이라 launch 를 따로 만들지 않았다.
 
 | 버튼 | 명령 |
 |---|---|

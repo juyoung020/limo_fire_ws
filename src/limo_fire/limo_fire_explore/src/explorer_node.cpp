@@ -13,7 +13,7 @@
 //   다른 데로 감. con_mask 를 0 아닌 값으로 주면 옛 동작(그 신호에 멈추고 꺼짐, contact_resume_s > 0 이면 그만큼 뒤 저절로 켬).
 // 위층 목표가 없는 걸음(판 시작·프론티어 없음)은 시뮬과 같게 규칙 추종기의 제자리 회전.
 // dry_run:=true (기본): /cmd_vel 발행자를 아예 안 만들고 같은 명령을 cmd_debug 에만.
-// 컴포넌트: app.launch.xml 이 인식(object_detector · object_map)과 한 프로세스 · 한 스레드 실행기에 올린다 (docs/runtime_io.md).
+// 컴포넌트: app.launch.xml 이 한 스레드 실행기 컨테이너 /app 에 올린다 (인식은 /perception_container, docs/runtime_io.md).
 //   늦게 뜬 쪽도 받아야 하는 토픽(transient_local)만 프로세스 안 전달을 끔.
 // 지시 "○○ 로 가": /explore/goal 글 하나 (빈 글 = 지움), 진행은 /explore/goal_status.
 //   규칙(object_pick.h — 물체 이름 · 클래스 낱말 → 가장 가까운 그 물체)으로 물체를 골라 그 앞 설 자리를 주행 목표 서버로 감 —
