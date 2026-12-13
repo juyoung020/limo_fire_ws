@@ -104,7 +104,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 - **뷰어 탐사 단추가 꺼져 있음**: `/explore/enable` 서비스가 안 보이는 것 — 2 번 터미널(탐사)이 떠 있는지, PC 면 아래 네트워크 항목.
 - **`/map` 이 없음 · 지도가 안 그려짐**: PC 에서 `ros2 topic list` 에 `/map` 이 없으면 네트워크 문제(위 1~4: 로봇 DDS 범위(`fastdds_localhost.xml`)·`ROS_DOMAIN_ID`·방화벽·같은 Wi-Fi). 로봇에서도 없으면 2 번 터미널(Cartographer) 로그를 본다.
-- **TF 없음 (Global Status: Error, Fixed Frame map 없음)**: 1 번(EKF `odom → base_link`)과 2 번(Cartographer `map → odom`)이 떠 있는지. `/scan` 이 와야 Cartographer 가 `map` 을 낸다.
+- **TF 없음 (Global Status: Error, Fixed Frame map 없음)**: 1 번(EKF `odom → base_link`)과 2 번(Cartographer `map → odom` — `real.launch.xml` 로 한 번에 켰으면 `smoke_mode`·`smoke_slam_handover`)이 떠 있는지. `/scan` 이 와야 Cartographer 가 `map` 을 낸다.
 - **버튼이 꺼져 있음 · "노드 없음"**: `ros2 service list | grep enable` 에 `/explore/enable` 이 있어야 한다. 없으면 2 번에 탐사 노드가 안 떴거나 네트워크 문제.
   있는데 눌러도 안 움직이면 `ros2 topic echo /explore/status` 를 본다(리모컨 오토 아님 → SWB 위로. "입력 끊김"·TF 경고는 노드 로그에 → 위 TF).
 - **로봇이 안 움직임 (상태는 running, `/cmd_vel` 은 나옴)**: 리모컨 오토 모드(SWB 위)인지.

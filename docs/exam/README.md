@@ -4,7 +4,7 @@ LIMO Pro 화재 대응 로봇이 **실제로 돌 때** 어떤 launch 가 어떤 
 우리 코드뿐 아니라 남의 코드(WeGo 드라이버, Nav2, Cartographer, robot_localization EKF, robot_state_publisher, Webots, RViz)와 팀원 코드(임무 BT, 연기 모드, ESP32 다리)까지 다룬다.
 끝의 (f) 는 교수님이 물을 "현직자 질문" 38 개와 이 프로젝트에서 실제로 겪은 일로 쓴 답이다.
 
-2026-11-18 · `main` 6c85897 기준(2026-11-23 탐사 위층을 규칙으로 바꾼 것만 고침) · 자세한 표는 [실행 구조](../runtime_io.md)·[센서 토픽](../sensor_topics.md)·[규약](../conventions.md) 에도 있고, 이 문서는 그것들을 **시험용으로 한눈에** 다시 묶고 실측을 더한 것이다.
+2026-11-18 · `main` 6c85897 기준(2026-11-23 탐사 위층을 규칙으로 바꾼 것만 고침) · **2026-12-13 지금 구조로 고침**: 실물 한 번에 실행(`real.launch.xml`)에서는 ① 인식(`object_detector`·`object_map`)이 `/app` 이 아니라 따로 컨테이너 `/perception_container` 에 뜨고(11-20 d198fc0c), ② 지도 만들 때도 `map → odom` 은 `smoke_mode` 하나가 낸다 — Cartographer 는 `cartographer_2d_pose_only.lua` 로 TF 없이 `/tracked_pose` 만 내고 `smoke_slam_handover` 가 넘긴다(11-24 ccbfeea0). `app.launch.xml stack:=true [perception:=true]` 를 손으로 띄울 때만 옛 구성(Cartographer `map → odom`, 인식도 `/app`)이다. 🧪 raw 덤프는 바꾸기 전 기록 · 자세한 표는 [실행 구조](../runtime_io.md)·[센서 토픽](../sensor_topics.md)·[규약](../conventions.md) 에도 있고, 이 문서는 그것들을 **시험용으로 한눈에** 다시 묶고 실측을 더한 것이다.
 
 ## 0. 먼저 읽기
 
@@ -33,7 +33,7 @@ LIMO Pro 화재 대응 로봇이 **실제로 돌 때** 어떤 launch 가 어떤 
 |---|---|---|
 | 탐사 (`limo_fire_explore`) | `/explore/explorer` (합친 탐사: 규칙 위층 + A*, 물체로 가기 지시도) — 컨테이너 `/app` | `/explore/status` · `state` · `done` · `goal`(지시) · `goal_status`, 서비스 `/explore/enable` (debug: `candidates` · `candidates_text` · `goal_marker` · `cmd_debug`) |
 | 주행 (`limo_fire_navigation`) | `/explore/object_goto` (저장 지도 "○○ 로 가", Nav2) | `/explore/goal` · `/explore/goal_status` |
-| 인식 (`limo_fire_perception`) | `/perception/object_detector` (YOLO) — 컨테이너 `/app` | `/perception/detections` · `mask` · `detection_image` |
+| 인식 (`limo_fire_perception`) | `/perception/object_detector` (YOLO) — 컨테이너 `/perception_container` (`app.launch.xml perception:=true` 로 손으로 띄우면 `/app`) | `/perception/detections` · `mask` · `detection_image` |
 | 인식 | `/perception/object_map` (물체 지도) — 컨테이너 `/app` | `/perception/objects` · `markers` · `summary` |
 | 그대로 | `/smoke_mode`, `/mission`, `/esp32_bridge`, `/limo/limo_fire_base` | |
 
@@ -73,19 +73,21 @@ robot.launch.xml  (항상 먼저)
 ├─ ekf_filter_node_odom     /odom + /imu → /odometry/filtered, TF odom→base_link
 └─ (esp32:=true) esp32_bridge, (viz:=true) limo_fire_viewer (센서 점검, base_link 기준)
 
-① app.launch.xml stack:=true perception:=true
-├─ mapping.launch.xml: cartographer_node, cartographer_occupancy_grid_node
-├─ /app (component_container — 프로세스 하나, 실행기 스레드 하나, intra-process)
-│     ← explorer (+ perception:=true 면 object_detector + object_map)
-└─ (화면은 따로) limo_fire_viewer viewer.launch.xml — 운용 화면 하나
+real.launch.xml  (실물 한 번에 실행 — 지금 쓰는 것. 기본 slam:=true)
+├─ robot.launch.xml        위 드라이버들
+├─ mapping.launch.xml map_odom_tf:=false   cartographer_node(pose_only: TF 없이 /tracked_pose) + occupancy_grid_node(/map)
+│     (slam:=false 면 대신 저장 지도 map_server + amcl, AMCL tf_broadcast: false)
+├─ navigation.launch.xml   nav2_container (component_container_isolated) ← controller·smoother·planner·behavior·
+│     bt_navigator·waypoint_follower·velocity_smoother·lifecycle_manager
+│     + smoke_mode (늘 뜸: 스캔 중계 + map→odom 발행자 하나) + smoke_slam_handover (slam 일 때 /tracked_pose → smoke_mode)
+├─ app.launch.xml perception:=false  /app (컨테이너, 실행기 스레드 하나) ← explorer
+├─ perception.launch.xml   /perception_container ← object_detector → object_map (intra-process, 마스크 복사 없음)
+├─ click_patrol · fire_observation_bridge · approach_aim (발사 조준) · recorder
+├─ bt.launch.xml           mission (BT 4.x, 한 스레드 실행기 + Groot2 :1667)
+└─ viewer.launch.xml       limo_fire_viewer (운용 화면 하나)
 
-② navigation.launch.xml  (+ perception.launch.xml, bt.launch.xml)
-├─ nav2_container (component_container_isolated) ← controller_server, smoother_server, planner_server,
-│     behavior_server, bt_navigator, waypoint_follower, velocity_smoother, lifecycle_manager_navigation,
-│     map_server, amcl, lifecycle_manager_localization
-├─ smoke_mode            (늘 뜸: 스캔 중계 + map→odom)
-├─ object_goto (저장 지도 "○○ 로 가", /explore/goal)
-└─ bt.launch.xml: mission (BT 4.x, 한 스레드 실행기 + Groot2 :1667)
+손으로 따로 띄우는 길 (개발·시험용): app.launch.xml stack:=true [perception:=true]
+  → mapping.launch.xml 기본(map_odom_tf:=true) 이라 Cartographer 가 map→odom 을 내고, perception:=true 면 인식도 /app 에 올라감
 
 save_map.launch.xml : map_saver_cli × 2 (src·install) + /perception/save_objects_to 두 번 → 끝나면 사라짐
 record.launch.xml   : ros2 bag record (늘 같은 토픽 묶음)
@@ -101,9 +103,10 @@ record.launch.xml   : ros2 bag record (늘 같은 토픽 묶음)
 | `ydlidar_ros2_driver_node` | main 고리(`WallRate 20`) + SDK 읽기 스레드 | 한 바퀴 모아 `/scan` 10 Hz (SensorDataQoS) |
 | `camera_container` | 실행기 1 + Orbbec SDK 프레임 콜백 스레드 + 컬러 스레드 | HW 깊이→컬러 정렬, `/camera/*` 30 Hz + TF |
 | `ekf_filter_node_odom` | 실행기 1 (30 Hz 타이머) | 융합 → `/odometry/filtered` + TF `odom→base_link` |
-| `cartographer_node` | 실행기 + Cartographer 뒤 작업 스레드(최적화) | SLAM → TF `map→odom`(50 Hz 설정), `/submap_list` |
+| `cartographer_node` | 실행기 + Cartographer 뒤 작업 스레드(최적화) | SLAM → `/tracked_pose` 50 Hz(`real`·`sim`, TF 안 냄 — `map→odom` 은 `smoke_mode`), `/submap_list`. 단독 `mapping.launch.xml` 이면 TF `map→odom` |
 | `cartographer_occupancy_grid_node` | 실행기 | `/submap_list` → `/map` 1 Hz |
-| **`/app`** (2026-11-18 ~) | 실행기 **1** — `object_detector` · `object_map` · `explorer` 의 모든 콜백·타이머, TF 리스너 스레드 없음 (+ DDS·CUDA 안 스레드) | 영상 → GPU 에 걸기(비동기) · 2 ms 타이머가 끝났나 묻고 탐지 발행 → 물체 지도 → `/scan` 한 장 = 탐사 걸음 0.1 s(비차단 HTTP) → `/cmd_vel` |
+| **`/app`** (2026-11-18 ~) | 실행기 **1** — `explorer` 의 모든 콜백·타이머, TF 리스너 스레드 없음 (+ DDS 스레드) | 라이다 한 장마다 탐사 걸음 하나 → `/cmd_vel`. `perception:=true` 로 손으로 띄우면 인식도 여기 |
+| **`/perception_container`** (11-20 ~, `real.launch.xml`) | 실행기 1 — `object_detector` · `object_map` (+ DDS·CUDA 안 스레드) | 영상 → GPU 에 걸기(비동기) · 2 ms 타이머가 끝났나 묻고 탐지 발행 → 탐지·마스크를 복사 없이 `object_map` 에 → `/perception/objects` |
 | `object_goto` (저장 지도) | 실행기 1 + TF 리스너 스레드 | 글 → 클래스 → 설 자리 → `navigate_to_pose` |
 | `nav2_container` | **컴포넌트마다 실행기 스레드**(isolated) + 각 서버 안 TF 리스너 스레드 | 아래 Nav2 표 |
 | `mission` | `SingleThreadedExecutor` 를 틱 사이 `spin_some` + Groot2 ZMQ 스레드 | BT 10 Hz 틱 |
@@ -309,7 +312,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - `tf2_monitor` 는 ROS 2 에서 발행자 이름(authority)을 "no authority available" 로만 보여 준다([`tf2_monitor.txt`](raw/sim_A_slam_explore/tf2_monitor.txt)) — 그래서 위처럼 따로 셌다.
 - 🤖 실물 녹화 `/tf` 9076 개 / 92.5 s = 98 Hz(모든 변환 합), `/odometry/filtered` 29.1 Hz.
 - 🧪 sim C(저장 지도)의 `map → odom` 은 `smoke_mode` 가 낸다: 벽시계 19.6 Hz(설정 `tf_rate` 20, 벽시계 타이머), stamp 는 `now() + 1.0 s`(앞날짜, `transform_tolerance`) — 느린 시뮬 시계 때문에 같은 stamp 가 150/235 번 되풀이됨 ([`raw/sim_C_patrol/tf_frames.txt`](raw/sim_C_patrol/tf_frames.txt)).
-- Cartographer 의 `map→odom` 이 설정 50 Hz 보다 적게 나온 것은 이 PC 부하(load 15) 때문으로 본다 — 실물 값은 따로 재지 않았다(⚠).
+- (sim A 는 11-24 전 구성이라 Cartographer 가 `map→odom` 을 냈다. 지금 `sim.launch.xml`·`real.launch.xml` 은 `smoke_mode` 가 낸다.) Cartographer 의 `map→odom` 이 설정 50 Hz 보다 적게 나온 것은 이 PC 부하(load 15) 때문으로 본다 — 실물 값은 따로 재지 않았다(⚠).
 
 ---
 
@@ -440,6 +443,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - 왜 좋은가: 한 스레드면 경쟁 상태가 없고, 녹화를 넣으면 **같은 결과가 비트 단위로** 나와 시뮬(`low_explore_check`)과 실물 노드를 비교할 수 있다.
 - 2026-11-18: 한 걸음 더 — 우리 노드 전부(탐사·YOLO·물체 지도)를 **프로세스 하나 `/app`, 실행기 스레드 하나**에. YOLO 도 스레드 없이: 영상 콜백이 GPU 에 걸고(비동기), GPU 에 건 장이 있을 때만 도는 2 ms 타이머가 `cudaEventQuery` 로 끝났나만 묻는다(기다리지 않음).
   PC 녹화 재생: 프로세스 3 → 1, 스레드 37 → 14, CPU 9.6 → 8.5 %, RSS 128 → 76 MB, 결정은 같음 📁 `docs/runtime_io.md` "앞 · 뒤".
+- 2026-11-20 ~ 실물 한 번에 실행(`real.launch.xml`, d198fc0c)은 `app.launch.xml perception:=false` 로 탐사만 `/app` 에 두고, 인식(YOLO·물체 지도)은 `perception.launch.xml` 의 `/perception_container` 에 따로 띄운다 — 인식 둘 사이 복사 없는 전달은 그 컨테이너 안에서 그대로. 위 "프로세스 하나" 는 손으로 `perception:=true` 를 줄 때의 구성.
 - 📁 `limo_fire_explore/src/explore/explorer_node.cpp`(174·245·407·416 줄 근처), `docs/runtime_io.md` 스레드 표.
 
 **Q8. 한 노드인데 스레드가 왜 14 개인가?**
@@ -463,8 +467,8 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 
 **Q11. 같은 프로세스에 올리면 복사가 없어지나? (intra-process, zero-copy)**
 - 조건: 같은 프로세스 + `use_intra_process_comms: true` + `unique_ptr` 로 publish + VOLATILE + KEEP_LAST. 그러면 포인터만 넘긴다.
-- 이 프로젝트: `/app` 안 `object_detector → object_map` 의 `~/detections`·`~/mask` 만 복사 없음. 카메라 영상은 카메라가 **다른 컨테이너**라 DDS 로 온다.
-  `/perception/objects` 는 같은 `/app` 안 `explorer` 로 가도 TL(임무 BT 가 TL 로 받음)이라 프로세스 안 전달을 끄고 직렬화한다(작은 글 10 Hz). 깊이는 `object_map`·`explorer` 가 따로 받아 두 번 역직렬화했었다 —
+- 이 프로젝트: `/perception_container` 안 `object_detector → object_map` 의 `~/detections`·`~/mask` 만 복사 없음(손으로 `perception:=true` 면 `/app` 안). 카메라 영상은 카메라가 **다른 컨테이너**라 DDS 로 온다.
+  `/perception/objects` 는 (손으로 띄워) 같은 `/app` 안 `explorer` 로 가도 TL(임무 BT 가 TL 로 받음)이라 프로세스 안 전달을 끄고 직렬화한다(작은 글 10 Hz). 깊이는 `object_map`·`explorer` 가 따로 받아 두 번 역직렬화했었다 —
   중계 노드로 한 번 받아 ROS 토픽으로 다시 내면 Humble rclcpp 가 밖에서 온 메시지를 프로세스 안으로 넘길 때 한 번 복사해 이득이 없다.
   그래서 토픽 없이 **프로세스에 하나인 표**(`limo_fire_perception/shared_image.hpp`)가 구독 하나로 받아 같은 `ConstSharedPtr` 을 두 노드 콜백에 함수 부름으로 넘긴다(2026-11-18):
   `/app` 의 깊이 구독 2 → 1, 역직렬화 614 KB × 30 장/초 한 벌 줄음, 같은 녹화 재생의 물체 지도 파일은 앞과 바이트까지 같음.
@@ -510,7 +514,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 - 둘을 **동시에 켜면 `/cmd_vel` 발행자가 둘** → 명령이 섞임. 그래서 `app.launch.xml` 은 Nav2 를 안 띄운다(Q32).
 
 **Q17. 탐사 노드는 Cartographer `/map` 을 왜 안 읽나?**
-- `explorer` 은 라이다·깊이로 **자기 지도**를 만들고 Cartographer 에서는 TF `map → odom`(위치 보정)만 받는다. `/odom` 도 EKF 결과가 아니라 섀시 원래 값.
+- `explorer` 은 라이다·깊이로 **자기 지도**를 만들고 위치는 TF `map → base_link`(스캔 시각)로만 받는다 — `map → odom` 은 지금 `smoke_mode` 가 Cartographer `/tracked_pose` 로 계산해 낸다. `/odom` 도 EKF 결과가 아니라 섀시 원래 값.
 - 까닭: 시뮬 관측과 같게(시뮬에는 Cartographer 가 없음). 1 Hz `/map` 을 기다리면 0.1 s 걸음과 안 맞음. 깊이 장애물 층을 더해야 함.
 - 대가: 지도가 두 벌(Cartographer = 저장·RViz 용, 노드 지도 = 결정용). 저장은 Cartographer 쪽(`save_map.launch.xml`).
 - 📁 `docs/runtime_io.md` 첫 절.
@@ -524,7 +528,7 @@ camera_link ──(Orbbec 드라이버 · 시뮬 /camera/camera)──▶ camera
 
 **Q19. `odom → base_link` 를 두 노드가 내면?**
 - 문제: TF 는 "한 변환 = 발행자 하나" 가 규칙(REP-105). 둘이면 버퍼에 번갈아 들어가 로봇이 순간이동하듯 튀고 AMCL·Cartographer 가 흔들린다.
-- 이 프로젝트: 실물 `odom → base_link` 는 **EKF 만**(`limo_fire_base` `pub_odom_tf: false`). `map → odom` 은 Cartographer(지도 만들기) **또는** `smoke_mode`(저장 지도, AMCL `tf_broadcast: false` 로 두고 `/amcl_pose` 로 계산) 하나만. 시뮬은 Webots 플러그인 `/limo/limo_base` 가 EKF 자리.
+- 이 프로젝트: 실물 `odom → base_link` 는 **EKF 만**(`limo_fire_base` `pub_odom_tf: false`). `map → odom` 은 늘 `smoke_mode` 하나 — 지도 만들기면 Cartographer `/tracked_pose`(pose_only, TF 안 냄)를 `smoke_slam_handover` 가 넘기고, 저장 지도면 AMCL `tf_broadcast: false` 로 두고 `/amcl_pose` 로 계산한다. 그래서 지도 만들기 중 연기 모드로 넘어가도 발행자가 바뀌지 않는다(11-24 전에는 지도 만들기 때 Cartographer 가 냈다). 시뮬은 Webots 플러그인 `/limo/limo_base` 가 EKF 자리.
 - 🧪 `raw/sim_A_slam_explore/edges.txt` 의 `/tf` 발행자: `robot_state_publisher`·`cartographer_node`·`smoke_mode`·`/limo/limo_base`·`/camera/camera`·`/diffdrive_controller`. smoke_mode 는 SLAM 때 `publish_map_odom: false` 라 실제로 안 낸다(발행자만 있음). `diffdrive_controller` 가 `odom→base_link` 를 같이 내는지는 `/tf` 를 직접 세어 확인했다 — 같은 stamp 중복 0 이라 발행자는 하나((d) 표). sim C 에서는 `amcl` 도 `/tf` 발행자 목록에 있지만 `tf_broadcast: false` 라 실제로는 안 내고, `map → odom` 은 `smoke_mode` 혼자 낸다. **"발행자 목록에 있다" ≠ "그 변환을 낸다"** — 발행자는 노드가 broadcaster 를 만들기만 해도 생긴다.
 - 확인법: `ros2 run tf2_ros tf2_monitor`(변환별 발행자·주기), `ros2 run tf2_tools view_frames`.
 

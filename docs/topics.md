@@ -17,7 +17,7 @@ ros2 topic info -v /explore/state     # 발행자 · 구독자
 ## 데이터 흐름 (한 장)
 
 ```
-라이다 /scan_raw → scan_self_filter → /scan ─┬→ Cartographer → /map, TF map→odom
+라이다 /scan_raw → scan_self_filter → /scan ─┬→ Cartographer → /map, /tracked_pose → smoke_slam_handover → smoke_mode → TF map→odom
                                               ├→ 탐사 explorer, 연기 모드
 섀시 limo_fire_base → /odom /imu /rc_state /limo_status ─→ EKF → /odometry/filtered, TF odom→base_link
 카메라 → /camera/color/image_raw → YOLO(object_detector) → /perception/detections + /perception/mask
@@ -37,7 +37,7 @@ ESP32 다리 → /ultrasonic/front_left·right · /thermal/image · /radar/targe
 | `/odom` | nav_msgs/Odometry | limo_fire_base | EKF · explorer | 바퀴 주행 거리계 |
 | `/imu` | sensor_msgs/Imu | limo_fire_base | EKF · Cartographer · explorer | 섀시 IMU |
 | `/odometry/filtered` | nav_msgs/Odometry | ekf_filter_node_odom | Nav2 · Cartographer · approach_aim | 바퀴 + IMU 융합 |
-| `/tf` · `/tf_static` | tf2_msgs/TFMessage | Cartographer(map→odom) · EKF(odom→base_link) · robot_state_publisher · 카메라 | 거의 전부 | 좌표 변환 |
+| `/tf` · `/tf_static` | tf2_msgs/TFMessage | smoke_mode(map→odom; 단독 mapping.launch 면 Cartographer) · EKF(odom→base_link) · robot_state_publisher · 카메라 | 거의 전부 | 좌표 변환 |
 | `/map` | nav_msgs/OccupancyGrid | Cartographer(occupancy_grid_node) | Nav2 global costmap · explorer · map_reset · 뷰어 | 점유 격자 지도 (slam:=false 면 map_server) |
 | `/cmd_vel` | geometry_msgs/Twist | explorer · velocity_smoother · approach_aim · behavior_server | limo_fire_base | 속도 명령 (한 번에 한 쪽만 냄) |
 | `/rc_state` | sensor_msgs/Joy | limo_fire_base | explorer · 뷰어 | 리모컨 스위치 (SWB 오토 확인) |

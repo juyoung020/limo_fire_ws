@@ -7,8 +7,8 @@ ros2 launch limo_fire_perception perception.launch.xml          # 탐지 + 물�
 ```
 
 - `object_detector`·`object_map` 는 컴포넌트(`limo_fire_perception::ObjectDetectorNode`, `::ObjectMapNode`). 같은 이름의 실행 파일도 있다
-- 로봇에서는 `limo_fire_explore app.launch.xml perception:=true` 가 둘을 탐사 노드와 같은 한 스레드 컨테이너 `/app` 에 올린다 (프로세스 안 전달로 탐지·마스크를 복사 없이).
-  이 파일(`perception.launch.xml`)은 인식만 따로 — 자기 컨테이너 `/perception_container` (시뮬 `sim.launch.xml perception:=true` 가 씀).
+- 로봇 한 번에 실행(`real.launch.xml`, 11-20 ~)과 시뮬(`sim.launch.xml perception:=true`)은 이 파일(`perception.launch.xml`)로 둘을 자기 컨테이너 `/perception_container` 에 올린다 (프로세스 안 전달로 탐지·마스크를 복사 없이).
+  손으로 `limo_fire_explore app.launch.xml perception:=true` 를 띄우면 탐사 노드와 같은 한 스레드 컨테이너 `/app` 에 올라간다.
   YOLO 는 스레드를 따로 두지 않는다: 실행기 콜백이 GPU 에 걸고, GPU 에 건 장이 있을 때만 도는 `poll_period`(2 ms) 타이머가 끝났나 묻기만 한다(아래 "한 스레드")
 - 카메라 드라이버(Orbbec) 컨테이너에는 올리지 않는다: 드라이버가 transient_local 발행자를 만들어 프로세스 안 전달을 켤 수 없고
   (켜면 rclcpp 가 노드 생성을 거부), 같은 프로세스여도 직렬화는 그대로라 이득이 작은데 YOLO 가 죽으면 카메라도 같이 죽는다

@@ -57,7 +57,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 - **모듈 이름공간**: 모듈의 주 노드는 이름공간을 쓰고 토픽은 이름공간 바로 아래(`/explore/status`). 같은 이름공간의 다른 노드는 자기 이름 아래(`~/` → `/explore/<노드>/<이름>`).
 - **센서·드라이버·표준 토픽은 그대로**: `/scan` `/odom` `/imu` `/camera/*` `/cmd_vel` `/map` `/tf` `/tf_static` `/rc_state`.
 - **팀원 모듈 이름은 그 사람이 정한다** (임무 BT `/mission/*`, 연기 모드, ESP32 다리) — 우리 이름을 바꿀 때는 그쪽의 참조만 고친다.
-- **launch 파일 = 띄우는 것의 이름**: `robot.launch.xml`(로봇 센서·섀시) · `app.launch.xml`(우리 노드 전부 — 프로세스 `/app` 하나) · `perception.launch.xml`(인식만, 시뮬) · `navigation.launch.xml`(Nav2).
+- **launch 파일 = 띄우는 것의 이름**: `robot.launch.xml`(로봇 센서·섀시) · `app.launch.xml`(탐사 — 프로세스 `/app`, `perception:=true` 면 인식도) · `perception.launch.xml`(인식, 컨테이너 `/perception_container` — `real.launch.xml` 이 씀) · `navigation.launch.xml`(Nav2).
   노드 하나만 띄우는 launch 는 노드 이름(`approach_aim.launch.xml`). 설정 파일도 노드 이름(`config/explorer.yaml`).
 
 | 모듈 (패키지) | 노드 | 주요 입출력 | launch |

@@ -95,10 +95,10 @@ ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose 
 > 위층 언어 모델(로봇 안 서버에 묻던 것)은 2026-11-23 에 지웠다 — 쓰지 않는다. 그때 코드는 이 커밋 전 이력에.
 > 실행: ① `robot.launch.xml` → ② `ros2 launch limo_fire_explore app.launch.xml stack:=true debug:=true dry_run:=false [perception:=true]` + 통합 뷰어 → 리모컨 SWB 위 + 뷰어 탐사 단추. 멈춤은 SWB 내림.
 
-**한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 우리 노드 전부(`/explore/explorer` + `perception:=true` 면 `/perception/object_detector` · `/perception/object_map`)를
+**한 프로세스 · 한 스레드 (2026-11-18)**: `app.launch.xml` 이 `/explore/explorer`(+ 손으로 `perception:=true` 를 주면 `/perception/object_detector` · `/perception/object_map` 도)를
 컨테이너 `/app` 하나(`component_container` — 실행기 스레드 하나)에 올린다. 그 스레드가 차례로: 영상을 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 물체 지도에 → `/scan` 한 장마다 걸음 하나
 (`on_scan_tf`: 감각 `sense` → 깊이 `read_depth` → 위층 `decide` → A* 추종 → `publish_cmd`). 오래 걸리는 것(GPU · TF)은 모두 묻기만 하고 기다리지 않는다.
-프로세스·스레드·토픽 표는 [docs/runtime_io.md](../../../docs/runtime_io.md).
+실물 한 번에 실행(`real.launch.xml`, 11-20 ~)은 `perception:=false` 로 탐사만 `/app` 에 올리고 인식은 `/perception_container` 에 따로 띄운다. 프로세스·스레드·토픽 표는 [docs/runtime_io.md](../../../docs/runtime_io.md).
 
 시뮬(`low_explore_check` · `combine_run`)과 **같은 코드·같은 값**으로 로봇이 탐사한다. 위층이 로봇이 쌓은 지도에서 목표를 고르고(결정 차례 1 s), 아래층 규칙 추종기(로봇 지도 A* `plan_ref.h` + 경로 추종 `path_step_*` — `RobotEnv::low_act` 계층형 가지)가 0.1 s 마다 `/cmd_vel` 을 낸다.
 Nav2 는 쓰지 않는다. Cartographer 는 지도 자세(TF `map → base_link`)만 준다. 관측 설정은 `train/explore/sim/config/env.yaml` 그대로.

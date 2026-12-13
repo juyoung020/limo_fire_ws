@@ -3,7 +3,7 @@
 로봇에서 합친 탐사(규칙 위층 + A*)와 물체 지도를 돌릴 때 **어느 프로세스·스레드가 무엇을 받아 무엇을 내는지** 한 곳에 모은다.
 계획이 아니라 **지금 코드**(2026-11-18 한 프로세스 정리 뒤) 기준이다. 센서 자체의 사양·실측 주기 근거는 [sensor_topics.md](sensor_topics.md), 이름·메시지 규약은 [conventions.md](conventions.md).
 
-**몇 줄로**: 로봇 드라이버(`robot.launch.xml`)는 따로 프로세스들이고, **우리 노드는 전부 프로세스 하나 `/app`, 실행기 스레드 하나**다(`app.launch.xml`).
+**몇 줄로**: 로봇 드라이버(`robot.launch.xml`)는 따로 프로세스들이고, 탐사는 프로세스 `/app`(실행기 스레드 하나, `app.launch.xml`)다. 실물 한 번에 실행(`real.launch.xml`)은 인식을 `/perception_container` 로 따로 띄운다(11-20). 아래 "한 스레드" 설명은 `app.launch.xml perception:=true` 로 인식까지 `/app` 에 올렸을 때다.
 그 한 스레드가 차례로: 영상을 받아 GPU 에 걸고(기다리지 않음) → 끝난 탐지를 꺼내 물체 지도에 넣고 → 라이다 한 장마다 탐사 걸음 하나
 (지도·관측 → 규칙 위층(점수 1 등 후보) → A* 추종) → `/cmd_vel`. 위층은 규칙이라 밖에 묻는 서버가 없다.
 
@@ -19,10 +19,10 @@
 | 모듈 | 노드 | 받는 것 | 내는 것 | launch | 확인 |
 |---|---|---|---|---|---|
 | 로봇 (섀시·센서) | `/limo/limo_fire_base` · `/ydlidar_ros2_driver_node` · `/camera/camera` · `/ekf_filter_node_odom` | `/cmd_vel` | `/odom` `/imu` `/rc_state` `/scan` `/camera/color/image_raw` `/camera/depth/image_raw` `/odometry/filtered` TF | `limo_fire_bringup robot.launch.xml` | `ros2 topic hz /scan` · `ros2 topic echo /rc_state --once` |
-| 지도 (SLAM) | `cartographer_node` · `cartographer_occupancy_grid_node` | `/scan` `/imu` `/odometry/filtered` | TF `map→odom`, `/map` | `app.launch.xml stack:=true` (= `limo_fire_bringup mapping.launch.xml`) | `ros2 run tf2_ros tf2_echo map base_link` |
+| 지도 (SLAM) | `cartographer_node` · `cartographer_occupancy_grid_node` | `/scan` `/imu` `/odometry/filtered` | `/map`, TF `map→odom`(단독 `mapping.launch.xml` 기본) 또는 `/tracked_pose`(`real`·`sim` 은 `map_odom_tf:=false` → `smoke_mode` 가 `map→odom`) | `app.launch.xml stack:=true` (= `limo_fire_bringup mapping.launch.xml`) | `ros2 run tf2_ros tf2_echo map base_link` |
 | 탐사 | `/explore/explorer` (컨테이너 `/app`) | `/scan` `/odom` `/imu` `/camera/depth/*` `/rc_state` TF, `/explore/goal` `/perception/objects` | `/cmd_vel`(dry_run:=false) `/explore/status` `/explore/state` `/explore/done` `/explore/goal_status`, debug 면 `/explore/cmd_debug` `/explore/candidates` `/explore/candidates_text` `/explore/goal_marker` | `limo_fire_explore app.launch.xml` | `ros2 service call /explore/enable std_srvs/srv/SetBool "{data: true}"` · `ros2 topic echo /explore/status` |
 | 물체로 가기 | (탐사 안) `/explore/explorer` | `/explore/goal` (글, 빈 글 = 지움) | `/explore/goal_status` | `app.launch.xml perception:=true` | `ros2 topic pub -1 /explore/goal std_msgs/msg/String "{data: '의자'}"` · `ros2 topic echo /explore/goal_status` |
-| 인식 | `/perception/object_detector` · `/perception/object_map` (컨테이너 `/app`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `app.launch.xml perception:=true` | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
+| 인식 | `/perception/object_detector` · `/perception/object_map` (`real.launch.xml` 은 컨테이너 `/perception_container`, `app.launch.xml perception:=true` 면 `/app`) | `/camera/color/image_raw` `/camera/depth/*` TF | `/perception/detections` `/perception/mask` `/perception/detection_image` `/perception/objects` `/perception/markers` `/perception/summary`, 서비스 `/perception/{clear,save,load}_objects` | `app.launch.xml perception:=true` | `ros2 topic echo /perception/objects --once` · `ros2 service call /perception/clear_objects std_srvs/srv/Trigger` |
 | 주행 (Nav2, 저장 지도) | Nav2 노드들 · `/explore/object_goto` | `/map` `/scan` TF, `/goal_pose`, `/explore/goal` | `/cmd_vel`, `/plan`, `/explore/goal_status` | `limo_fire_bringup navigation.launch.xml` | `ros2 action list` |
 | 화면 | `/limo_fire_viewer` (통합 뷰어) | 위 표시 토픽 | `/explore/enable` 등 모드 단추 서비스 부름 | `limo_fire_viewer viewer.launch.xml` (따로) | |
 
@@ -73,9 +73,9 @@ flowchart LR
   OM -. "/perception/markers" .-> RV
 ```
 
-- 합친 탐사에서는 Nav2·AMCL 을 띄우지 않는다. `explorer` 는 Cartographer 의 `/map` 을 **읽지 않고** 라이다·깊이로 자기 지도를 만든다. Cartographer 에서 받는 것은 TF `map → odom` 뿐이다.
+- 합친 탐사에서는 Nav2·AMCL 을 띄우지 않는다. `explorer` 는 Cartographer 의 `/map` 을 **읽지 않고** 라이다·깊이로 자기 지도를 만든다. 위치는 TF `map → base_link` 로만 받는다(`map → odom` 은 단독 실행이면 Cartographer, `real`·`sim` 이면 `smoke_mode`).
 - `explorer` 는 EKF 결과(`/odometry/filtered`)가 아니라 섀시의 원래 `/odom` 을 읽는다(시뮬 관측과 같게).
-- TF 사슬: `map → odom`(Cartographer, `published_frame = odom`, 50 Hz) → `base_link`(EKF, 30 Hz) → 센서(`robot_state_publisher` 정적 TF + Orbbec 드라이버의 `camera_*_frame`).
+- TF 사슬: `map → odom`(단독 `mapping.launch.xml` 은 Cartographer `published_frame = odom` 50 Hz, `real`·`sim` 은 `smoke_mode` 20 Hz) → `base_link`(EKF, 30 Hz) → 센서(`robot_state_publisher` 정적 TF + Orbbec 드라이버의 `camera_*_frame`).
 
 ## 프로세스와 launch
 
@@ -117,7 +117,7 @@ flowchart LR
 | 4 | 카메라 → 깊이 (`object_map`·`explorer`) | 구독 **하나**에 역직렬화 1 번 → 같은 `ConstSharedPtr` 을 두 노드 콜백에 함수 부름으로 (`limo_fire_perception/shared_image.hpp`) | 640×480 16UC1 = 614 KB × 30 장/초 × **1** (앞: × 2) |
 | 5 | `/perception/objects` → `explorer` | TL(임무 BT 가 TL 로 받음)이라 프로세스 안 전달을 끔 → 같은 프로세스 안에서도 직렬화 1 + 역직렬화 1 | 물체 수 × 수백 B, 10 Hz |
 | 6 | `/scan` → `explorer` | 역직렬화 + `Scan` 구조체로 `ranges`·`intensities` 복사 | 약 250 점, 10 Hz |
-| 7 | TF | `/tf` 를 받는 노드마다 TF 버퍼 따로 (`explorer`·`object_map`·Cartographer·EKF·RViz) | Cartographer `map→odom` 50 Hz 가 가장 많음 |
+| 7 | TF | `/tf` 를 받는 노드마다 TF 버퍼 따로 (`explorer`·`object_map`·Cartographer·EKF·RViz) | `map→odom`(Cartographer 50 Hz 또는 `smoke_mode` 20 Hz)이 가장 많음 |
 
 4 번 깊이는 2026-11-18 까지 구독마다(두 번) 역직렬화했다. 중계 노드(한 번 받아 ROS 토픽으로 다시 냄)로는 줄지 않는다 — Humble rclcpp 는 밖에서 온 메시지를
 프로세스 안으로 넘길 때 한 번 복사한다(`any_subscription_callback.hpp` `create_ros_unique_ptr_from_ros_shared_ptr_message`). 그래서 토픽을 새로 내지 않고
@@ -403,7 +403,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 아래 표는 QoS·주기·뜻까지 적은 손 표 (위 생성 칸이 이름·타입의 기준).
 
-컨테이너 `/app` 의 한 스레드 실행기(인식과 같이). `/scan` 한 장이 걸음 하나(0.1 s)다: 장과 그때의 오도메트리·IMU·깊이를 줄에 두고, **장 시각의** TF `map→base_link` 가 오면(5 ms 마다 다시 봄, `tf_timeout` 0.2 s 넘으면 건너뜀) 처리한다.
+컨테이너 `/app` 의 한 스레드 실행기(`perception:=true` 면 인식과 같이). `/scan` 한 장이 걸음 하나(0.1 s)다: 장과 그때의 오도메트리·IMU·깊이를 줄에 두고, **장 시각의** TF `map→base_link` 가 오면(5 ms 마다 다시 봄, `tf_timeout` 0.2 s 넘으면 건너뜀) 처리한다.
 
 | 방향 | 토픽·서비스 | 타입 | QoS | 주기 | frame_id·뜻 |
 |---|---|---|---|---|---|
