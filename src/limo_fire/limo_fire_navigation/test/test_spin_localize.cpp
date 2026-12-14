@@ -4,6 +4,7 @@
 
 #include <array>
 #include <cmath>
+#include <limits>
 #include <vector>
 
 #include "limo_fire_navigation/sonar_memory.hpp"
@@ -250,4 +251,38 @@ TEST(SpinLocalizeGlobal, RejectsAmbiguousCorridor) {
   double cx, cy;
   const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 0.0, 0.0, 0.0, cx, cy);
   EXPECT_FALSE(spin_localize_global(f, g, hits, cx, cy, 2 * M_PI + 0.3, global_params()).accepted);
+}
+
+// ---- 빔 다시 맞추기 (spin_beam_refine) ----
+namespace {
+// 메아리(1.8 m 넘으면 안 들림)를 빔으로
+std::vector<SonarBeam> to_beams(const std::vector<SonarHit>& hits) {
+  std::vector<SonarBeam> out;
+  for (const auto& h : hits) out.push_back({h.x, h.y, h.yaw, h.r > 1.8 ? std::numeric_limits<double>::infinity() : h.r, h.fov});
+  return out;
+}
+}  // namespace
+
+TEST(SpinBeamRefine, FixesHeadingAndShift) {
+  const Grid g = room();
+  const Truth t{1.2, 1.0, 0.4};
+  for (const double deg : {-13.0, 13.0}) {
+    double cx, cy;
+    const double eyaw = deg * M_PI / 180.0;
+    auto beams = to_beams(spin_hits(g, t, 2 * M_PI + 0.3, 0.05, -0.05, eyaw, cx, cy));
+    for (size_t i = 0; i < beams.size(); i += 7) beams[i].r = 0.3;   // 지도에 없는 물체
+    const BeamRefineResult r = spin_beam_refine(g, beams, cx, cy, 0.0, 0.0, 0.0, BeamRefineParams{});
+    ASSERT_TRUE(r.ok);
+    EXPECT_LT(r.cost, r.cost0);
+    EXPECT_LT(std::hypot(cx + r.dx - t.x, cy + r.dy - t.y), 0.05);
+    EXPECT_LT(std::fabs(std::remainder(eyaw + r.dyaw, 2 * M_PI)), 2.0 * M_PI / 180.0);
+  }
+}
+
+TEST(SpinBeamRefine, KeepsStartWithoutBeams) {
+  const BeamRefineResult r = spin_beam_refine(room(), {}, 1.0, 1.0, 0.1, -0.2, 0.3, BeamRefineParams{});
+  EXPECT_FALSE(r.ok);
+  EXPECT_DOUBLE_EQ(r.dx, 0.1);
+  EXPECT_DOUBLE_EQ(r.dy, -0.2);
+  EXPECT_DOUBLE_EQ(r.dyaw, 0.3);
 }

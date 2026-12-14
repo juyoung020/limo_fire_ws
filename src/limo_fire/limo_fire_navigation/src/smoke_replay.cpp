@@ -439,6 +439,7 @@ int main(int argc, char** argv) {
   double spin_ref_excl = 10.0;
   std::string spin_ref_png;                         // --spin-ref-png 앞이름: 더한 칸 그림 (회색 라이다 · 빨강 초음파만)
   double spin_beam = 0.0;                           // --spin-beam W: 지도 전체 찾기 골 고르기에 빔 모순(메아리 없음 포함) 무게 (spin_localize.hpp beam_weight)
+  bool spin_refine = false;                         // --spin-refine: 찾은 자세 둘레를 빔 모델로 다시 맞춘 자세도 냄 (spin_localize.hpp spin_beam_refine — smoke_search 와 같은 계산)
   bool sonar_flat = false;                          // --sonar-flat: 그림에 호를 편 벽 선분을 파랑 굵은 선으로, 라이다 벽까지 거리 수치
   int spin_tries = 0;                               // --spin-tries N: 첫 위치 시험에서 틀어 놓기를 앞 N 가지만 (0 = 전부) — 지도 전체 찾기는 사전과 상관없어 1 번으로도 찾은 자세를 앎
   std::vector<std::pair<double, double>> spin_windows;   // --spin-window 로 준 구간 (s, 녹화 처음부터)   // 녹화의 map → odom 으로 진입 자세 고치기(노드와 같은 align_scan)를 10 s 마다 돌려 봄
@@ -491,6 +492,7 @@ int main(int argc, char** argv) {
     else if (k == "--spin-rcd-hough") spin_flat = spin_hough = spin_rcd_hough = true;
     else if (k == "--hough-votes" && i + 1 < argc) line_params.min_votes = std::stoi(argv[++i]);
     else if (k == "--sonar-flat") sonar_flat = true;
+    else if (k == "--spin-refine") spin_refine = true;
     else if (k == "--spin-beam" && i + 1 < argc) spin_beam = std::stod(argv[++i]);
     else if (k == "--flat-max" && i + 1 < argc) flat_params.max_range = std::stod(argv[++i]);
     else if (k == "--flat-tol" && i + 1 < argc) flat_params.rcd_tol = std::stod(argv[++i]);
@@ -1700,7 +1702,7 @@ int main(int argc, char** argv) {
       }
       // 빔 모순용: 돌기 구간 메아리 전부 (메아리 없음 = +inf 포함) — odom 틀 센서 자세
       std::vector<SonarBeam> obeams;
-      if (spin_beam > 0.0)
+      if (spin_beam > 0.0 || spin_refine)
         for (const auto& r : ranges) {
           if (r.t < t0 || r.t > t1 || r.r <= r.rmin) continue;
           const auto it = sensor_base.find(r.frame);
@@ -1837,6 +1839,16 @@ int main(int argc, char** argv) {
                     std::hypot(d[0], d[1]), d[2], std::hypot(ex, ey), eyaw, good ? "✅" : "❌", wrong.x + r.dx, wrong.y + r.dy,
                     std::remainder(wrong.yaw + r.dyaw, 2 * M_PI) * 180 / M_PI, r.ratio, 100 * r.inlier, r.basins, r.cost, truth_cost, 100 * truth_in, ms,
                     r.accepted ? "받아들임" : ("안 받아들임: " + r.why).c_str());
+        if (spin_refine && r.inlier > 0.0) {
+          const auto c1 = std::chrono::steady_clock::now();
+          const BeamRefineResult q = spin_beam_refine(gs, beams, wrong.x, wrong.y, r.dx, r.dy, r.dyaw, BeamRefineParams{});
+          const double qms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c1).count();
+          const double qx = wrong.x + q.dx, qy = wrong.y + q.dy, qyaw = std::remainder(wrong.yaw + q.dyaw, 2 * M_PI);
+          const double qe = std::hypot(qx - tb->x, qy - tb->y), qa = std::remainder(qyaw - tb->yaw, 2 * M_PI) * 180 / M_PI;
+          std::printf("      빔으로 다시 맞춤 → %.2f m · %+5.1f° %s (%.3f, %.3f, %+.1f°) | 비용 %.5f → %.5f · 빔 %zu 개 · %.0f ms%s\n", qe, qa,
+                      qe <= 0.10 && std::fabs(qa) <= 3.0 ? "✅" : "❌", qx, qy, qyaw * 180 / M_PI, q.cost0, q.cost, beams.size(), qms,
+                      q.ok ? "" : " · 못 맞춤");
+        }
       }
     }
     std::printf("  모두 %d 번: 받아들임 %d (그중 정답 0.10 m · 3° 안 %d · 밖 %d) · 맞았는데 안 받아들임 %d\n", n_try, n_acc, n_acc_ok,

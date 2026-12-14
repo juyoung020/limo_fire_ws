@@ -79,6 +79,21 @@ struct SonarBeam {
   double x, y, yaw, r, fov;
 };
 
+// 찾은 자세 둘레를 빔 모델로 다시 맞추기 (spin_beam_refine) 설정
+struct BeamRefineParams {
+  double xy = 0.15, xy_step = 0.025;                           // m, 훑는 범위 ± · 칸
+  double yaw = 20.0 * M_PI / 180, yaw_step = M_PI / 180;       // rad
+  double gate = 0.15;        // m, 잰 거리와 나와야 할 거리 차의 상한 — 지도에 없는 물체를 막음
+  double echo_max = 1.8;     // m, 이보다 먼 메아리는 "안 들림" (1.9 m 부터 바닥 반사)
+  double near = 1.0;         // m, 안 들렸는데 이 안에 벽이 있어야 하면 벌점 (gate² 의 절반)
+  double far = 2.2;          // m, 들렸는데 이 안에 벽이 없으면 벌점 (gate²)
+};
+struct BeamRefineResult {
+  bool ok = false;                          // 쓸 메아리가 없거나 설 자리가 없으면 false (자세는 시작값 그대로)
+  double dx = 0.0, dy = 0.0, dyaw = 0.0;   // SpinResult 와 같은 뜻 (사전에서 (cx, cy) 둘레로 돌리고 옮김)
+  double cost0 = 0.0, cost = 0.0;           // 다시 맞추기 앞 · 뒤 평균 비용 (m²)
+};
+
 struct SpinResult {
   bool accepted = false;
   std::string why;                          // 안 받아들인 까닭 (받아들였으면 빈 글)
@@ -681,6 +696,67 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
                                                    std::max(2 * step, p.alt_yaw * 0.5), p, standable);
   const detail::SpinFine& fin = std::isfinite(pol.cost) ? pol : fine[i1];
   detail::spin_judge(f, arc0, k, cx, cy, fin.x, fin.y, fin.a, p, res);
+  return res;
+}
+
+// ---- 빔 다시 맞추기: 찾은 자세(dx0, dy0, dyaw0) 둘레에서 "지도로 나와야 할 거리" 와 잰 거리가 가장 잘 맞는 자세 ----
+// 벽 선(허프)은 제자리에서 돌면 15 cm 토막이라 방향을 잘 못 정한다. 메아리 하나하나를(안 들림 포함) 원뿔 안 가장 가까운 벽과 견줘 방향을 고친다.
+// 시작 자세가 훑는 범위보다 멀리 틀렸으면 못 고친다. 근거 · 실물 8 판 비교: docs/sonar_localization_1211.md "허프 보정".
+// beams: 사전으로 지도에 놓은 센서 자세 (spin_localize_global 과 같은 사전 · (cx, cy))
+inline BeamRefineResult spin_beam_refine(const Grid& grid, const std::vector<SonarBeam>& beams, double cx, double cy, double dx0, double dy0,
+                                         double dyaw0, const BeamRefineParams& p) {
+  BeamRefineResult res;
+  res.dx = dx0, res.dy = dy0, res.dyaw = dyaw0;
+  if (beams.empty() || !(grid.resolution > 0.0) || !(p.xy_step > 0.0) || !(p.yaw_step > 0.0)) return res;
+  // 나와야 할 거리 표: 센서가 갈 수 있는 자리를 지도 반 칸 간격으로, 방향 1° 간격 광선. 쓰는 자리만 그때 채운다
+  constexpr int kDeg = 360;
+  const double cell = 0.5 * grid.resolution;
+  double reach = 0.0;
+  for (const auto& b : beams) reach = std::max(reach, std::hypot(b.x - cx, b.y - cy));
+  const int half = static_cast<int>(std::ceil((reach + p.xy * std::sqrt(2.0)) / cell)) + 1, side = 2 * half + 1;
+  const double x0 = cx + dx0, y0 = cy + dy0;
+  std::vector<std::vector<float>> rays(static_cast<size_t>(side) * side);
+  const auto expected = [&](double x, double y, double yaw, int hw) {
+    const int u = static_cast<int>(std::lround((x - x0) / cell)), v = static_cast<int>(std::lround((y - y0) / cell));
+    auto& row = rays[static_cast<size_t>(v + half) * side + (u + half)];
+    if (row.empty()) {
+      row.resize(kDeg);
+      for (int k = 0; k < kDeg; ++k) row[k] = static_cast<float>(cast(grid, x0 + u * cell, y0 + v * cell, k * 2 * M_PI / kDeg, 0.0, p.far, p.far));
+    }
+    const int k0 = static_cast<int>(std::lround(yaw * kDeg / (2 * M_PI)));
+    float r = row[((k0 % kDeg) + kDeg) % kDeg];
+    for (int k = k0 - hw; k <= k0 + hw; ++k) r = std::min(r, row[((k % kDeg) + kDeg) % kDeg]);
+    return static_cast<double>(r);
+  };
+  const double g2 = p.gate * p.gate;
+  const auto cost = [&](double dx, double dy, double dyaw) {
+    const double c = std::cos(dyaw), s = std::sin(dyaw);
+    double sum = 0.0;
+    for (const auto& b : beams) {
+      const double rx = b.x - cx, ry = b.y - cy;
+      const int hw = static_cast<int>(0.5 * b.fov * kDeg / (2 * M_PI));
+      const double e = expected(cx + dx + c * rx - s * ry, cy + dy + s * rx + c * ry, b.yaw + dyaw, hw);
+      if (!std::isfinite(b.r) || b.r > p.echo_max) sum += e < p.near ? 0.5 * g2 : 0.0;
+      else if (e >= p.far) sum += g2;
+      else sum += std::pow(std::min(std::fabs(b.r - e), p.gate), 2);
+    }
+    return sum / static_cast<double>(beams.size());
+  };
+  res.cost0 = res.cost = cost(dx0, dy0, dyaw0);
+  const int nx = static_cast<int>(std::lround(p.xy / p.xy_step)), na = static_cast<int>(std::lround(p.yaw / p.yaw_step));
+  double best = std::numeric_limits<double>::infinity();
+  for (int ia = -na; ia <= na; ++ia)
+    for (int ix = -nx; ix <= nx; ++ix)
+      for (int iy = -nx; iy <= nx; ++iy) {
+        const double dx = dx0 + ix * p.xy_step, dy = dy0 + iy * p.xy_step, da = dyaw0 + ia * p.yaw_step;
+        if (occupied(grid, cx + dx, cy + dy)) continue;
+        const double c = cost(dx, dy, da);
+        if (c < best) best = c, res.dx = dx, res.dy = dy, res.dyaw = da;
+      }
+  if (!std::isfinite(best)) return res;
+  res.ok = true;
+  res.cost = best;
+  res.dyaw = std::remainder(res.dyaw, 2 * M_PI);
   return res;
 }
 

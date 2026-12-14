@@ -1,6 +1,7 @@
 // 연기 모드를 켜면 이어서 하는 일: 한 바퀴 초음파 → 허프로 시작 자세 확인 → 열화상 시야로 지도 바닥을 훑는 수색 (README "연기 속 수색").
 // smoke_mode 는 고치지 않고 바깥에서 얹는다: 돌기는 smoke_mode 가 하고(spin_localize), 이 노드는 같은 메아리를 모아
-//   벽 선(sonar_lines.hpp)으로 펴서 지도 전체에서 찾은 자세가 켜기 직전 자세에서 max_shift · max_turn 안이면 그것을, 아니면 켜기 직전 자세를
+//   벽 선(sonar_lines.hpp)으로 펴서 지도 전체에서 찾고, 그 둘레를 빔 모델로 다시 맞춘 자세(spin_beam_refine)가 켜기 직전 자세에서
+//   max_shift · max_turn 안이면 그것을, 아니면 켜기 직전 자세를
 //   /initialpose 로 준다 (한 바퀴 뒤 smoke_mode 가 스스로 찾은 자세는 이걸로 덮는다). 그다음 Nav2 로 한 자리씩 가서 멈춰 본다.
 // 멈춤: ~/set false · 연기 모드 꺼짐 · 리모컨 수동(SWB) · 위치 불확실성 큼 · 시간 초과. 멈춘 뒤 다시 하려면 ~/set true.
 #include <algorithm>
@@ -67,6 +68,15 @@ class SmokeSearch : public rclcpp::Node {
     free_margin_ = declare_parameter<double>("hough.free_margin", 0.15);
     stamp_off_ = declare_parameter<double>("hough.stamp_offset", 0.09);
     imu_scale_ = declare_parameter<double>("hough.imu_scale", 0.9968);
+    refine_ = declare_parameter<bool>("hough.refine.enabled", true);
+    refine_p_.xy = declare_parameter<double>("hough.refine.xy", refine_p_.xy);
+    refine_p_.xy_step = declare_parameter<double>("hough.refine.xy_step", refine_p_.xy_step);
+    refine_p_.yaw = declare_parameter<double>("hough.refine.yaw_deg", 20.0) * M_PI / 180;
+    refine_p_.yaw_step = declare_parameter<double>("hough.refine.yaw_step_deg", 1.0) * M_PI / 180;
+    refine_p_.gate = declare_parameter<double>("hough.refine.gate", refine_p_.gate);
+    refine_p_.near = declare_parameter<double>("hough.refine.near", refine_p_.near);
+    refine_p_.far = declare_parameter<double>("hough.refine.far", refine_p_.far);
+    refine_p_.echo_max = echo_max_;
     auto_button_ = declare_parameter<int>("rc.button", 1);
     auto_value_ = declare_parameter<int>("rc.auto_value", 2);
 
@@ -87,7 +97,7 @@ class SmokeSearch : public rclcpp::Node {
     image_sub_ = create_subscription<sensor_msgs::msg::Image>("thermal/image", sensor, [this](sensor_msgs::msg::Image::SharedPtr m) { on_thermal(*m); });
     for (const char* s : {"ultrasonic/front_left", "ultrasonic/front_right"})
       range_subs_.push_back(create_subscription<sensor_msgs::msg::Range>(s, sensor, [this](sensor_msgs::msg::Range::SharedPtr m) {
-        if (phase_ == Phase::kSpin && turning_ && std::isfinite(m->range) && m->range > m->min_range && m->range < echo_max_) raw_.push_back(*m);
+        if (phase_ == Phase::kSpin && turning_ && m->range > m->min_range) raw_.push_back(*m);   // 안 들림(+inf)도 — 빔 다시 맞추기에 씀
       }));
     set_srv_ = create_service<std_srvs::srv::SetBool>("smoke_search/set", [this](std_srvs::srv::SetBool::Request::SharedPtr q, std_srvs::srv::SetBool::Response::SharedPtr r) {
       if (!q->data) {
@@ -155,6 +165,7 @@ class SmokeSearch : public rclcpp::Node {
     turned_ = 0.0;
     raw_.clear();
     echoes_.clear();
+    beams_.clear();
     conv_yaw_ = ob->yaw;
     conv_turn_ = 0.0;
     still_since_.reset();
@@ -185,7 +196,8 @@ class SmokeSearch : public rclcpp::Node {
       conv_turn_ += std::remainder(b->yaw - conv_yaw_, 2 * M_PI);
       conv_yaw_ = b->yaw;
       const Pose2 p = compose(spin_scaled_base(*b, ob0_.yaw, conv_turn_, imu_scale_), compose(inverse(*b), *s));
-      echoes_.push_back({p.x, p.y, p.yaw, m.range, m.field_of_view});
+      beams_.push_back({p.x, p.y, p.yaw, m.range, m.field_of_view});
+      if (m.range < echo_max_) echoes_.push_back({p.x, p.y, p.yaw, m.range, m.field_of_view});
     }
     raw_.swap(keep);
   }
@@ -249,15 +261,34 @@ class SmokeSearch : public rclcpp::Node {
       p.free_margin = free_margin_;   // 로봇에서 벽 선까지는 비어 있어야 함 — 없으면 좁은 길을 따라 밀린 자리도 똑같이 맞는다
       const size_t points = hits.size();
       const SpinResult r = spin_localize_global(make_dist_field(board_.grid(), 1.0), board_.grid(), hits, c.x, c.y, std::fabs(turned_), p);
-      const double shift = std::hypot(r.dx, r.dy);
-      char buf[300];
-      const bool use = r.accepted && shift <= max_shift_ && std::fabs(r.dyaw) <= max_turn_;
-      std::snprintf(buf, sizeof(buf), "허프: 메아리 %zu 점 %zu · 유사도 %.0f %% · 켜기 직전에서 %.2f m %+.1f° → %s%s", echoes_.size(), points, 100 * r.inlier, shift,
-                    r.dyaw * 180 / M_PI, use ? "씀" : "안 쓰고 켜기 직전 위치 유지", r.accepted ? "" : (" (" + r.why + ")").c_str());
+      double dx = r.dx, dy = r.dy, dyaw = r.dyaw;
+      bool ok = r.accepted;
+      std::string fix;
+      // 허프 1 등 · 2 등이 거의 동점(애매함)이어도 다시 맞춘다 — 켜기 직전 자세에서 먼 답은 아래 max_shift · max_turn 이 거른다
+      if (refine_ && r.inlier >= p.min_inlier) {
+        std::vector<SonarBeam> beams;
+        for (const auto& b : beams_) {
+          const Pose2 m = compose(prior_, Pose2{b.x, b.y, b.yaw});
+          beams.push_back({m.x, m.y, m.yaw, b.r, b.fov});
+        }
+        const BeamRefineResult q = spin_beam_refine(board_.grid(), beams, c.x, c.y, r.dx, r.dy, r.dyaw, refine_p_);
+        if (q.ok) {
+          char b[120];
+          std::snprintf(b, sizeof(b), " · 다시 맞춤 %.2f m %+.1f°", std::hypot(q.dx - r.dx, q.dy - r.dy), std::remainder(q.dyaw - r.dyaw, 2 * M_PI) * 180 / M_PI);
+          fix = b;
+          dx = q.dx, dy = q.dy, dyaw = q.dyaw;
+          ok = true;
+        }
+      }
+      const double shift = std::hypot(dx, dy);
+      char buf[400];
+      const bool use = ok && shift <= max_shift_ && std::fabs(dyaw) <= max_turn_;
+      std::snprintf(buf, sizeof(buf), "허프: 메아리 %zu 점 %zu · 유사도 %.0f %%%s · 켜기 직전에서 %.2f m %+.1f° → %s%s", echoes_.size(), points, 100 * r.inlier,
+                    fix.c_str(), shift, dyaw * 180 / M_PI, use ? "씀" : "안 쓰고 켜기 직전 위치 유지", ok ? "" : (" (" + r.why + ")").c_str());
       note = buf;
       if (use) {
-        const double cs = std::cos(r.dyaw), sn = std::sin(r.dyaw), x = found.x - c.x, y = found.y - c.y;
-        found = {c.x + cs * x - sn * y + r.dx, c.y + sn * x + cs * y + r.dy, std::remainder(found.yaw + r.dyaw, 2 * M_PI)};
+        const double cs = std::cos(dyaw), sn = std::sin(dyaw), x = found.x - c.x, y = found.y - c.y;
+        found = {c.x + cs * x - sn * y + dx, c.y + sn * x + cs * y + dy, std::remainder(found.yaw + dyaw, 2 * M_PI)};
       }
     }
     geometry_msgs::msg::PoseWithCovarianceStamped m;
@@ -465,6 +496,8 @@ class SmokeSearch : public rclcpp::Node {
 
   tf2_ros::Buffer tf_;
   tf2_ros::TransformListener tfl_;
+  bool refine_ = true;
+  BeamRefineParams refine_p_;
   bool auto_start_, explore_, mirror_, turning_ = false, smoke_ = false, heard_active_ = false, rc_auto_ = false;
   double fov_, view_, fire_c_, person_c_, person_over_, done_ratio_, dwell_s_, total_s_, goal_s_, max_sigma_, max_shift_, max_turn_, echo_max_, stamp_off_, imu_scale_, free_margin_;
   int blob_px_, confirm_, auto_button_, auto_value_, fails_ = 0, visits_ = 0, goal_id_ = 0;
@@ -476,6 +509,7 @@ class SmokeSearch : public rclcpp::Node {
   rclcpp::Time phase_t_, start_;
   std::vector<sensor_msgs::msg::Range> raw_;
   std::vector<SonarEcho2> echoes_;
+  std::vector<SonarBeam> beams_;   // 안 들림까지 모두 (odom)
   SearchBoard board_;
   std::vector<Pose2> bad_;
   std::vector<Hot> hots_;

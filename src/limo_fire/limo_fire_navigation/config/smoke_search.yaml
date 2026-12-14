@@ -25,6 +25,15 @@ smoke_search:
       free_margin: 0.15       # m, 벽 선 앞 이만큼을 뺀 곳은 비어 있어야 함 (smoke_mode.yaml spin_localize 와 같게)
       stamp_offset: 0.09      # smoke_mode.yaml spin_localize 와 같게
       imu_scale: 0.9968
+      refine:                 # 허프가 찾은 자세 둘레를, 지도에서 나와야 할 거리와 잰 거리로 다시 맞춤 (docs/sonar_localization_1211.md)
+        enabled: true         # false 면 허프 자세 그대로 (답이 뚜렷할 때만 씀)
+        xy: 0.15              # m, 훑는 범위 ±
+        xy_step: 0.025
+        yaw_deg: 20.0         # 훑는 범위 ±
+        yaw_step_deg: 1.0
+        gate: 0.15            # m, 거리 차 상한 — 지도에 없는 물체를 막음
+        near: 1.0             # m, 안 들렸는데 이 안에 벽이 있어야 하면 벌점
+        far: 2.2              # m, 들렸는데 이 안에 벽이 없으면 벌점
     rc:
       button: 1               # /rc_state buttons 중 SWB
       auto_value: 2
