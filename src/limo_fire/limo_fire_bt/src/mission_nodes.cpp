@@ -32,17 +32,6 @@ protected:
   std::shared_ptr<RosContext> ctx_;
 };
 
-std::string json_escape(const std::string & s)
-{
-  std::string o;
-  for (char c : s) {
-    if (c == '"' || c == '\\') {o += '\\';}
-    if (c == '\n') {o += "\\n"; continue;}
-    o += c;
-  }
-  return o;
-}
-
 // 연결된 포트만 JSON 필드로
 class JsonFields
 {

@@ -1,4 +1,4 @@
-// 주행 노드: 순찰점 읽기·고르기, Nav2 목표, 멈춤, 안전거리 감시, 연기 구역 훑기, 프론티어 탐사
+// 주행 노드: 순찰점 읽기·고르기, Nav2 목표, 멈춤, 안전거리 감시, 연기 속 수색, 프론티어 탐사
 #include <cmath>
 #include <memory>
 #include <optional>
@@ -6,11 +6,10 @@
 
 #include <behaviortree_cpp/action_node.h>
 #include <algorithm>
+#include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/twist.hpp>
-#include <limo_fire_msgs/msg/smoke_status.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
-#include <sensor_msgs/msg/range.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <yaml-cpp/yaml.h>
@@ -27,8 +26,6 @@ using BT::InputPort;
 using BT::NodeStatus;
 using BT::OutputPort;
 using BT::PortsList;
-
-double wrap(double a) {return std::atan2(std::sin(a), std::cos(a));}
 
 class RosAction : public BT::StatefulActionNode
 {
@@ -346,123 +343,113 @@ private:
   bool arrived_ = false;
 };
 
-// 연기 구역 훑기: 연기 모드(smoke_mode/set)를 켜고 zone 둘레 sweep_points 곳을 차례로 간다.
-// 켜면 smoke_mode 가 제자리 한 바퀴로 시작 자세를 찾는다(/cmd_vel 을 직접 냄) — 끝날 때까지(status localizing) 첫 목표를 안 보낸다.
-// 초음파가 min_range_m 보다 가까우면 그 점을 건너뛴다. 절반 넘게 못 가면 FAILURE. 끝나거나 멈추면 연기 모드를 끈다
-class SweepSmokeZone : public RosAction
+// 연기 속 수색: limo_fire_navigation smoke_search 에 맡긴다 — 예약(smoke_search/set true) → 예약됨(state armed)을 확인 → 연기 모드 켬(smoke_mode/set).
+// 그 노드가 제자리 한 바퀴로 자세를 확인하고 지도에서 뽑은 경유지를 Nav2 로 돌며 사람을 센다. state 가 done 이면 SUCCESS, failed·idle·노드 사라짐·시간 초과는 FAILURE.
+// 끝나거나 멈추면 수색과 연기 모드를 끈다. 끝난 글(들른 경유지·사람 수)은 알림 SMOKE_SEARCH_END 로 남긴다
+class SearchSmokeZone : public RosAction
 {
 public:
   using RosAction::RosAction;
   static PortsList providedPorts()
   {
-    return {InputPort<MapPoint>("zone"),
-      InputPort<std::string>("ultrasonic_topic", "/ultrasonic/front_left", "sensor_msgs/Range"),
-      InputPort<double>("min_range_m", 0.25, ""), InputPort<double>("radius_m", 1.5, "zone 에서 훑는 반지름"),
-      InputPort<int>("points", 4, "훑는 점 수"),
+    return {InputPort<std::string>("search_service", "/smoke_search/set", "std_srvs/SetBool"),
+      InputPort<std::string>("state_topic", "/smoke_search/state", "std_msgs/String: idle·armed·spin·search·done·failed"),
+      InputPort<std::string>("status_topic", "/smoke_search/status", "std_msgs/String: 사람이 읽는 글"),
+      InputPort<std::string>("people_topic", "/smoke_search/people", "geometry_msgs/PoseArray: 찾은 사람 (map)"),
       InputPort<std::string>("smoke_service", "/smoke_mode/set", "std_srvs/SetBool"),
-      InputPort<std::string>("smoke_status_topic", "/smoke_mode/status", "limo_fire_msgs/SmokeStatus"),
-      InputPort<double>("localize_timeout_s", 60.0, "제자리 한 바퀴 위치 찾기를 기다리는 상한 (smoke_mode spin_localize.timeout 보다 길게)"),
-      InputPort<std::string>("action_name", "/navigate_to_pose", "")};
+      InputPort<double>("timeout_s", 720.0, "전체 상한 (smoke_search 의 한 바퀴 40 s + timeout 600 s 보다 길게)"),
+      OutputPort<int>("people", "이번 수색에서 찾은 사람 수")};
   }
   NodeStatus onStart() override
   {
-    if (!nav_) {
-      nav_ = std::make_unique<NavGoal>(*ctx_, need<std::string>(*this, "action_name"));
+    if (!search_) {
+      search_ = std::make_unique<SetBoolCall>(*ctx_, need<std::string>(*this, "search_service"));
       smoke_ = std::make_unique<SetBoolCall>(*ctx_, need<std::string>(*this, "smoke_service"));
     }
-    const auto zone = need<MapPoint>(*this, "zone");
-    const double r = need<double>(*this, "radius_m");
-    const int n = std::max(1, need<int>(*this, "points"));
-    goals_.clear();
-    for (int i = 0; i < n; ++i) {
-      const double a = 2 * M_PI * i / n;
-      goals_.push_back({zone.x + r * std::cos(a), zone.y + r * std::sin(a), wrap(a + M_PI)});
-    }
-    index_ = 0;
-    failed_ = 0;
-    smoke_on_ = false;
-    localized_ = false;
-    smoke_status();   // 첫 호출이 구독을 만든다
-    asked_ = ctx_->now();
-    smoke_->send(true);
+    text("state_topic");   // 첫 호출이 구독을 만든다
+    text("status_topic");
+    people();
+    setOutput("people", 0);
+    step_ = Step::Arm;
+    ended_ = false;
+    start_ = ctx_->now();
+    search_->send(true);
     return NodeStatus::RUNNING;
   }
   NodeStatus onRunning() override
   {
-    if (!smoke_on_) {
-      const auto s = smoke_->poll();
-      if (s == CallState::Failed) {
-        RCLCPP_WARN(ctx_->logger(), "연기 모드 못 켬: %s", smoke_->error().c_str());
-        return NodeStatus::FAILURE;
+    if ((ctx_->now() - start_).seconds() > need<double>(*this, "timeout_s")) {return end(false, "시간 초과");}
+    const auto state = text("state_topic");
+    const bool busy = state == "armed" || state == "spin" || state == "search";
+    switch (step_) {
+      case Step::Arm: {
+          const auto s = search_->poll();
+          if (s == CallState::Failed) {return end(false, search_->error());}
+          // 지난 수색의 done·failed 가 latched 로 남아 있으므로 예약된 것을 본 뒤에 켠다
+          if (s != CallState::Succeeded || !busy) {return NodeStatus::RUNNING;}
+          smoke_->send(true);
+          step_ = Step::Smoke;
+          return NodeStatus::RUNNING;
+        }
+      case Step::Smoke: {
+          const auto s = smoke_->poll();
+          if (s == CallState::Failed) {return end(false, "연기 모드 못 켬: " + smoke_->error());}
+          if (s == CallState::Succeeded) {step_ = Step::Search;}
+          return NodeStatus::RUNNING;
+        }
+      case Step::Search: break;
+    }
+    setOutput("people", people());
+    if (busy) {
+      if (ctx_->node()->count_publishers(ctx_->resolve(need<std::string>(*this, "state_topic"))) == 0) {
+        return end(false, "수색 노드가 사라짐");
       }
-      if (s != CallState::Succeeded) {return NodeStatus::RUNNING;}
-      smoke_on_ = true;
-      on_since_ = ctx_->now();
-    }
-    if (!localized_) {
-      if (!localize_done()) {return NodeStatus::RUNNING;}
-      localized_ = true;
-      nav_->send(goals_[index_]);
-    }
-    const auto range = ctx_->latest<sensor_msgs::msg::Range>(need<std::string>(*this, "ultrasonic_topic"),
-        rclcpp::SensorDataQoS());
-    const bool blocked = range && std::isfinite(range->range) && range->range < need<double>(*this, "min_range_m");
-    const auto s = nav_->poll();
-    if (s == CallState::Active && !blocked) {return NodeStatus::RUNNING;}
-    if (s == CallState::Waiting) {return NodeStatus::RUNNING;}
-    if (s != CallState::Succeeded) {
-      nav_->cancel();
-      ++failed_;
-      RCLCPP_WARN(ctx_->logger(), "연기 구역 점 %zu 건너뜀: %s", index_,
-        blocked ? "초음파 가까움" : nav_->error().c_str());
-    }
-    if (++index_ < goals_.size()) {
-      nav_->send(goals_[index_]);
       return NodeStatus::RUNNING;
     }
-    finish();
-    return 2 * failed_ > static_cast<int>(goals_.size()) ? NodeStatus::FAILURE : NodeStatus::SUCCESS;
+    if (!ended_) {   // 끝난 글(status)이 상태보다 늦게 올 수 있어 한 틱 뒤에 읽는다
+      ended_ = true;
+      return NodeStatus::RUNNING;
+    }
+    return end(state == "done", text("status_topic"));
   }
-  void onHalted() override
-  {
-    if (nav_) {nav_->cancel();}
-    finish();
-  }
+  void onHalted() override {off();}
 
 private:
-  limo_fire_msgs::msg::SmokeStatus::ConstSharedPtr smoke_status()
+  enum class Step {Arm, Smoke, Search};
+
+  std::string text(const char * port)
   {
-    return ctx_->latest<limo_fire_msgs::msg::SmokeStatus>(need<std::string>(*this, "smoke_status_topic"),
-             rclcpp::QoS(1).transient_local().reliable());
+    const auto m = ctx_->latest<std_msgs::msg::String>(need<std::string>(*this, port),
+        rclcpp::QoS(1).transient_local().reliable());
+    return m ? m->data : std::string();
   }
-  // 제자리 한 바퀴가 끝났나. 켜기 전에 낸 상태(latched 로 남은 것)는 안 본다
-  bool localize_done()
+  int people()
   {
-    const auto s = smoke_status();
-    if (s && s->active && !s->localizing && rclcpp::Time(s->header.stamp, asked_.get_clock_type()) >= asked_) {
-      RCLCPP_INFO(ctx_->logger(), "연기 모드 시작 자세 확인 끝 — 훑기 시작: %s", s->entry_note.c_str());
-      return true;
-    }
-    const double limit = need<double>(*this, "localize_timeout_s");
-    if ((ctx_->now() - on_since_).seconds() < limit) {return false;}
-    RCLCPP_WARN(ctx_->logger(), "연기 모드 시작 자세 찾기가 %.0f s 안에 안 끝남 — 지금 자세로 훑기 시작", limit);
-    return true;
+    const auto m = ctx_->latest<geometry_msgs::msg::PoseArray>(need<std::string>(*this, "people_topic"),
+        rclcpp::QoS(1).transient_local().reliable());
+    return m ? static_cast<int>(m->poses.size()) : 0;
   }
-  void finish()
+  NodeStatus end(bool ok, const std::string & why)
   {
+    off();
+    if (ok) {RCLCPP_INFO(ctx_->logger(), "연기 속 수색 끝: %s", why.c_str());}
+    else {RCLCPP_WARN(ctx_->logger(), "연기 속 수색 못 끝냄: %s", why.c_str());}
+    ctx_->event(std::string(R"({"event":"SMOKE_SEARCH_END","done":)") + (ok ? "true" : "false") +
+      R"(,"reason":")" + json_escape(why) + "\"}");
+    return ok ? NodeStatus::SUCCESS : NodeStatus::FAILURE;
+  }
+  void off()
+  {
+    if (search_) {search_->fire_and_forget(false);}
     if (smoke_ && !smoke_->fire_and_forget(false)) {
       RCLCPP_WARN(ctx_->logger(), "연기 모드 끄기 못 보냄 (서비스 없음)");
     }
   }
 
-  std::unique_ptr<NavGoal> nav_;
-  std::unique_ptr<SetBoolCall> smoke_;
-  std::vector<Pose2> goals_;
-  size_t index_ = 0;
-  int failed_ = 0;
-  bool smoke_on_ = false;
-  bool localized_ = false;
-  rclcpp::Time asked_, on_since_;
+  std::unique_ptr<SetBoolCall> search_, smoke_;
+  Step step_ = Step::Arm;
+  bool ended_ = false;
+  rclcpp::Time start_;
 };
 
 // 탐사 노드(limo_fire_explore 합친 탐사 /explore — ~/enable · ~/state)를 켜고 state 가 done 이 될 때까지. 멈추면 끈다.
@@ -542,7 +529,7 @@ void register_motion_nodes(BT::BehaviorTreeFactory & f, const std::shared_ptr<Ro
   f.registerNodeType<LogPatrolIssue>("LogPatrolIssue", ctx);
   f.registerNodeType<StopRobot>("StopRobot", ctx);
   f.registerNodeType<MonitorFromSafeDistance>("MonitorFromSafeDistance", ctx);
-  f.registerNodeType<SweepSmokeZone>("SweepSmokeZone", ctx);
+  f.registerNodeType<SearchSmokeZone>("SearchSmokeZone", ctx);
   f.registerNodeType<ExploreFrontiers>("ExploreFrontiers", ctx);
 }
 

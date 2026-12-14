@@ -1,7 +1,7 @@
 # limo_fire_bt — 임무 행동 트리
 
 순찰 → 불·연기 발견 → 신고 → 고급 모드(연기·물·탐사) → 실패하면 베이직 복귀. 트리는 `behavior_trees/limo_fire_bt.xml`(BehaviorTree.CPP 4.x),
-노드는 이 패키지의 C++ 이고 실행 파일 `mission` 이 트리를 돌린다. 주행은 Nav2 `navigate_to_pose` 액션을 부른다(Nav2 bt_navigator 와 따로). 순찰만은 설정 `patrol_nav_action`(launch 인자 `nav_action`)으로 탐사 스택의 `/explore/navigate_to_pose`(같은 NavigateToPose — limo_fire_explore README "주행 목표 서버")를 쓸 수 있다. 불 대응·연기 구역 훑기는 늘 Nav2.
+노드는 이 패키지의 C++ 이고 실행 파일 `mission` 이 트리를 돌린다. 주행은 Nav2 `navigate_to_pose` 액션을 부른다(Nav2 bt_navigator 와 따로). 순찰만은 설정 `patrol_nav_action`(launch 인자 `nav_action`)으로 탐사 스택의 `/explore/navigate_to_pose`(같은 NavigateToPose — limo_fire_explore README "주행 목표 서버")를 쓸 수 있다. 불 대응·연기 속 수색은 늘 Nav2.
 시뮬 확인 순서는 [docs/bt_sim_plan.md](../../../docs/bt_sim_plan.md).
 
 ```bash
@@ -28,9 +28,9 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | `src/status_overlay.cpp` | RViz 임무 현황판: 트리에서 실행 중인 서브트리·노드와 블랙보드 값을 읽어 `OverlayText` 로 냄 (트리는 바꾸지 않음) |
 | `src/ros_helpers.cpp` | Nav2 목표·`SetBool` 서비스 호출을 틱마다 상태만 보게 감싼 것. 서버가 `server_timeout_s` 안에 없으면 실패 |
 | `src/condition_nodes.cpp` | `IsTopicAlive` `IsAutoMode` `IsFireDetected` `IsSmokeDetected` `IsFireGone` `IsLocalizationStable` `IsSameIncident` `IsServiceAvailable` `IsSmallFire` `IsSurvivorSearchRequested` `IsTemperatureDropped` `IsWithinTimeLimit` `HasUnexploredFrontier` `IsDepthAlignedToColor` |
-| `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `MonitorFromSafeDistance` `SweepSmokeZone` `ExploreFrontiers` |
+| `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `MonitorFromSafeDistance` `SearchSmokeZone` `ExploreFrontiers` |
 | `src/mission_nodes.cpp` | `CreateIncident` `NotifyAdmin` `Call119` `RecordFireLocation` `StartMissionTimer` |
-| `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) `PlayEvacuationGuidance` `TrackPeopleRadar` `TrackPeopleCamera` |
+| `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) `PlayEvacuationGuidance` |
 | `src/launcher_nodes.cpp` | 발사대 모드: `ApproachAimAndShoot`(조준 노드 `/launcher/approach_aim` 의 `~/start` 를 부르고 `~/state` 가 `shot_done` 이면 SUCCESS, 다른 끝·거절·시간 초과는 FAILURE, 멈추면 `~/cancel`) · `WaitForReload`(사람이 공을 넣고 `ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty`). 시험 `test/test_launcher_nodes.cpp`(가짜 조준 노드) |
 | `config/limo_fire_bt.yaml` | 실물 설정. 시뮬은 위에 `limo_fire_bt_sim.yaml` (토픽 바꿔 읽기·주기 문턱·리모컨 검사 끔) |
 
@@ -42,12 +42,12 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 불·연기·사람 탐지 | `/perception/detections` (시뮬은 `/gt/detections`), `hit_window_s` 안에 `min_hits` 장 | 있음 |
 | 불 위치·크기·사람 수 | `/perception/objects` (`use_depth` 일 때). 없으면 정렬된 깊이 영상에서 탐지 상자 가운데 거리(`depth.*`), 깊이도 없으면 카메라 앞 `approx_distance_m`(잠정) | 있음 |
 | 순찰점 | `patrol_file` yaml `patrol: [[x, y], ...]`. `robot_start` 가 있으면 세계 좌표(시뮬 월드 yaml)로 보고 지도로 옮김 | 시뮬만 |
-| 연기 모드 | `/smoke_mode/set` (limo_fire_navigation) | 있음 |
+| 연기 모드·사람 수색 | `/smoke_mode/set`, `/smoke_search/set`·`state`·`status`·`people` (limo_fire_navigation "연기 속 수색"). 끝나면 `SMOKE_SEARCH_END` 알림. 시험 `test/test_smoke_search_node.cpp`(가짜 노드) | 있음 (실물 시험 전) |
 | 탐사 | `/explore/enable`·`/explore/state` (limo_fire_explore 합친 탐사) | 있음 |
 | 관리자 알림 | `/mission/events` 에 냄. 받는 웹 앱(limo_fire_report)은 아직 없음 | 내기만 |
 | 119 신고 | 로그와 `/mission/events` 에만 남김 | 중계 없음 |
 | 펌프·스피커·열화상 | `/pump/set`, `/speaker/evacuation`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
-| 레이더 사람 추적 | 연기 모드에서 `/radar/targets`(esp32_bridge, PoseArray)가 5 Hz 넘게 오면 표적 수를 사람 수로, 아니면 카메라 person | 실물 토픽 |
+| 레이더 사람 수 | 연기 모드에서 `smoke_search` 가 경유지마다 멈춰 `/radar/targets` 로 센 수(`/smoke_search/people`). 레이더 신호가 없으면 열화상 후보 | 실물 시험 전 |
 
 부품이 없으면 그 고급 모드는 진입 조건에서 걸러진다. 연기 모드는 스피커(`/speaker/evacuation`)가 없으면 `SPEAKER_FAULT` 로 끝나므로 시뮬 S5 는 가짜 스피커가 있어야 한다.
 

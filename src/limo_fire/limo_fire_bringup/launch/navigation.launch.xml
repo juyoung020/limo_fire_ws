@@ -74,6 +74,14 @@
     <param name="use_sim_time" value="$(var use_sim_time)"/>
   </node>
 
+  <!-- 연기 속 사람 수색 (limo_fire_navigation README "연기 속 수색"): 멈춘 채 떠 있다가 /smoke_search/set true 로 예약하고 연기 모드를 켜면
+       한 바퀴 → 시작 자세 확인 → 지도에서 뽑은 경유지를 돌며 레이더로 사람을 찾는다. 예약은 임무 BT(SearchSmokeZone)가 한다 -->
+  <node pkg="limo_fire_navigation" exec="smoke_search" name="smoke_search" output="screen">
+    <param from="$(find-pkg-share limo_fire_navigation)/config/smoke_search.yaml"/>
+    <param name="rc.required" value="$(not $(var use_sim_time))"/>
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+
   <!-- 깊이 장애물 층의 점 (limo_fire_navigation README "깊이 장애물 층"): 깊이 영상을 줄여 /depth_obstacles/points 로 → costmap depth_layer.
        연기 모드 동안은 안 냄. 10 s 마다 카메라 숙임을 바닥으로 재서 URDF 와 0.5° 넘게 다르면 알림 (/depth_obstacles/status) -->
   <node pkg="limo_fire_navigation" exec="depth_obstacles" name="depth_obstacles" output="screen" if="$(var nav_depth)">

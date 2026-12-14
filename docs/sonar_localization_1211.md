@@ -94,7 +94,7 @@
 
 ## 함께 들어온 코드 · 설정 (PC 빌드 · 단위 시험만 확인, 실물 확인 전)
 
-- `smoke_search` 노드 · `config/smoke_search.yaml` · 시험: 연기 모드 뒤 허프 위치 확인 → 열화상 수색. **수색 주행은 실물 시험 전**, launch · 뷰어에 안 이어짐
+- `smoke_search` 노드 · `config/smoke_search.yaml` · 시험: 연기 모드 뒤 허프 위치 확인 → 열화상 수색. **수색 주행은 실물 시험 전**. 12-14 에 `navigation.launch.xml` 과 임무 BT 에 이음(예약해야 움직임). 수색 방식도 열화상이 안 본 바닥 찾아가기 → 1 m 경유지 돌며 레이더로 세기로 바꿈 (limo_fire_navigation README "연기 속 수색")
 - `smoke_replay --spin-hough` · `--spin-rcd-hough` · `--hough-votes N` · `--spin-refine`
 - `smoke_mode.yaml` `wall.echo_max_ratio` 0.95 → 0.45 (1.8 m). 로봇에서 돌려 본 적 없음
 - 분석용 파이썬은 저장소 규칙(C++ · Rust 만)에 따라 안 올림: 로봇 `~/sonar_loc_1211/`. 녹화는 로봇 `~/limo_bags/1211_*`

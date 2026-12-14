@@ -10,7 +10,6 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 find_package(ament_cmake REQUIRED)
 find_package(behaviortree_cpp REQUIRED)
 find_package(geometry_msgs REQUIRED)
-find_package(limo_fire_msgs REQUIRED)
 find_package(nav2_msgs REQUIRED)
 find_package(nav_msgs REQUIRED)
 find_package(rclcpp REQUIRED)
@@ -42,7 +41,7 @@ target_include_directories(${PROJECT_NAME}_nodes PUBLIC
   $<INSTALL_INTERFACE:include>)
 target_link_libraries(${PROJECT_NAME}_nodes yaml-cpp)
 ament_target_dependencies(${PROJECT_NAME}_nodes
-  behaviortree_cpp geometry_msgs limo_fire_msgs nav2_msgs nav_msgs rclcpp rclcpp_action rviz_2d_overlay_msgs sensor_msgs std_msgs std_srvs
+  behaviortree_cpp geometry_msgs nav2_msgs nav_msgs rclcpp rclcpp_action rviz_2d_overlay_msgs sensor_msgs std_msgs std_srvs
   tf2_geometry_msgs tf2_ros vision_msgs)
 
 # 임무 노드: 트리를 읽어 돌린다
@@ -64,10 +63,10 @@ if(BUILD_TESTING)
   ament_add_gtest(test_launcher_nodes test/test_launcher_nodes.cpp TIMEOUT 120)
   target_link_libraries(test_launcher_nodes ${PROJECT_NAME}_nodes)
   ament_target_dependencies(test_launcher_nodes behaviortree_cpp rclcpp std_msgs std_srvs vision_msgs)
-  # 연기 구역 훑기를 가짜 연기 모드·Nav2 로: 제자리 한 바퀴가 끝나기 전엔 목표를 안 보내는지
-  ament_add_gtest(test_smoke_sweep test/test_smoke_sweep.cpp TIMEOUT 60)
-  target_link_libraries(test_smoke_sweep ${PROJECT_NAME}_nodes)
-  ament_target_dependencies(test_smoke_sweep behaviortree_cpp limo_fire_msgs nav2_msgs rclcpp rclcpp_action std_srvs)
+  # 연기 속 수색을 가짜 수색·연기 모드 노드로: 예약 뒤에 연기 모드를 켜고, 끝·멈춤에 둘 다 끄는지
+  ament_add_gtest(test_smoke_search_node test/test_smoke_search_node.cpp TIMEOUT 60)
+  target_link_libraries(test_smoke_search_node ${PROJECT_NAME}_nodes)
+  ament_target_dependencies(test_smoke_search_node behaviortree_cpp rclcpp std_msgs std_srvs)
 endif()
 install(DIRECTORY include/ DESTINATION include)
 install(DIRECTORY behavior_trees config launch DESTINATION share/${PROJECT_NAME})

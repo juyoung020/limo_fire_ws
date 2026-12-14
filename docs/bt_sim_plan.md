@@ -49,7 +49,7 @@
 | 3 | 실제 노드: `IsTopicAlive` `IsAutoMode` `IsDepthAlignedToColor` `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `StopRobot` | S1 순찰 |
 | 4 | 실제 노드: `IsFireDetected` `IsSmokeDetected` 사건 판별, 신고는 로그로 대신 | S2·S3 |
 | 5 | 고장 주입: 센서 차단 노드(연기 모드에서 만든 것)로 토픽 끊기 | S4 |
-| 6 | 연기 모드: `SweepSmokeZone` 이 `/smoke_mode/set` 을 켜고 주행. 탐사 모드 연결 | S5·S6 |
+| 6 | 연기 모드: `SearchSmokeZone` 이 `/smoke_mode/set` 을 켜고 `smoke_search` 가 주행. 탐사 모드 연결 | S5·S6 |
 | 7 | 물 모드: `limo_fire_sim` 에 가짜 펌프·서보 | S7 |
 
 BT 노드는 C++ 로 `limo_fire_bt` 에 둔다. 임시 코드에는 `TODO(제거):` 를 단다.

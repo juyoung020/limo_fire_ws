@@ -55,7 +55,7 @@ ament_target_dependencies(smoke_slam_handover rclcpp rclcpp_action geometry_msgs
 add_executable(smoke_search src/smoke_search_node.cpp)
 target_include_directories(smoke_search PRIVATE include)
 ament_target_dependencies(smoke_search rclcpp rclcpp_action geometry_msgs nav_msgs nav2_msgs sensor_msgs std_msgs std_srvs
-  tf2 tf2_ros tf2_geometry_msgs visualization_msgs)
+  tf2 tf2_ros tf2_geometry_msgs visualization_msgs limo_fire_msgs)
 # 지도 초기화: Cartographer 를 다시 띄워 빈 지도에서 새로 시작하고 지도 위 상태를 가진 노드를 비움 (README "지도 초기화")
 add_executable(map_reset src/map_reset_node.cpp)
 target_include_directories(map_reset PRIVATE include)

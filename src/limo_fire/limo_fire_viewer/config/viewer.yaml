@@ -146,6 +146,8 @@ displays:
   # 순찰점: click_patrol 이 내는 순찰 목록(/patrol/route)을 번호 핀·순서 선으로, 지금 가는 점은 click_patrol 마커의 초록 점(임무 BT 순찰이면 Nav2 계획 끝)
   - {name: 순찰점, type: patrol, topic: /patrol/route, qos: {depth: 1, transient_local: true}, markers_topic: /click_patrol/markers,
      plan_topics: [/plan, /explore/plan_path]}
+  # 연기 속 수색 (limo_fire_navigation smoke_search): 경유지(회색 → 지나면 초록)·지나갈 길·본 바닥·찾은 사람과 불
+  - {name: 연기 속 수색, type: marker_array, topic: /smoke_search/markers, qos: {depth: 1, transient_local: true}}
   - {name: Goal, type: marker_array, topic: /explore/goal_marker}
   # 탐사 후보: 점·프론티어만 (후보 번호·넓이 글·쉬는 덩어리·자취는 개발용이라 뺌)
   - {name: Candidates, type: marker_array, topic: /explore/candidates, namespaces: [cand, cand_frontier, cand_link]}

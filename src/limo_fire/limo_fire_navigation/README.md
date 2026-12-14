@@ -102,7 +102,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
     - 도는 동안 벽 맞추기·장애물 기억은 쉰다(틀린 자세로 엉뚱한 칸을 안 만들게). 연기 모드를 나오거나 사람이 `2D Pose Estimate` 를 주면 그만둔다.
       돌기 시작 자리에서 0.15 m 넘게 밀리면(다른 것이 몰고 있음) · 앞 초음파 0.12 m 안 · 25 s 넘으면 멈추고 모은 것으로 푼다. 리모컨 오토(SWB 위)여야 돈다. 차동·메카넘만(아커만은 제자리 회전 못 함).
     - **찾는 동안 `smoke_mode/status` `localizing` 이 true** (돌기 + 계산). `smoke_mode/set` 은 돌기를 시작하자마자 답하므로, 켜고 나서 Nav2 목표를 보내는 쪽은 이것이 false 가 될 때까지 기다린다 —
-      안 기다리면 둘이 같이 `/cmd_vel` 을 내 0.15 m 밀림으로 한 바퀴가 끊긴다. 임무 BT(`SweepSmokeZone`)와 `smoke_slam_handover` 가 기다린다(상한 `localize_timeout_s` 60 s, 잠정). 켜기 **전부터** 달리던 Nav2 목표는 막지 않는다.
+      안 기다리면 둘이 같이 `/cmd_vel` 을 내 0.15 m 밀림으로 한 바퀴가 끊긴다. `smoke_search`(아래 "연기 속 수색")와 `smoke_slam_handover`(상한 `localize_timeout_s` 60 s, 잠정)가 기다린다. 켜기 **전부터** 달리던 Nav2 목표는 막지 않는다.
     - `when: always` 면 자세가 맞아도 들어갈 때마다 돈다. `enabled: false` 로 끈다. 계산은 smoke_replay `--spin` 시험과 같은 함수.
     - 돈 양 고치기 (`imu_scale`, `spin_scaled_base`, 2026-11-28): odom 방향은 IMU 를 적분해 한 바퀴에 조금 더 센다 — 메아리를 놓을 때 돌기 시작 방향에서 돈 양을 이 배로 줄이고,
       받아들이면 지금 odom 과의 차도 고친다. IMU 더 셈이 속도마다 0.07 ~ 0.84 % 로 달라 노드 돌기 속도 0.6 rad/s 에서 잰 **0.9968**(12-01 실물, docs/benchmarks/spin-imu-scale-20261201) — 속도를 바꾸면 다시 잰다.
@@ -168,6 +168,29 @@ ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
   같이 쓰는 옵션: `--sonar-max m`(먼 메아리 자름) · `--sonar-sensor front_left` · `--sonar-crop m`(로봇 둘레를 잘라 원뿔 폭들을 한 장에) · `--sonar-frames 폴더`(0.25 s 마다 지도 → 카메라와 나란히 영상) ·
   `--sonar-rcd m`(RCD 가운데 점) · `--sonar-lines`(Hough 벽 선) · `--sonar-calib`(센서별 장착 방향 · 거리 치우침) · `--sonar-lidar`(같은 구간 라이다 끝점을 청록으로 겹침) · `--sonar-profile 파일.png`(돈 방향 × 거리 그래프 — 초음파 vs 같은 원뿔 안 라이다) · `--spin-tries N`(첫 위치 시험을 앞 N 번만 — 찾은 자세만 빨리 볼 때) · `--spin-lidar`(라이다 · IMU · 스캔끼리 회전량, 정확히 360° 시각) · `--spin-rcd m`.
 - 제자리에서 정확히 한 바퀴: `ros2 run limo_fire_navigation spin_exact` — 돌기 전 · 돈 뒤 3 s 멈춰 섬(`pre_wait` · `post_wait`, 녹화에서 멈춘 채 라이다 정답을 늘 얻게). IMU 로 세다가 한 바퀴 가까이에서 라이다 첫 스캔과 바로 맞춰 멈춤(`scan_rotation.hpp`), 라이다를 못 믿으면 IMU × 0.9932. 리모컨 오토여야 돎.
+
+## 연기 속 수색
+
+연기 모드에서 사람을 찾으러 다니는 노드 `smoke_search`. 경유지를 손으로 정하지 않고 지금 지도(저장 지도나 얼린 SLAM 지도 + 초음파로 찾은 장애물)에서 뽑으므로 지도가 바뀌어도 그대로 쓴다. 지도에 없는 곳은 안 간다.
+`navigation.launch.xml` 이 늘 띄우지만 **예약해야만 움직인다** — 사람이 연기 모드만 켰을 때 로봇이 혼자 돌아다니지 않게(`auto_start: false`).
+
+```bash
+ros2 service call /smoke_search/set std_srvs/srv/SetBool "{data: true}"   # 예약 (연기 모드가 이미 켜져 있으면 바로 수색)
+ros2 service call /smoke_mode/set std_srvs/srv/SetBool "{data: true}"     # 연기 모드 켜기 → 제자리 한 바퀴 → 수색
+ros2 service call /smoke_search/set std_srvs/srv/SetBool "{data: false}"  # 멈춤 (연기 모드는 켜진 채)
+```
+
+- 경유지: 로봇이 설 수 있는 칸이 모두 어느 경유지에서 길 거리 `spacing`(1 m) 안에 들게 뽑고, 총 거리가 짧게 순서를 정해 한 번씩 간다(길은 Nav2 A*). 다 돌면 끝. 길이 막히거나 못 간 곳은 건너뛴다.
+- 경유지마다 아직 안 본 바닥이 많은 쪽으로 서서 `dwell`(3 s) 멈춘다 — 벽만 보고 서지 않게.
+- 사람: **멈춰 있을 때만** 레이더(`/radar/targets`)로 센다(달리면 벽도 움직이는 것으로 잡힘). 한 경유지에서 같은 자리로 10 장 잡히고 지도 안쪽 바닥이면 사람. 지도 벽 밖 표적은 버린다.
+  **가만히 있는 사람은 레이더에 약하고, 걸어 다니는 사람은 자리마다 따로 셀 수 있다.**
+- 열화상은 불(50 °C 이상)과 보조: 레이더로 찾은 사람과 같은 방향이면 온도를 붙이고, 열화상에만 보이면 따로 알린다. 레이더 신호가 한 번도 없었으면 열화상 후보를 사람 수로 쓰고 그렇게 적는다.
+- PC 계산(0.3 m/s, 실제 주행 아님): 12-14 · 12-11 미로 지도 모두 1 m 간격이면 경유지 20 곳 · 약 21 m · 2 분 30 초, 0.5 m 면 약 80 곳 · 48 m · 8 분.
+- 상태 `/smoke_search/state`(latched String): `idle` · `armed`(예약) · `spin`(한 바퀴) · `search` · `done`(다 돎) · `failed`(끝까지 못 함). 까닭·들른 경유지·사람 수는 `/smoke_search/status` 글, 찾은 사람 자리는 `/smoke_search/people`, 경유지·길·찾은 것은 `/smoke_search/markers`(뷰어 "연기 속 수색").
+- 스스로 멈춤: 연기 모드 꺼짐 · 리모컨 수동(SWB, 시뮬은 안 봄) · 위치 불확실성 큼 · 시간 초과 · 목표를 이어서 못 감.
+- 레이더·열화상이 끊겨도 주행은 하고, 글에 안 들어온다고 붙인다(안 본 것을 "사람 없음" 으로 읽지 않게).
+- 임무 BT 는 `SearchSmokeZone` 이 예약 → 연기 모드 켜기 → 끝 기다리기 → 둘 다 끄기를 한다. 수색 중에는 `smoke_slam_handover` 가 탐사 목표를 안 보낸다.
+- **실물 주행 시험 전.** 값은 `config/smoke_search.yaml`(모두 잠정).
 
 ## 지도 만들기 중 연기 모드
 

@@ -31,7 +31,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_obstacles slam:=fa
 ros2 action send_goal /explore/navigate_to_pose nav2_msgs/action/NavigateToPose "{pose: {header: {frame_id: map}, pose: {position: {x: 1.0, y: 0.5}, orientation: {w: 1.0}}}}"
 ```
 
-- **기본은 Nav2 그대로** (`nav_action:=/navigate_to_pose`). 불 대응·연기 구역 훑기는 늘 Nav2 — 연기 모드가 Nav2 장애물 지도·속도 한도에 기댄다.
+- **기본은 Nav2 그대로** (`nav_action:=/navigate_to_pose`). 불 대응·연기 속 수색은 늘 Nav2 — 연기 모드가 Nav2 장애물 지도·속도 한도에 기댄다.
 - 받는 것: 목표 틀은 `map` 만 (아니면 거절). dry run · 리모컨 오토 아님(require_rc) 이면 거절. 다른 목표가 오면 앞 목표는 못 감(abort)으로 끝내고 새 목표.
 - 상태 `/explore/state` 가 `navigating` (끝나면 `idle`) — 임무 BT 는 `running` 만 "밖에서 탐사를 켬" 으로 보므로 순찰이 꺼지지 않는다.
 - 끝: 목표 0.25 m 안(또는 목표 칸이 막혀 경로가 앞에서 끝나면 0.5 m 안 — 계획기가 받아들이는 먼 허용도 주행 목표 동안 같은 0.5 m)에 들어오면 **받아들이는 띠**:

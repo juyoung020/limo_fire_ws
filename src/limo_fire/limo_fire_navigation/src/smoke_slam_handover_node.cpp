@@ -123,6 +123,9 @@ class SmokeSlamHandover : public rclcpp::Node {
         explorer_ + "/goal_marker", 10, [this](visualization_msgs::msg::MarkerArray::ConstSharedPtr m) { on_goal_marker(*m); });
     patrol_sub_ = create_subscription<std_msgs::msg::Bool>(
         patrol_topic_, latched, [this](std_msgs::msg::Bool::ConstSharedPtr m) { patrol_active_ = m->data; });
+    search_sub_ = create_subscription<std_msgs::msg::String>("smoke_search/state", latched, [this](std_msgs::msg::String::ConstSharedPtr m) {
+      searching_ = m->data == "armed" || m->data == "spin" || m->data == "search";
+    });
 
     smoke_set_ = create_client<SetBool>("smoke_mode/set_direct");
     explore_enable_ = create_client<SetBool>(explorer_ + "/enable");
@@ -471,7 +474,8 @@ class SmokeSlamHandover : public rclcpp::Node {
   void release_goal() {
     const tf2::Vector3 g = *held_goal_;
     held_goal_.reset();
-    // 임무 BT 가 몰고 있으면(연기 구역 훑기) 그 목표를 밀어내지 않는다
+    // 사람 수색이나 임무 BT 가 몰고 있으면 그 목표를 밀어내지 않는다
+    if (searching_) return say("사람 수색 중 — 탐사 목표로는 안 감");
     if (patrol_active_) return say("임무 BT 가 주행 중 — 탐사 목표로는 안 감");
     say(send_nav_goal(g) ? "탐사 목표 (" + xy(g) + ") 로 Nav2 주행" : "Nav2 서버 없음, 탐사 목표로 못 감");
   }
@@ -701,7 +705,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   int active_traj_ = 0;
   nav_msgs::msg::OccupancyGrid::SharedPtr frozen_;
   tf2::Transform restart_from_;
-  bool paused_explorer_ = false, patrol_active_ = false;
+  bool paused_explorer_ = false, patrol_active_ = false, searching_ = false;
   std::optional<tf2::Vector3> goal_xy_, explorer_goal_, held_goal_;   // held: 제자리 한 바퀴가 끝나면 보낼 목표
   rclcpp_action::ClientGoalHandle<Nav>::SharedPtr sent_goal_;
 
@@ -717,6 +721,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr explore_state_sub_;
   rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr goal_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr patrol_sub_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr search_sub_;
   rclcpp::Client<SetBool>::SharedPtr smoke_set_, explore_enable_;
   rclcpp::Client<carto::srv::GetTrajectoryStates>::SharedPtr states_cli_;
   rclcpp::Client<carto::srv::FinishTrajectory>::SharedPtr finish_cli_;

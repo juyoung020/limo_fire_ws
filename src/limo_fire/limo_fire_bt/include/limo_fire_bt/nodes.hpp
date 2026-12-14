@@ -2,6 +2,7 @@
 #pragma once
 
 #include <memory>
+#include <string>
 
 #include <behaviortree_cpp/bt_factory.h>
 
@@ -32,6 +33,18 @@ T need(const BT::TreeNode & node, const std::string & port)
   auto v = node.getInput<T>(port);
   if (!v) {throw BT::RuntimeError(node.registrationName(), ": 포트 ", port, " — ", v.error());}
   return v.value();
+}
+
+// 알림(/mission/events) JSON 문자열 값
+inline std::string json_escape(const std::string & s)
+{
+  std::string o;
+  for (char c : s) {
+    if (c == '"' || c == '\\') {o += '\\';}
+    if (c == '\n') {o += "\\n"; continue;}
+    o += c;
+  }
+  return o;
 }
 
 }  // namespace limo_fire_bt

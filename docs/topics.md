@@ -91,17 +91,20 @@ ESP32 다리 → /ultrasonic/front_left·right · /thermal/image · /radar/targe
 
 | 토픽 | 형 | 방향 | 뜻 |
 |---|---|---|---|
-| `/smoke_mode/status` | limo_fire_msgs/SmokeStatus | smoke_mode → 뷰어 · map_reset · smoke_slam_handover · 임무 BT | 켜짐 · 정확도 · 단계 · 제자리 한 바퀴로 위치 찾는 중(`localizing`) |
+| `/smoke_mode/status` | limo_fire_msgs/SmokeStatus | smoke_mode → 뷰어 · map_reset · smoke_slam_handover · smoke_search | 켜짐 · 정확도 · 단계 · 제자리 한 바퀴로 위치 찾는 중(`localizing`) |
 | `/smoke_mode/pose` | PoseWithCovarianceStamped | smoke_mode → 뷰어 | 연기 속 추정 자세 |
-| `/smoke_mode/map` | OccupancyGrid | smoke_mode → 뷰어 · smoke_slam_handover | 저장 지도 + 초음파로 찾은 장애물 |
+| `/smoke_mode/map` | OccupancyGrid | smoke_mode → 뷰어 · smoke_slam_handover · smoke_search | 저장 지도 + 초음파로 찾은 장애물 |
 | `/scan_obstacles` | LaserScan | smoke_mode → Nav2 costmap 두 개 | 연기 속 장애물로 쓸 거리 (초음파 보강) |
 | `/speed_limit` | nav2_msgs/SpeedLimit | smoke_mode → controller_server | 연기 속 감속 |
-| `/initialpose` | PoseWithCovarianceStamped | 뷰어 · smoke_mode → smoke_mode | 시작 자세 |
+| `/initialpose` | PoseWithCovarianceStamped | 뷰어 · smoke_mode · smoke_search → smoke_mode | 시작 자세 |
+| `/smoke_search/state` · `status` | std_msgs/String | smoke_search → 임무 BT · smoke_slam_handover(state) | 사람 수색 단계(idle·armed·spin·search·done·failed) · 사람이 읽는 글 |
+| `/smoke_search/markers` | MarkerArray | smoke_search → 뷰어 | 본 바닥 · 경유지와 길 · 지금 목표 · 찾은 사람·불 |
+| `/smoke_search/people` | PoseArray | smoke_search → 임무 BT | 이번 수색에서 찾은 사람 자리 (map) |
 | `/smoke_slam_handover/map` · `slam_pose` | OccupancyGrid · PoseWithCovarianceStamped | smoke_slam_handover → smoke_mode | SLAM 지도·자세를 연기 모드로 넘김 |
 | `/tracked_pose` | PoseStamped | Cartographer → smoke_slam_handover | SLAM 자세 |
 
-서비스: `/smoke_mode/set` · `set_direct` (SetBool), `/smoke_mode/save_map` · `clear_map` (Trigger).
-받는 쪽 없는 것(팀원에게 정리 요청): `/smoke_mode/active` · `entry_check` · `wall_fix`, `/scan_localization`, `/smoke_slam_handover/state` · `status`.
+서비스: `/smoke_mode/set` · `set_direct` (SetBool), `/smoke_search/set` (SetBool: 수색 예약·멈춤), `/smoke_mode/save_map` · `clear_map` (Trigger).
+받는 쪽 없는 것(팀원에게 정리 요청): `/smoke_mode/entry_check` · `wall_fix`, `/scan_localization`, `/smoke_slam_handover/state` · `status`.
 
 ## 6. 발사 모드 (limo_fire_hardware approach_aim · esp32_bridge)
 
@@ -127,7 +130,7 @@ approach_aim: /global_costmap/costmap 로 설 자리 검사 → /compute_path_to
 | 이름 | 형 | 방향 | 뜻 |
 |---|---|---|---|
 | `/thermal/image` · `/thermal/max` | Image(32FC1, °C) · Temperature | esp32_bridge → 뷰어 | 열화상 · 최고 온도 |
-| `/radar/targets` | PoseArray | esp32_bridge → 뷰어 | 레이더 표적 자리 |
+| `/radar/targets` | PoseArray | esp32_bridge → 뷰어 · smoke_search | 레이더 표적 자리 |
 | `/map_reset/epoch` · `status` | UInt32 · String | map_reset → 뷰어 | 지도 초기화 횟수 · 상태 (서비스 `/map_reset/reset`) |
 | `/recorder/status` | limo_fire_msgs/RecorderStatus | recorder → 뷰어 | 녹화 중 · 폴더 · 남은 디스크 (서비스 `/recorder/record`) |
 

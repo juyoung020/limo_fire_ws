@@ -1,11 +1,10 @@
-// 부품 노드: 펌프, 대피 안내 방송, 사람 추적.
-// 펌프·스피커·레이더는 부품 대기라 토픽·서비스 이름과 타입이 "잠정"이다 (트리 XML 머리말, docs/bt_sim_plan.md).
+// 부품 노드: 펌프, 대피 안내 방송.
+// 펌프·스피커는 부품 대기라 토픽·서비스 이름과 타입이 "잠정"이다 (트리 XML 머리말, docs/bt_sim_plan.md).
 // 없으면 고급 모드 진입 조건에서 걸러지고, 실행 중 사라지면 FAILURE → 베이직 복귀
 #include <memory>
 #include <string>
 
 #include <behaviortree_cpp/action_node.h>
-#include <geometry_msgs/msg/pose_array.hpp>
 
 #include "limo_fire_bt/nodes.hpp"
 #include "limo_fire_bt/ros_helpers.hpp"
@@ -17,7 +16,6 @@ namespace
 {
 using BT::InputPort;
 using BT::NodeStatus;
-using BT::OutputPort;
 using BT::PortsList;
 
 class RosAction : public BT::StatefulActionNode
@@ -122,51 +120,6 @@ private:
   std::unique_ptr<SetBoolCall> speaker_;
 };
 
-// 레이더 사람 추적 (esp32_bridge /radar/targets: geometry_msgs/PoseArray, 표적 하나 = 자세 하나, 빈 칸은 빠짐). 멈출 때까지 RUNNING, 끊기면 FAILURE
-class TrackPeopleRadar : public RosAction
-{
-public:
-  using RosAction::RosAction;
-  static PortsList providedPorts()
-  {
-    return {InputPort<std::string>("radar_topic", "/radar/targets", "geometry_msgs/PoseArray (esp32_bridge)"), OutputPort<int>("people")};
-  }
-  NodeStatus onStart() override {return onRunning();}
-  NodeStatus onRunning() override
-  {
-    rclcpp::Time stamp;
-    const auto m = ctx_->latest<geometry_msgs::msg::PoseArray>(need<std::string>(*this, "radar_topic"),
-        rclcpp::SensorDataQoS(), &stamp);
-    if (!m || (ctx_->now() - stamp).seconds() > ctx_->param<double>("people.timeout_s")) {
-      return NodeStatus::FAILURE;
-    }
-    setOutput("people", static_cast<int>(m->poses.size()));
-    return NodeStatus::RUNNING;
-  }
-  void onHalted() override {}
-};
-
-// 카메라 사람 추적: 물체 지도에 올라간 사람 수. 멈출 때까지 RUNNING
-class TrackPeopleCamera : public RosAction
-{
-public:
-  using RosAction::RosAction;
-  static PortsList providedPorts()
-  {
-    return {InputPort<std::string>("detections_topic", "/perception/detections", "class person"),
-      InputPort<std::string>("objects_topic", "/perception/objects", ""),
-      InputPort<double>("min_score", 0.5, ""), OutputPort<int>("people")};
-  }
-  NodeStatus onStart() override {return onRunning();}
-  NodeStatus onRunning() override
-  {
-    setOutput("people", static_cast<int>(ctx_->objects(need<std::string>(*this, "objects_topic"),
-      ctx_->param<std::string>("classes.person"), need<double>(*this, "min_score")).size()));
-    return NodeStatus::RUNNING;
-  }
-  void onHalted() override {}
-};
-
 }  // namespace
 
 void register_hardware_nodes(BT::BehaviorTreeFactory & f, const std::shared_ptr<RosContext> & ctx)
@@ -174,8 +127,6 @@ void register_hardware_nodes(BT::BehaviorTreeFactory & f, const std::shared_ptr<
   f.registerNodeType<SprayWater>("SprayWater", ctx);
   f.registerNodeType<StopPump>("StopPump", ctx);
   f.registerNodeType<PlayEvacuationGuidance>("PlayEvacuationGuidance", ctx);
-  f.registerNodeType<TrackPeopleRadar>("TrackPeopleRadar", ctx);
-  f.registerNodeType<TrackPeopleCamera>("TrackPeopleCamera", ctx);
 }
 
 }  // namespace limo_fire_bt

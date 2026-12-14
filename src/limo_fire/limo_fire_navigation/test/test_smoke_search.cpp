@@ -1,4 +1,4 @@
-// 연기 속 열화상 수색: 벽 너머는 안 본 것, 못 가는 방은 안 셈, 다 볼 때까지 끝남
+// 연기 속 사람 수색: 경유지가 갈 수 있는 바닥을 다 덮는지, 막힌 방은 빼는지, 벽만 보고 서지 않는지, 벽 밖 표적을 거르는지
 #include <gtest/gtest.h>
 #include "limo_fire_navigation/smoke_search.hpp"
 using namespace limo_fire_navigation;
@@ -15,38 +15,60 @@ static Grid room() {
   for (int k = 45; k < 60; ++k) wall(60, k);
   return g;
 }
-TEST(SmokeSearch, WallHidesFloor) {
-  SearchBoard b;
+static SearchBoard board(double spacing = 1.0) {
+  SearchParams p;
+  p.spacing = spacing;
+  SearchBoard b(p);
   b.set_map(room());
+  return b;
+}
+TEST(SmokeSearch, WallHidesFloor) {
+  auto b = board();
   b.update_reach(1.0, 2.0);
   b.mark({1.0, 2.0, 0.0});
   EXPECT_TRUE(b.seen_floor(40 * 80 + 30));    // 같은 방, 앞
   EXPECT_FALSE(b.seen_floor(40 * 80 + 50));   // 벽 너머
-  EXPECT_TRUE(b.unseen_floor(30 * 80 + 50));
-  EXPECT_FALSE(b.unseen_floor(52 * 80 + 70));   // 못 가는 작은 칸은 안 셈
 }
-TEST(SmokeSearch, CoversWholeRoom) {
-  SearchBoard b;
-  b.set_map(room());
-  Pose2 p{1.0, 2.0, 0.0};
-  int n = 0;
-  for (; n < 60; ++n) {
-    b.update_reach(p.x, p.y);
-    b.mark(p);
-    const auto g = b.next(p, {});
-    if (!g) break;
-    p = g->pose;
+TEST(SmokeSearch, RouteVisitsBothRooms) {
+  auto b = board();
+  const auto r = b.plan(1.0, 2.0);
+  int left = 0, right = 0;
+  for (const auto& s : r.stops) {
+    EXPECT_TRUE(b.reachable(s.x, s.y));
+    EXPECT_FALSE(s.x > 3.0 && s.y > 2.25);   // 막힌 작은 칸
+    (s.x < 2.0 ? left : right) += 1;
   }
-  EXPECT_LT(n, 60);
+  EXPECT_GE(left, 2);
+  EXPECT_GE(right, 2);
+  // 왼쪽 방을 다 본 뒤 건너가므로 방을 바꾸는 것은 한 번
+  int cross = 0;
+  for (size_t i = 1; i < r.stops.size(); ++i) cross += (r.stops[i].x < 2.0) != (r.stops[i - 1].x < 2.0);
+  EXPECT_EQ(cross, 1);
+  EXPECT_GT(r.length, 2.0);
+  EXPECT_LT(r.length, 12.0);
+  EXPECT_GT(board(0.5).plan(1.0, 2.0).stops.size(), r.stops.size());
+}
+TEST(SmokeSearch, LookingAtEachStopSeesFloor) {
+  auto b = board();
+  for (const auto& s : b.plan(1.0, 2.0).stops) b.mark({s.x, s.y, b.look(s.x, s.y)});
   EXPECT_GT(b.ratio(), 0.9);
 }
-TEST(SmokeSearch, SkipsBadPlace) {
-  SearchBoard b;
-  b.set_map(room());
+TEST(SmokeSearch, LooksAwayFromWall) {
+  auto b = board();
+  b.update_reach(0.4, 1.5);
+  EXPECT_LT(std::fabs(b.look(0.4, 1.5)), M_PI / 2);   // 왼쪽 벽 앞 — 방 안쪽(+x)
+  b.mark({0.4, 1.5, 0.0});
+  b.mark({0.4, 1.5, M_PI});
+  EXPECT_LT(std::fabs(b.look(0.4, 1.5)), M_PI / 2);   // 다 본 뒤에도
+}
+TEST(SmokeSearch, DropsTargetsOutside) {
+  auto b = board();
   b.update_reach(1.0, 2.0);
-  const auto g = b.next({1.0, 2.0, 0.0}, {});
-  ASSERT_TRUE(g);
-  const auto h = b.next({1.0, 2.0, 0.0}, {g->pose});
-  ASSERT_TRUE(h);
-  EXPECT_GE(std::hypot(h->pose.x - g->pose.x, h->pose.y - g->pose.y), 0.4);
+  EXPECT_TRUE(b.on_floor(1.5, 1.5, 0.1));
+  EXPECT_FALSE(b.on_floor(-0.5, 1.5, 0.1));   // 바깥벽 너머
+  EXPECT_FALSE(b.on_floor(3.5, 2.6, 0.1));    // 못 가는 작은 칸
+}
+TEST(SmokeSearch, NowhereToGo) {
+  auto b = board();
+  EXPECT_TRUE(b.plan(20.0, 20.0).stops.empty());
 }
