@@ -50,7 +50,7 @@ find_package(cartographer_ros_msgs REQUIRED)
 find_package(visualization_msgs REQUIRED)
 add_executable(smoke_slam_handover src/smoke_slam_handover_node.cpp)
 ament_target_dependencies(smoke_slam_handover rclcpp rclcpp_action geometry_msgs nav_msgs nav2_msgs std_msgs std_srvs
-  tf2 tf2_ros tf2_geometry_msgs cartographer_ros_msgs visualization_msgs)
+  tf2 tf2_ros tf2_geometry_msgs cartographer_ros_msgs visualization_msgs limo_fire_msgs)
 # 연기 모드에 이어지는 열화상 수색: 허프로 시작 자세 확인 → Nav2 로 바닥 훑기 (README "연기 속 수색")
 add_executable(smoke_search src/smoke_search_node.cpp)
 target_include_directories(smoke_search PRIVATE include)

@@ -7,6 +7,7 @@
 #include <behaviortree_cpp/action_node.h>
 #include <algorithm>
 #include <geometry_msgs/msg/twist.hpp>
+#include <limo_fire_msgs/msg/smoke_status.hpp>
 #include <nav_msgs/msg/path.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <sensor_msgs/msg/range.hpp>
@@ -346,6 +347,7 @@ private:
 };
 
 // 연기 구역 훑기: 연기 모드(smoke_mode/set)를 켜고 zone 둘레 sweep_points 곳을 차례로 간다.
+// 켜면 smoke_mode 가 제자리 한 바퀴로 시작 자세를 찾는다(/cmd_vel 을 직접 냄) — 끝날 때까지(status localizing) 첫 목표를 안 보낸다.
 // 초음파가 min_range_m 보다 가까우면 그 점을 건너뛴다. 절반 넘게 못 가면 FAILURE. 끝나거나 멈추면 연기 모드를 끈다
 class SweepSmokeZone : public RosAction
 {
@@ -358,6 +360,8 @@ public:
       InputPort<double>("min_range_m", 0.25, ""), InputPort<double>("radius_m", 1.5, "zone 에서 훑는 반지름"),
       InputPort<int>("points", 4, "훑는 점 수"),
       InputPort<std::string>("smoke_service", "/smoke_mode/set", "std_srvs/SetBool"),
+      InputPort<std::string>("smoke_status_topic", "/smoke_mode/status", "limo_fire_msgs/SmokeStatus"),
+      InputPort<double>("localize_timeout_s", 60.0, "제자리 한 바퀴 위치 찾기를 기다리는 상한 (smoke_mode spin_localize.timeout 보다 길게)"),
       InputPort<std::string>("action_name", "/navigate_to_pose", "")};
   }
   NodeStatus onStart() override
@@ -377,6 +381,9 @@ public:
     index_ = 0;
     failed_ = 0;
     smoke_on_ = false;
+    localized_ = false;
+    smoke_status();   // 첫 호출이 구독을 만든다
+    asked_ = ctx_->now();
     smoke_->send(true);
     return NodeStatus::RUNNING;
   }
@@ -390,6 +397,11 @@ public:
       }
       if (s != CallState::Succeeded) {return NodeStatus::RUNNING;}
       smoke_on_ = true;
+      on_since_ = ctx_->now();
+    }
+    if (!localized_) {
+      if (!localize_done()) {return NodeStatus::RUNNING;}
+      localized_ = true;
       nav_->send(goals_[index_]);
     }
     const auto range = ctx_->latest<sensor_msgs::msg::Range>(need<std::string>(*this, "ultrasonic_topic"),
@@ -418,6 +430,24 @@ public:
   }
 
 private:
+  limo_fire_msgs::msg::SmokeStatus::ConstSharedPtr smoke_status()
+  {
+    return ctx_->latest<limo_fire_msgs::msg::SmokeStatus>(need<std::string>(*this, "smoke_status_topic"),
+             rclcpp::QoS(1).transient_local().reliable());
+  }
+  // 제자리 한 바퀴가 끝났나. 켜기 전에 낸 상태(latched 로 남은 것)는 안 본다
+  bool localize_done()
+  {
+    const auto s = smoke_status();
+    if (s && s->active && !s->localizing && rclcpp::Time(s->header.stamp, asked_.get_clock_type()) >= asked_) {
+      RCLCPP_INFO(ctx_->logger(), "연기 모드 시작 자세 확인 끝 — 훑기 시작: %s", s->entry_note.c_str());
+      return true;
+    }
+    const double limit = need<double>(*this, "localize_timeout_s");
+    if ((ctx_->now() - on_since_).seconds() < limit) {return false;}
+    RCLCPP_WARN(ctx_->logger(), "연기 모드 시작 자세 찾기가 %.0f s 안에 안 끝남 — 지금 자세로 훑기 시작", limit);
+    return true;
+  }
   void finish()
   {
     if (smoke_ && !smoke_->fire_and_forget(false)) {
@@ -431,6 +461,8 @@ private:
   size_t index_ = 0;
   int failed_ = 0;
   bool smoke_on_ = false;
+  bool localized_ = false;
+  rclcpp::Time asked_, on_since_;
 };
 
 // 탐사 노드(limo_fire_explore 합친 탐사 /explore — ~/enable · ~/state)를 켜고 state 가 done 이 될 때까지. 멈추면 끈다.

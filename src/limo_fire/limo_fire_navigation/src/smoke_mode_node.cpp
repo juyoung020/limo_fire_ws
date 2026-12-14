@@ -1234,6 +1234,7 @@ class SmokeModeNode : public rclcpp::Node {
     s.added_cells = static_cast<uint32_t>(std::max(0, memory_.cells()));
     s.entry_uncertain = smoke_ && entry_uncertain_;
     s.entry_note = smoke_ ? entry_note_ : "";
+    s.localizing = smoke_ && spin_ != Spin::kIdle && !spin_discard_;   // 버릴 계산(spin_discard_)은 기다릴 것 없음
     status_pub_->publish(s);
   }
 

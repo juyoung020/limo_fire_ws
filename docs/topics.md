@@ -91,7 +91,7 @@ ESP32 다리 → /ultrasonic/front_left·right · /thermal/image · /radar/targe
 
 | 토픽 | 형 | 방향 | 뜻 |
 |---|---|---|---|
-| `/smoke_mode/status` | limo_fire_msgs/SmokeStatus | smoke_mode → 뷰어 · map_reset | 켜짐 · 정확도 · 단계 |
+| `/smoke_mode/status` | limo_fire_msgs/SmokeStatus | smoke_mode → 뷰어 · map_reset · smoke_slam_handover · 임무 BT | 켜짐 · 정확도 · 단계 · 제자리 한 바퀴로 위치 찾는 중(`localizing`) |
 | `/smoke_mode/pose` | PoseWithCovarianceStamped | smoke_mode → 뷰어 | 연기 속 추정 자세 |
 | `/smoke_mode/map` | OccupancyGrid | smoke_mode → 뷰어 · smoke_slam_handover | 저장 지도 + 초음파로 찾은 장애물 |
 | `/scan_obstacles` | LaserScan | smoke_mode → Nav2 costmap 두 개 | 연기 속 장애물로 쓸 거리 (초음파 보강) |

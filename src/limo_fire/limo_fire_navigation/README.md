@@ -55,7 +55,7 @@ ros2 topic echo /smoke_mode/active                                        # 지�
 | 최고 속도 (`speed_limit`) | 한도 없음 | 0.70 m/s, 앞 초음파가 **지도에 없는 것**을 0.6 m 안에 보면 0.08 m/s (`slow.*`, 잠정 — 지도에 있는 벽에는 안 늦춤, 0.3 m 안이면 늘) |
 | 지도에 없는 장애물 | 장애물 지도엔 안 넣음(라이다가 봄), 갱신 지도는 남아 있음 | 초음파가 지도보다 가까이 잰 곳을 **갱신 지도**(`smoke_mode/map`)에 더해 가상 스캔에 넣고(`sonar_obstacles.*`), 원뿔 안 빈 곳은 지움. 나와도 남음(아래) |
 | 추정 자세 `smoke_mode/pose` | — | 자세 + 이동·회전에 비례해 커지는 불확실성 |
-| 상태 `smoke_mode/status` (`limo_fire_msgs/SmokeStatus`) | 꺼짐·더한 칸 수 | 켜짐·위치 방식·벽 맞추기 쉼과 까닭·더한 칸 수·진입 전 자세 검사 결과(`entry_uncertain`·`entry_note`) (바뀔 때 + 1 Hz, transient local) |
+| 상태 `smoke_mode/status` (`limo_fire_msgs/SmokeStatus`) | 꺼짐·더한 칸 수 | 켜짐·위치 방식·벽 맞추기 쉼과 까닭·더한 칸 수·진입 전 자세 검사 결과(`entry_uncertain`·`entry_note`)·제자리 한 바퀴로 위치 찾는 중(`localizing`) (바뀔 때 + 1 Hz, transient local) |
 | 진입 전 자세 검사 `smoke_mode/entry_check` (`debug:=true` 일 때만 냄) | 1 Hz: 라이다가 저장 지도와 맞는지 (아래) | 들어가는 순간 한 번 |
 
 - 연기 속 위치 방식 `smoke_localization`(`config/smoke_mode.yaml`, 기본 `wall` — 2026-11-23 `hold` 에서 바꿈) — `wall` · `hold`. 연기 모드가 꺼져 있을 때만 바꿀 수 있다: `ros2 param set /smoke_mode smoke_localization hold`.
@@ -101,6 +101,8 @@ ros2 topic echo /smoke_mode/active                                        # 지�
     - 받아들이면 `map → odom` 을 고치고 시작 σ 0.10 m · 0.05 rad, 불확실 풂, "초음파 한 바퀴로 시작 자세 고침 (… m · …° 옮김, 맞음 … %, 뚜렷함 …)" 알림. 못 찾으면 까닭을 알리고 그대로 불확실.
     - 도는 동안 벽 맞추기·장애물 기억은 쉰다(틀린 자세로 엉뚱한 칸을 안 만들게). 연기 모드를 나오거나 사람이 `2D Pose Estimate` 를 주면 그만둔다.
       돌기 시작 자리에서 0.15 m 넘게 밀리면(다른 것이 몰고 있음) · 앞 초음파 0.12 m 안 · 25 s 넘으면 멈추고 모은 것으로 푼다. 리모컨 오토(SWB 위)여야 돈다. 차동·메카넘만(아커만은 제자리 회전 못 함).
+    - **찾는 동안 `smoke_mode/status` `localizing` 이 true** (돌기 + 계산). `smoke_mode/set` 은 돌기를 시작하자마자 답하므로, 켜고 나서 Nav2 목표를 보내는 쪽은 이것이 false 가 될 때까지 기다린다 —
+      안 기다리면 둘이 같이 `/cmd_vel` 을 내 0.15 m 밀림으로 한 바퀴가 끊긴다. 임무 BT(`SweepSmokeZone`)와 `smoke_slam_handover` 가 기다린다(상한 `localize_timeout_s` 60 s, 잠정). 켜기 **전부터** 달리던 Nav2 목표는 막지 않는다.
     - `when: always` 면 자세가 맞아도 들어갈 때마다 돈다. `enabled: false` 로 끈다. 계산은 smoke_replay `--spin` 시험과 같은 함수.
     - 돈 양 고치기 (`imu_scale`, `spin_scaled_base`, 2026-11-28): odom 방향은 IMU 를 적분해 한 바퀴에 조금 더 센다 — 메아리를 놓을 때 돌기 시작 방향에서 돈 양을 이 배로 줄이고,
       받아들이면 지금 odom 과의 차도 고친다. IMU 더 셈이 속도마다 0.07 ~ 0.84 % 로 달라 노드 돌기 속도 0.6 rad/s 에서 잰 **0.9968**(12-01 실물, docs/benchmarks/spin-imu-scale-20261201) — 속도를 바꾸면 다시 잰다.
@@ -180,7 +182,7 @@ Cartographer ─/tracked_pose→ handover    ① 탐사 돌면 멈춤·목표 �
                     ▼                     ③ 끝낸 뒤 /map 한 장 → handover/map          Nav2: 얼린 /map + 가상 스캔     ③ start_trajectory(첫 자세 =
 smoke_mode ── map→odom (늘 하나) ──→      + 파일 slam_<시각>.pbstream·.yaml/.pgm       탐사 목표로 Nav2 주행              지금 map→imu_link, 첫 궤적 기준)
                                           ④ smoke_mode 가 받음 확인(smoke_mode/map)                                   ④ 새 궤적 자세 → 다시 넘김
-                                          ⑤ smoke_mode/set_direct true ⑥ 탐사 목표 → Nav2                             ⑤ 탐사 다시 켬(순찰 중이면 안 켬)
+                                          ⑤ smoke_mode/set_direct true ⑥ 한 바퀴 뒤 목표→Nav2                         ⑤ 탐사 다시 켬(순찰 중이면 안 켬)
 ```
 
 | 누가 | 무엇을 | 평상시(지도 만들기) | 연기 모드 | 끈 뒤 |

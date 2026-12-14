@@ -379,7 +379,7 @@
                                  min_score="0.5" people="{detected_people}"/>
             </Fallback>
             <SweepSmokeZone zone="{fire_location}" ultrasonic_topic="/ultrasonic/front_left" radius_m="1.5" points="4"
-                            smoke_service="/smoke_mode/set"
+                            smoke_service="/smoke_mode/set" smoke_status_topic="/smoke_mode/status" localize_timeout_s="60.0"
                             min_range_m="0.25" action_name="/navigate_to_pose"
                             _onFailure="fail_reason:='NAVIGATION_FAILED'"/>
           </Parallel>
@@ -640,6 +640,8 @@
     <Action ID="SweepSmokeZone">
       <input_port name="action_name" type="std::string" default="/navigate_to_pose"/>
       <input_port name="smoke_service" type="std::string" default="/smoke_mode/set">std_srvs/SetBool</input_port>
+      <input_port name="smoke_status_topic" type="std::string" default="/smoke_mode/status">limo_fire_msgs/SmokeStatus</input_port>
+      <input_port name="localize_timeout_s" type="double" default="60.000000">제자리 한 바퀴 위치 찾기를 기다리는 상한 (s)</input_port>
       <input_port name="points" type="int" default="4">훑는 점 수</input_port>
       <input_port name="radius_m" type="double" default="1.500000">zone 에서 훑는 반지름</input_port>
       <input_port name="min_range_m" type="double" default="0.250000"/>

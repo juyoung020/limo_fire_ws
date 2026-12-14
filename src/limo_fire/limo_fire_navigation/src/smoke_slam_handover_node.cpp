@@ -9,7 +9,8 @@
 //   연기 켜기 (/smoke_mode/set true — 이 노드가 받는다. smoke_mode 의 서비스는 launch 가 smoke_mode/set_direct 로 옮김):
 //     ① 탐사(explorer)가 돌고 있으면 멈추고 그 목표를 기억  ② Cartographer 궤적 끝내기(finish_trajectory — 스캔 구독을 끊어 지도가 얼음)
 //     ③ 끝낸 뒤 나온 /map 한 장을 얼린 지도로(smoke_slam_handover/map, smoke_mode 가 저장 지도로 받음) + 파일로 저장(pbstream · yaml/pgm)
-//     ④ smoke_mode 가 그 지도를 받은 것을 확인(smoke_mode/map) ⑤ smoke_mode/set_direct true ⑥ 탐사 목표를 Nav2 로 이어 감
+//     ④ smoke_mode 가 그 지도를 받은 것을 확인(smoke_mode/map) ⑤ smoke_mode/set_direct true
+//     ⑥ 제자리 한 바퀴 위치 찾기가 끝나면(smoke_mode/status localizing) 탐사 목표를 Nav2 로 이어 감
 //   연기 끄기: ① 그 Nav2 목표 취소 ② smoke_mode/set_direct false ③ 지금 map → imu_link(연기 속 추정)를 첫 자세로 Cartographer 새 궤적 시작
 //     (start_trajectory, 첫 궤적 첫 노드 기준 — 같은 map 틀에서 지도를 이어 그림) ④ 새 궤적 첫 자세가 오면 다시 넘김 ⑤ 멈췄던 탐사를 다시 켬
 //   단계가 실패하면 되돌린다(새 궤적 시작 · 탐사 다시 켬)고 까닭을 답한다.
@@ -33,6 +34,7 @@
 #include "cartographer_ros_msgs/srv/write_state.hpp"
 #include "geometry_msgs/msg/pose_stamped.hpp"
 #include "geometry_msgs/msg/pose_with_covariance_stamped.hpp"
+#include "limo_fire_msgs/msg/smoke_status.hpp"
 #include "nav2_msgs/action/navigate_to_pose.hpp"
 #include "nav2_msgs/srv/save_map.hpp"
 #include "nav_msgs/msg/occupancy_grid.hpp"
@@ -82,6 +84,7 @@ class SmokeSlamHandover : public rclcpp::Node {
     map_settle_s_ = declare_parameter<double>("map_settle_s", 0.4);
     step_timeout_s_ = declare_parameter<double>("step_timeout_s", 5.0);
     resume_timeout_s_ = declare_parameter<double>("resume_timeout_s", 5.0);
+    localize_timeout_s_ = declare_parameter<double>("localize_timeout_s", 60.0);
     explorer_ = declare_parameter<std::string>("explorer.ns", "/explore");
     pause_explorer_ = declare_parameter<bool>("explorer.pause", true);
     goal_to_nav2_ = declare_parameter<bool>("explorer.goal_to_nav2", true);
@@ -91,7 +94,7 @@ class SmokeSlamHandover : public rclcpp::Node {
     // ~/state · ~/status(받는 노드 없이 녹화용 — 같은 글이 로그에도 남음)는 debug:=true 일 때만 만든다
     debug_ = declare_parameter<bool>("debug", false);
     if (pose_rate_ <= 0.0 || odom_tf_tolerance_ < 0.0 || pose_stale_s_ <= 0.0 || map_settle_s_ < 0.0 || step_timeout_s_ <= 0.0 ||
-        resume_timeout_s_ <= 0.0 || carto_dir_.empty() || carto_basename_.empty() ||
+        resume_timeout_s_ <= 0.0 || localize_timeout_s_ <= 0.0 || carto_dir_.empty() || carto_basename_.empty() ||
         save_free_ <= 0.0 || save_occ_ <= save_free_ || save_occ_ >= 1.0)
       throw std::invalid_argument("smoke_slam_handover: 파라미터 확인 (cartographer.configuration_directory 는 launch 가 채움)");
 
@@ -112,6 +115,8 @@ class SmokeSlamHandover : public rclcpp::Node {
         "map", latched, [this](nav_msgs::msg::OccupancyGrid::SharedPtr m) { on_map(m); });
     smoke_map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>(
         "smoke_mode/map", latched, [this](nav_msgs::msg::OccupancyGrid::ConstSharedPtr m) { on_smoke_map(*m); });
+    smoke_status_sub_ = create_subscription<limo_fire_msgs::msg::SmokeStatus>(
+        "smoke_mode/status", latched, [this](limo_fire_msgs::msg::SmokeStatus::ConstSharedPtr m) { on_smoke_status(*m); });
     explore_state_sub_ = create_subscription<std_msgs::msg::String>(
         explorer_ + "/state", latched, [this](std_msgs::msg::String::ConstSharedPtr m) { explore_state_ = m->data; });
     goal_sub_ = create_subscription<visualization_msgs::msg::MarkerArray>(
@@ -430,6 +435,7 @@ class SmokeSlamHandover : public rclcpp::Node {
       return;
     if (rclcpp::Time(m.header.stamp, get_clock()->get_clock_type()) < frozen_sent_at_) return;
     expect(Wait::SmokeOn);
+    smoke_asked_at_ = now();
     auto q = std::make_shared<SetBool::Request>();
     q->data = true;
     smoke_set_->async_send_request(q, [this](rclcpp::Client<SetBool>::SharedFuture f) {
@@ -443,14 +449,31 @@ class SmokeSlamHandover : public rclcpp::Node {
   void entered() {
     set_phase(Phase::Smoke, "연기 모드");
     std::string extra;
-    // ⑥ 탐사가 가던 목표를 Nav2 로 (연기 모드의 속도 한도·가상 스캔을 거쳐) 이어 간다
+    // ⑥ 탐사가 가던 목표를 Nav2 로 (연기 모드의 속도 한도·가상 스캔을 거쳐) 이어 간다 — 제자리 한 바퀴가 끝난 뒤(on_smoke_status)
     if (paused_explorer_ && goal_to_nav2_ && explorer_goal_) {
-      extra = send_nav_goal(*explorer_goal_) ? " · 탐사 목표 (" + xy(*explorer_goal_) + ") 로 Nav2 주행" : " · Nav2 서버 없음, 탐사 목표로 못 감";
+      held_goal_ = explorer_goal_;
+      held_since_ = now();
+      extra = " · 위치 찾기가 끝나면 탐사 목표 (" + xy(*explorer_goal_) + ") 로 Nav2 주행";
     } else if (paused_explorer_) {
       extra = " · 탐사 목표를 몰라 멈춰 기다림";
     }
     finish_request(true, "연기 모드 켬 — 지도 만들기를 멈추고 지금까지 지도 위에서" +
                              (last_saved_.empty() ? std::string("") : " (저장 " + last_saved_ + ".yaml)") + extra);
+  }
+
+  // 제자리 한 바퀴는 smoke_mode 가 /cmd_vel 을 직접 낸다 — 그동안 Nav2 목표를 보내면 둘이 같이 몰아 한 바퀴가 깨진다
+  void on_smoke_status(const limo_fire_msgs::msg::SmokeStatus& s) {
+    if (!held_goal_ || !s.active || s.localizing) return;
+    if (rclcpp::Time(s.header.stamp, get_clock()->get_clock_type()) < smoke_asked_at_) return;   // 켜기 전에 낸 상태
+    release_goal();
+  }
+
+  void release_goal() {
+    const tf2::Vector3 g = *held_goal_;
+    held_goal_.reset();
+    // 임무 BT 가 몰고 있으면(연기 구역 훑기) 그 목표를 밀어내지 않는다
+    if (patrol_active_) return say("임무 BT 가 주행 중 — 탐사 목표로는 안 감");
+    say(send_nav_goal(g) ? "탐사 목표 (" + xy(g) + ") 로 Nav2 주행" : "Nav2 서버 없음, 탐사 목표로 못 감");
   }
 
   // 켜기 실패: 궤적을 끝냈으면 지금 자리에서 새 궤적을 시작해 지도 만들기로 되돌린다
@@ -470,6 +493,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   // 끄기: Nav2 목표 취소 → smoke_mode 끄기 → 새 궤적
   void start_leave() {
     set_phase(Phase::Leaving, "평상시로 돌아감: 연기 모드를 끄는 중");
+    held_goal_.reset();
     pending_fail_.clear();
     if (sent_goal_ && nav_->action_server_is_ready()) nav_->async_cancel_goal(sent_goal_);
     sent_goal_.reset();
@@ -629,6 +653,10 @@ class SmokeSlamHandover : public rclcpp::Node {
 
   // ---- 시간 끝 · 준비 검사 -----------------------------------------------------------------------------
   void on_tick() {
+    if (held_goal_ && (now() - held_since_).seconds() > localize_timeout_s_) {
+      RCLCPP_WARN(get_logger(), "연기 모드 시작 자세 찾기가 %.0f s 안에 안 끝남 — 지금 자세로 감", localize_timeout_s_);
+      release_goal();
+    }
     if (wait_ == Wait::None) {
       if (phase_ == Phase::Slam && last_fed_ && (now() - *last_fed_).seconds() > pose_stale_s_ * 5.0)
         RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 10000, "Cartographer 자세가 %.0f s 째 안 옴", (now() - *last_fed_).seconds());
@@ -658,14 +686,14 @@ class SmokeSlamHandover : public rclcpp::Node {
   // 파라미터
   std::string map_frame_, odom_frame_, base_frame_, tracking_frame_, carto_dir_, carto_basename_, save_dir_, save_stem_;
   std::string explorer_, nav_action_, patrol_topic_;
-  double pose_rate_, odom_tf_tolerance_, pose_stale_s_, save_free_, save_occ_, map_settle_s_, step_timeout_s_, resume_timeout_s_;
+  double pose_rate_, odom_tf_tolerance_, pose_stale_s_, save_free_, save_occ_, map_settle_s_, step_timeout_s_, resume_timeout_s_, localize_timeout_s_;
 
   bool pause_explorer_, goal_to_nav2_, resume_explorer_;
 
   // 상태
   Phase phase_ = Phase::Slam;
   Wait wait_ = Wait::None;
-  rclcpp::Time wait_since_, finished_at_, frozen_sent_at_;
+  rclcpp::Time wait_since_, finished_at_, frozen_sent_at_, smoke_asked_at_, held_since_;
   std::function<void(bool, const std::string&)> pending_;
   std::string pending_fail_, last_saved_, explore_state_;
   std::optional<rclcpp::Time> last_fed_;
@@ -674,7 +702,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   nav_msgs::msg::OccupancyGrid::SharedPtr frozen_;
   tf2::Transform restart_from_;
   bool paused_explorer_ = false, patrol_active_ = false;
-  std::optional<tf2::Vector3> goal_xy_, explorer_goal_;
+  std::optional<tf2::Vector3> goal_xy_, explorer_goal_, held_goal_;   // held: 제자리 한 바퀴가 끝나면 보낼 목표
   rclcpp_action::ClientGoalHandle<Nav>::SharedPtr sent_goal_;
 
   std::unique_ptr<tf2_ros::Buffer> tf_buffer_;
@@ -685,6 +713,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   bool debug_ = false;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tracked_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr map_sub_, smoke_map_sub_;
+  rclcpp::Subscription<limo_fire_msgs::msg::SmokeStatus>::SharedPtr smoke_status_sub_;
   rclcpp::Subscription<std_msgs::msg::String>::SharedPtr explore_state_sub_;
   rclcpp::Subscription<visualization_msgs::msg::MarkerArray>::SharedPtr goal_sub_;
   rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr patrol_sub_;
