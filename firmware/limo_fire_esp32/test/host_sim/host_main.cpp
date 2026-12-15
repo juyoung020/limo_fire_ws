@@ -1,4 +1,4 @@
-// ESP32 펌웨어(src/main.cpp, 센서 + 발사대)를 수정 없이 리눅스에서 실행해 가상 시리얼(pty)에 연결한다.
+// ESP32 펌웨어(src/main.cpp, 센서 + 발사대 + 스피커 명령)를 수정 없이 리눅스에서 실행해 가상 시리얼(pty)에 연결한다.
 // ROS 발사 다리와 실제 펌웨어 명령 처리·서보 속도 제한 타이밍을 맞춰 보는 시험용이다. 초음파 줄($US·$HB)도 실물처럼 섞여 나온다.
 // 빌드: g++ -std=c++17 -O1 -I. -I../../include host_main.cpp -o launcher_host_sim -lutil   (test/run.sh 가 함께 빌드)
 // 실행: ./launcher_host_sim <pty 경로를 적을 파일>   (PWM 명령은 표준 출력에 한 줄씩)
@@ -92,6 +92,9 @@ void ledcWrite(int pin, uint32_t duty) {
   std::fflush(stdout);
 }
 void ledcDetach(int pin) { std::printf("%.3f detach %d\n", now_s(), pin); std::fflush(stdout); }
+// 스피커 I2S 대신: 켜기·끄기를 표준 출력에 (실제 소리는 src/speaker_i2s.cpp, 보드에서만)
+bool speaker_hw_begin() { std::printf("%.3f speaker begin\n", now_s()); std::fflush(stdout); return true; }
+void speaker_hw_play(bool on) { std::printf("%.3f speaker play %d\n", now_s(), on ? 1 : 0); std::fflush(stdout); }
 
 int main(int argc, char** argv) {
   std::signal(SIGINT, [](int) { g_stop = 1; });

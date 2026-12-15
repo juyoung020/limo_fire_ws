@@ -19,6 +19,8 @@ ESP32(펌웨어 [firmware/limo_fire_esp32](../../../firmware/limo_fire_esp32/REA
 | 서비스 | `/launcher/enable` | `std_srvs/SetBool` | 기본 | `true` 레버 PWM 켜기(쉼 자리로) · `false` 끄기(늘 받음, 고장 풀기). 펌웨어 응답(`LA,on`·`LA,off`)을 받은 뒤 답한다 |
 | 토픽 | `/launcher/state` | `std_msgs/String` | TRANSIENT_LOCAL | `disconnected`(포트 없음·펌웨어 응답 아직) · `off` · `ready`(레버 켜짐) · `busy` · `cocked` · `fault` |
 | 토픽 | `/launcher/status` | `std_msgs/String` | TRANSIENT_LOCAL | 한글 한 줄: 마지막 결과·거절·고장 까닭 |
+| 서비스 | `/speaker/evacuation` (`speaker.service`) | `std_srvs/SetBool` | 기본 | `true` 대피 안내를 끌 때까지 되풀이 · `false` 끄기. 펌웨어 응답(`SP,on`·`SP,off`)을 받은 뒤 답한다. `ack_timeout_s`(2 s) 안에 답이 없으면 실패 — 스피커 코드가 없는 옛 펌웨어 |
+| 토픽 | `/speaker/state` | `std_msgs/String` | TRANSIENT_LOCAL | `unknown`(포트를 막 엶·응답 없음) · `off` · `on` · `fault`(펌웨어가 I2S 를 못 엶) |
 | 토픽 | `/diagnostics` | `diagnostic_msgs/DiagnosticArray` (`diagnostic_updater`, 1 Hz) | 기본 | `esp32_bridge: link` — 포트·baud·살아 있음 나이·줄 종류별 빈도(`rate_US_hz` `rate_TH_hz` `rate_RD_hz` `rate_HB_hz` `rate_LA_hz`)·깨진 줄 수·펌웨어 부팅 수. `esp32_bridge: launcher` — 상태·장전·레버·레버 서보 **명령 각**(`lever_command_deg`, 펌웨어가 알려 준 값, 잰 각 아님)·마지막 결과(고장이면 ERROR) |
 
 이름은 그대로 두었다: `/ultrasonic/*` 는 연기 모드·Nav2 초음파 층·임무 BT·녹화가 쓰고, `/thermal/*`·`/radar/*` 는 아직 쓰는 패키지가 없다(임무 BT 는 잠정 이름 `/thermal/image_raw`·`/radar/people` 을 적어 둠 — 맞출 때 그쪽에서).

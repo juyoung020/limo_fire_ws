@@ -1,6 +1,6 @@
 # limo_fire_esp32 — ESP32 펌웨어
 
-LIMO 에 더하는 모듈을 ESP32 하나로 다루는 **하나뿐인** 펌웨어(Arduino 프레임워크, PlatformIO): 초음파 HC-SR04 × 2 · 열화상 · 레이더 · 탁구공 발사대 레버 서보 (ESP32-S3 개발 보드, 핀은 [docs/wiring.md](../../docs/wiring.md)).
+LIMO 에 더하는 모듈을 ESP32 하나로 다루는 **하나뿐인** 펌웨어(Arduino 프레임워크, PlatformIO): 초음파 HC-SR04 × 2 · 열화상 · 레이더 · 탁구공 발사대 레버 서보 · 대피 안내 스피커 (ESP32-S3 개발 보드, 핀은 [docs/wiring.md](../../docs/wiring.md)).
 예전 발사대 시험 펌웨어(`launcher_test`)는 여기로 합쳤다 — 센서 줄을 내보내는 채로 발사대 명령을 받는다
 (연기 모드 위치 추정·장애물, [docs/smoke_mode_plan.md](../../docs/smoke_mode_plan.md) 5 단계). 열화상(UART1)·레이더(UART2)도 읽는다(ESP32-S3 만 — C3 는 UART 가 모자라 초음파만). 발사대 응답은 같은 시리얼 형식의 줄 종류 `LA` 다.
 ROS 쪽은 [limo_fire_esp32_bridge](../../src/limo_fire/limo_fire_esp32_bridge/README.md).
@@ -11,7 +11,7 @@ cd firmware/limo_fire_esp32
 pio run                           # 빌드
 pio run -t upload                 # USB 로 올리기
 pio device monitor                # 921600, 줄이 나오는지 보기
-test/run.sh                       # 호스트 시험(보드 없이): 열화상·레이더 프레임, 발사대 명령 + 발사 다리 시험용 /tmp/launcher_host_sim 빌드
+test/run.sh                       # 호스트 시험(보드 없이): 열화상·레이더 프레임, 발사대·스피커 명령 + 발사 다리 시험용 /tmp/launcher_host_sim 빌드
 pio run -e esp32s3_nosonar -t upload   # 초음파 끔(열화상·레이더만), 시리얼은 S3 USB 직결 포트로
 ```
 
@@ -43,6 +43,7 @@ $TH,<ms>,<ta>,<t1>…<t768>             열화상: 모듈 온도 ta, 768 점(32�
 $RD,<ms>,x1,y1,v1,x2,y2,v2,x3,y3,v3   레이더 표적 3 개(없으면 0,0,0): x 오른쪽 +·y 앞 mm, v cm/s(LD2450 원본 부호), 약 10 Hz
 $HB,<ms>                             살아 있음 (1 s 마다)
 $LA,<몸통>                           발사대 응답 (아래 "발사대")
+$SP,<몸통>                           스피커 응답 (아래 "스피커")
 ```
 
 ## 발사대 (`include/launcher.h`, 값은 `config.h`)
@@ -74,6 +75,37 @@ ROS 쪽은 [limo_fire_esp32_bridge](../../src/limo_fire/limo_fire_esp32_bridge/R
 **열화상·레이더 배선** (`docs/wiring.md` 핀표, S3): 열화상 TX → GPIO 10 · RX ← 11 (UART1, 115200) / 레이더 TX → GPIO 17 · RX ← 18 (UART2, 256000, **전원 5 V**).
 
 체크섬이 틀리거나 반쪽인 줄은 다리가 버린다. 형식 정의는 `include/protocol.h` 와 다리의 `protocol.hpp` 두 곳 — 바꾸면 같이 바꾼다.
+
+## 스피커 (`include/speaker.h` 명령, `src/speaker_i2s.cpp` 소리, 값은 `config.h`)
+
+I2S 앰프 MAX98357A(BCLK GPIO 12 · LRC 13 · DIN 14, 전원 5 V 강압 줄 — [docs/wiring.md](../../docs/wiring.md) "스피커")로 3 W 8 Ω 스피커를 울린다.
+안내 소리 `include/evacuation_clip.h`(사이렌 2.1 s + 한국어 안내, 모두 7.1 s, 16 kHz 16 비트 모노, 플래시 222 KB)를 끝까지 틀고 1.5 s 쉰 뒤 되풀이 — 끌 때까지.
+발사대와 같은 포트·같은 글자 한 줄 명령이고, `p` 로 시작하는 줄만 스피커로 간다(발사대가 움직이는 중에도 바로 듣는다).
+ROS 쪽은 다리의 서비스 `/speaker/evacuation`(`std_srvs/SetBool`, 임무 BT 대피 안내).
+
+| 명령 | 하는 일 | 응답 (`$SP,…`) |
+|---|---|---|
+| `p1` | 안내 켜기(끌 때까지 되풀이) | `on` (부팅 때 I2S 를 못 열었으면 `error,i2s`) |
+| `p0` | 끄기 | `off` |
+| `p?` | 상태 | `state,<on\|off>` |
+| (부팅) | 칩이 켜짐 — 꺼진 상태 | `boot` |
+| (거절) | 모르는 명령 | `error,bad` |
+
+- 소리는 코어 0 의 태스크가 I2S DMA 에 채운다 — 센서를 읽는 `loop()` 를 막지 않는다. 끄면 16 ms 안에 무음.
+- 응답은 펌웨어가 재생을 켜거나 껐다는 뜻이다. 소리가 실제로 났는지는 모른다(앰프·스피커 배선은 귀로 확인).
+- 소리 크기: 앰프 GAIN 핀을 비워 9 dB, `config.h kSpeakerVolumePct`(12-15 50 % 도 들어 보고 100 % 로 둠, 잠정). 크게 울릴 때 5 V 줄이 4.8 V 아래로 처지면 낮춘다.
+- ESP32-C3 판은 핀이 모자라 스피커를 넣지 않는다(`LF_SPEAKER 0`).
+
+**안내 소리 바꾸기** — 원본은 `assets/evacuation_ko.wav`(2026-12-15, Microsoft Edge TTS 여성 음성 `ko-KR-SunHiNeural`, 말 빠르기 +25 %,
+"화재가 발생했습니다. 자세를 낮추고, 코와 입을 막고, 대피하세요."를 16 kHz 모노로 — 처음 판 Google TTS 는 느리다고 해서 바꿈).
+직접 녹음한 소리로 바꾸려면:
+
+```bash
+ffmpeg -i 녹음.m4a -ac 1 -ar 16000 -sample_fmt s16 assets/evacuation_ko.wav     # 16 kHz 16 비트 모노로
+g++ -std=c++17 -O2 tools/clip_header.cpp -o /tmp/clip_header
+/tmp/clip_header assets/evacuation_ko.wav --preview /tmp/preview.wav             # include/evacuation_clip.h 다시 만듦 (8 s 한도, 앞에 사이렌 — 빼려면 --no-siren)
+pio run -t upload
+```
 
 ## 확인한 것 (2026-11-20, `esp32s3`, Jetson 에 CH343(COM) 포트로)
 

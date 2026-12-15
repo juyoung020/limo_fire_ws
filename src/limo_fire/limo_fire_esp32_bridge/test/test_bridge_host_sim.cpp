@@ -104,6 +104,12 @@ class BridgeHostSim : public ::testing::Test {
         });
     action_ = rclcpp_action::create_client<Launch>(node_, "/launcher/launch");
     enable_ = node_->create_client<std_srvs::srv::SetBool>("/launcher/enable");
+    speaker_ = node_->create_client<std_srvs::srv::SetBool>("/speaker/evacuation");
+    speaker_sub_ = node_->create_subscription<std_msgs::msg::String>(
+        "/speaker/state", rclcpp::QoS(1).transient_local().reliable(), [this](std_msgs::msg::String::SharedPtr m) {
+          std::lock_guard<std::mutex> l(mu_);
+          speaker_state_ = m->data;
+        });
     exec_ = std::make_unique<rclcpp::executors::SingleThreadedExecutor>();
     exec_->add_node(node_);
     spin_ = std::thread([this] { exec_->spin(); });
@@ -114,6 +120,8 @@ class BridgeHostSim : public ::testing::Test {
     exec_.reset();
     action_.reset();
     enable_.reset();
+    speaker_.reset();
+    speaker_sub_.reset();
     state_sub_.reset();
     range_sub_.reset();
     diag_sub_.reset();
@@ -174,6 +182,26 @@ class BridgeHostSim : public ::testing::Test {
     if (msg) *msg = r->message;
     return r->success;
   }
+  bool set_speaker(bool on, std::string* msg = nullptr) {
+    auto req = std::make_shared<std_srvs::srv::SetBool::Request>();
+    req->data = on;
+    auto f = speaker_->async_send_request(req);
+    if (f.wait_for(5s) != std::future_status::ready) return false;
+    const auto r = f.get();
+    if (msg) *msg = r->message;
+    return r->success;
+  }
+  bool wait_speaker(const std::string& s, std::chrono::milliseconds limit) {
+    const auto end = std::chrono::steady_clock::now() + limit;
+    while (std::chrono::steady_clock::now() < end) {
+      {
+        std::lock_guard<std::mutex> l(mu_);
+        if (speaker_state_ == s) return true;
+      }
+      std::this_thread::sleep_for(20ms);
+    }
+    return false;
+  }
   std::vector<int> lever_pwm_us() {
     std::ifstream f(pwm_log_);
     std::string line;
@@ -200,7 +228,9 @@ class BridgeHostSim : public ::testing::Test {
   rclcpp::Subscription<sensor_msgs::msg::Range>::SharedPtr range_sub_;
   rclcpp::Subscription<diagnostic_msgs::msg::DiagnosticArray>::SharedPtr diag_sub_;
   rclcpp_action::Client<Launch>::SharedPtr action_;
-  rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr enable_;
+  rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr enable_, speaker_;
+  rclcpp::Subscription<std_msgs::msg::String>::SharedPtr speaker_sub_;
+  std::string speaker_state_;
   std::unique_ptr<rclcpp::executors::SingleThreadedExecutor> exec_;
   std::thread spin_;
   std::mutex mu_;
@@ -272,4 +302,27 @@ TEST_F(BridgeHostSim, ShotCockFireRefusalsAndCancelAgainstRealFirmware) {
   EXPECT_NE(log.find(" attach 4 "), std::string::npos);
   EXPECT_EQ(log.find(" attach 5 "), std::string::npos);
   EXPECT_NE(log.find(" detach 4"), std::string::npos);   // 끄기·취소 → x → PWM 끔
+}
+
+// 스피커: 서비스 /speaker/evacuation (임무 BT 대피 안내) → 펌웨어 p1·p0 → SP,on·off 를 받은 뒤 답. 재생 중에도 발사대·센서는 그대로
+TEST_F(BridgeHostSim, SpeakerServiceAgainstRealFirmware) {
+  ASSERT_TRUE(speaker_->wait_for_service(5s));
+  ASSERT_TRUE(wait_speaker("off", 15s)) << "다리가 펌웨어 스피커 상태를 알아보지 못함 (마지막 '" << speaker_state_ << "')";
+  std::string msg;
+  EXPECT_TRUE(set_speaker(true, &msg)) << msg;
+  EXPECT_TRUE(wait_speaker("on", 2s));
+  // 방송 중 발사대 동작도 같은 포트로 (스피커 명령은 발사대 줄에 끼지 않음)
+  ASSERT_TRUE(wait_state("off", 5s)) << state();
+  ASSERT_TRUE(action_->wait_for_action_server(5s));
+  const auto o = run(Launch::Goal::FIRE);
+  EXPECT_EQ(o.code, rclcpp_action::ResultCode::SUCCEEDED) << o.message;
+  EXPECT_TRUE(set_speaker(true, &msg)) << msg;   // 켜진 채 다시 켜기
+  EXPECT_TRUE(set_speaker(false, &msg)) << msg;
+  EXPECT_TRUE(wait_speaker("off", 2s));
+  EXPECT_TRUE(set_speaker(false, &msg)) << msg;   // 꺼진 채 끄기
+  std::this_thread::sleep_for(300ms);
+  const auto log = pwm_log();
+  EXPECT_NE(log.find(" speaker begin"), std::string::npos);
+  EXPECT_NE(log.find(" speaker play 1"), std::string::npos);
+  EXPECT_NE(log.find(" speaker play 0"), std::string::npos);
 }

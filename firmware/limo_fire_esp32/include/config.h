@@ -67,6 +67,20 @@ constexpr float kLeverCockDegPerS = 300.0f, kLeverReturnDegPerS = 150.0f, kLever
 // 장전 끝(170°)에서 0.5 s 머묾: 80° 를 한 번에 보내면 서보가 170° 에 닿기 전에 돌아섬(2026-12-10 실물 — 장전 안 됨)
 constexpr uint32_t kCockHoldMs = 500, kCockDriveMs = 3000, kCockSettleMs = 300, kFireHoldMs = 200;
 
+// 대피 안내 스피커 (include/speaker.h, src/speaker_i2s.cpp): I2S 앰프 MAX98357A + 3 W 8 Ω 스피커 (docs/wiring.md "스피커").
+// 안내 소리는 include/evacuation_clip.h (16 kHz 16 비트 모노, tools/clip_header 로 만듦)를 끝까지 틀고 kSpeakerGapMs 쉰 뒤 다시 — 끌 때까지.
+// C3 는 핀이 모자라 끈다.
+#if defined(CONFIG_IDF_TARGET_ESP32C3)
+#define LF_SPEAKER 0
+#else
+#define LF_SPEAKER 1
+#endif
+constexpr int kI2sBclkPin = 12, kI2sLrcPin = 13, kI2sDinPin = 14;   // 앰프 BCLK · LRC(WS) · DIN
+constexpr uint32_t kSpeakerGapMs = 1500;    // 한 번 끝나고 다음까지 쉼 (잠정)
+// 소리 크기 % (소프트웨어 감쇠, 0~100 — 50 = −6 dB). 앰프 GAIN 핀은 비워 9 dB. 크게 울릴 때 5 V 줄이 4.8 V 아래로 처지면 낮춘다.
+// 2026-12-15 실물에서 50 도 들어 본 뒤 100 으로 되돌림(사용자). 미로에서 다시 들어 보고 정한다 — 잠정
+constexpr uint32_t kSpeakerVolumePct = 100;
+
 // USB 시리얼 속도. 열화상 줄(약 3 KB × 4 Hz)이 있어 115200 으로는 모자라다(약 11 KB/s) — 브리지 esp32_bridge.yaml baud 와 같아야 한다
 constexpr uint32_t kBaud = 921600;
 constexpr uint32_t kHeartbeatMs = 1000;   // 살아 있음 줄 (브리지가 끊김을 안다)

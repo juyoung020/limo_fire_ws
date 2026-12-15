@@ -3,6 +3,8 @@
 //         레이더 → geometry_msgs/PoseArray. 토픽·프레임은 시뮬(Webots LimoFire)과 같다.
 //   발사대: 액션 /launcher/launch (limo_fire_msgs/action/Launch: 장전·발사·장전+발사, 취소 = x), 서비스 /launcher/enable (std_srvs/SetBool),
 //         상태 /launcher/state(짧은 영문, TRANSIENT_LOCAL) · /launcher/status(한글 한 줄, TRANSIENT_LOCAL). 레버 명령 각은 /diagnostics 에만.
+//   스피커: 서비스 speaker.service (기본 /speaker/evacuation, std_srvs/SetBool — 임무 BT 대피 안내) · 상태 /speaker/state (TRANSIENT_LOCAL).
+//         켜면 펌웨어가 안내 소리를 끌 때까지 되풀이한다. 규칙은 speaker_logic.hpp.
 //   초음파 보정(sonar_calib.hpp): 온도 음속 · 센서마다 scale·offset_m · 가운데값 필터 — 돌리는 중에 ros2 param set 으로 바꿀 수 있다.
 //   건강: /diagnostics (diagnostic_updater) — 포트·살아 있음·줄 종류별 빈도·깨진 줄·펌웨어 재시작·발사대 고장.
 // 시각(header.stamp)은 다리가 줄을 받은 시각이다(ESP32 ms 시계는 호스트와 달라 쓰지 않는다 — USB 지연 수 ms).
@@ -27,6 +29,7 @@
 #include "limo_fire_esp32_bridge/launcher_logic.hpp"
 #include "limo_fire_esp32_bridge/protocol.hpp"
 #include "limo_fire_esp32_bridge/sonar_calib.hpp"
+#include "limo_fire_esp32_bridge/speaker_logic.hpp"
 #include "limo_fire_msgs/action/launch.hpp"
 #include "rclcpp/rclcpp.hpp"
 #include "rclcpp_action/rclcpp_action.hpp"
@@ -75,6 +78,10 @@ class Esp32Bridge : public rclcpp::Node {
     lc.query_period_s = declare_parameter<double>("launcher.query_period_s", 1.0);
     if (names_.empty() || fov_ <= 0.0 || min_ < 0.0 || max_ <= min_ || hb_timeout_ <= 0.0 || no_echo_warn_ <= 0.0)
       throw std::invalid_argument("esp32_bridge: ultrasonic.names·field_of_view·min/max_range·no_echo_warn_s·heartbeat_timeout 확인");
+    speaker_on_ = declare_parameter<bool>("speaker.enabled", true);
+    const auto speaker_service = declare_parameter<std::string>("speaker.service", "/speaker/evacuation");
+    const double speaker_ack = declare_parameter<double>("speaker.ack_timeout_s", 2.0);
+    if (speaker_ack <= 0.0 || speaker_service.empty()) throw std::invalid_argument("esp32_bridge: speaker.ack_timeout_s·service 확인");
     if (lc.ack_timeout_s <= 0.0 || lc.action_timeout_s <= 0.0 || lc.query_period_s <= 0.0)
       throw std::invalid_argument("esp32_bridge: launcher.ack_timeout_s·action_timeout_s·query_period_s 확인");
     if (speed_of(baud_) == B0) throw std::invalid_argument("esp32_bridge: 지원하지 않는 baud " + std::to_string(baud_));
@@ -121,20 +128,36 @@ class Esp32Bridge : public rclcpp::Node {
       publish_state();
     }
 
+    SpeakerLogic::Callbacks sc;
+    sc.send = [this](const std::string& l) { return write_line(l); };
+    sc.done = [this](bool ok, const std::string& m) { finish_speaker(ok, m); };
+    sc.changed = [this] { publish_speaker(); };
+    speaker_ = std::make_unique<SpeakerLogic>(speaker_ack, std::move(sc));
+    if (speaker_on_) {
+      speaker_state_pub_ = create_publisher<std_msgs::msg::String>("/speaker/state", rclcpp::QoS(10).transient_local().reliable());
+      speaker_srv_ = create_service<SetBool>(
+          speaker_service,
+          [this](std::shared_ptr<rmw_request_id_t> h, std::shared_ptr<SetBool::Request> req) { on_speaker(h, req); });
+      publish_speaker();
+    }
+
     diag_.setHardwareID("esp32 " + port_);
     diag_.add("link", this, &Esp32Bridge::diag_link);
     diag_.add("ultrasonic", this, &Esp32Bridge::diag_ultrasonic);
     if (launcher_on_) diag_.add("launcher", this, &Esp32Bridge::diag_launcher);
+    if (speaker_on_) diag_.add("speaker", this, &Esp32Bridge::diag_speaker);
 
     last_hb_ = now();
     last_rate_ = std::chrono::steady_clock::now();
     timer_ = create_wall_timer(std::chrono::milliseconds(5), [this] { poll(); });
-    RCLCPP_INFO(get_logger(), "ESP32 %s @ %d, 초음파 %zu 개 · 열화상 · 레이더%s", port_.c_str(), baud_, names_.size(),
-                launcher_on_ ? (lc.firing_enabled ? " · 발사대(켜기·발사 허용)" : " · 발사대(firing_enabled=false: 상태만)") : "");
+    RCLCPP_INFO(get_logger(), "ESP32 %s @ %d, 초음파 %zu 개 · 열화상 · 레이더%s%s", port_.c_str(), baud_, names_.size(),
+                launcher_on_ ? (lc.firing_enabled ? " · 발사대(켜기·발사 허용)" : " · 발사대(firing_enabled=false: 상태만)") : "",
+                speaker_on_ ? (" · 스피커(" + speaker_service + ")").c_str() : "");
     log_sonar_calib();
   }
   ~Esp32Bridge() override {
     if (fd_ >= 0 && launcher_on_ && logic_->lever_on()) write_line("x");   // 끌 때 레버 PWM 끔
+    if (fd_ >= 0 && speaker_on_ && (speaker_->want_on() || speaker_->state() == SpeakerState::kOn)) write_line("p0");   // 방송도 끔
     close_port();
   }
 
@@ -262,6 +285,7 @@ class Esp32Bridge : public rclcpp::Node {
     buf_.clear();
     RCLCPP_INFO(get_logger(), "ESP32 포트 열림: %s (칩이 다시 켜질 수 있음 — DTR/RTS 자동 리셋)", port_.c_str());
     if (launcher_on_) logic_->link_up(mono());
+    if (speaker_on_) speaker_->link_up(mono());
     return true;
   }
   void close_port() {
@@ -272,6 +296,7 @@ class Esp32Bridge : public rclcpp::Node {
     RCLCPP_ERROR(get_logger(), "ESP32 포트 끊김 (%s) — 다시 엶", why);
     close_port();
     if (launcher_on_) logic_->link_down(mono());
+    if (speaker_on_) speaker_->link_down(mono());
   }
   bool write_line(const std::string& l) {
     if (fd_ < 0) return false;
@@ -312,6 +337,7 @@ class Esp32Bridge : public rclcpp::Node {
     if (fd_ >= 0 && (now() - last_hb_).seconds() > hb_timeout_)
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "ESP32 살아 있음 줄이 %.0f s 넘게 없음", hb_timeout_);
     if (launcher_on_) logic_->tick(mono());
+    if (speaker_on_) speaker_->tick(mono());
   }
 
   void handle(const std::string& raw) {
@@ -325,6 +351,12 @@ class Esp32Bridge : public rclcpp::Node {
       const auto r = as_launcher(*l);
       if (!r) { ++bad_; RCLCPP_WARN(get_logger(), "발사대 줄 형식 틀림: %s", raw.c_str()); return; }
       if (launcher_on_) logic_->reply(*r, mono());
+      return;
+    }
+    if (l->type == "SP") {
+      const auto r = as_speaker(*l);
+      if (!r) { ++bad_; RCLCPP_WARN(get_logger(), "스피커 줄 형식 틀림: %s", raw.c_str()); return; }
+      if (speaker_on_) speaker_->reply(*r, mono());
       return;
     }
     const auto s = as_sonar(*l);
@@ -421,6 +453,47 @@ class Esp32Bridge : public rclcpp::Node {
     enable_srv_->send_response(*h, r);
   }
 
+  // ---------------- 스피커 ROS 쪽
+  void on_speaker(std::shared_ptr<rmw_request_id_t> h, std::shared_ptr<SetBool::Request> req) {
+    if (speaker_req_) {
+      SetBool::Response r;
+      r.success = false;
+      r.message = "앞선 켜기·끄기 요청이 아직 끝나지 않음";
+      speaker_srv_->send_response(*h, r);
+      return;
+    }
+    speaker_req_ = h;   // 펌웨어 응답(SP,on / SP,off) 때 답한다
+    const auto why = speaker_->request(req->data, mono());
+    if (!why.empty() && speaker_req_) finish_speaker(false, why);
+  }
+  void finish_speaker(bool ok, const std::string& msg) {
+    if (!speaker_req_) return;
+    SetBool::Response r;
+    r.success = ok;
+    r.message = msg;
+    auto h = speaker_req_;
+    speaker_req_.reset();
+    speaker_srv_->send_response(*h, r);
+  }
+  void publish_speaker() {
+    if (!speaker_state_pub_) return;
+    const std::string s = speaker_state_name(speaker_->state());
+    if (s != last_speaker_state_) {
+      std_msgs::msg::String m;
+      m.data = s;
+      speaker_state_pub_->publish(m);
+      last_speaker_state_ = s;
+    }
+    const auto& msg = speaker_->last_result();
+    if (!msg.empty() && msg != last_speaker_msg_) {
+      last_speaker_msg_ = msg;
+      if (speaker_->state() == SpeakerState::kFault || speaker_->state() == SpeakerState::kUnknown)
+        RCLCPP_WARN(get_logger(), "스피커: %s [%s]", msg.c_str(), s.c_str());
+      else
+        RCLCPP_INFO(get_logger(), "스피커: %s [%s]", msg.c_str(), s.c_str());
+    }
+  }
+
   void on_goal(std::shared_ptr<GoalHandle> gh) {
     const auto mode = static_cast<LaunchMode>(gh->get_goal()->mode);
     if (goal_) {
@@ -497,7 +570,7 @@ class Esp32Bridge : public rclcpp::Node {
     st.add("port", port_);
     st.add("baud", baud_);
     st.add("heartbeat_age_s", hb_age);
-    for (const char* k : {"US", "TH", "RD", "HB", "LA"}) {
+    for (const char* k : {"US", "TH", "RD", "HB", "LA", "SP"}) {
       const size_t c = counts_[k];
       st.add(std::string("rate_") + k + "_hz", (c - prev_counts_[k]) / dt);
       prev_counts_[k] = c;
@@ -548,6 +621,19 @@ class Esp32Bridge : public rclcpp::Node {
     st.add("last_result", logic_->last_result());
   }
 
+  void diag_speaker(diagnostic_updater::DiagnosticStatusWrapper& st) {
+    const auto s = speaker_->state();
+    using DS = diagnostic_msgs::msg::DiagnosticStatus;
+    if (s == SpeakerState::kFault) st.summary(DS::ERROR, "고장: " + speaker_->last_result());
+    else if (fd_ >= 0 && !speaker_->firmware_seen()) st.summary(DS::WARN, "펌웨어 스피커 응답 없음 (스피커 코드가 없는 펌웨어?)");
+    else if (speaker_->want_on() && s != SpeakerState::kOn) st.summary(DS::WARN, "켜 두어야 하는데 꺼져 있음");
+    else st.summary(DS::OK, speaker_state_name(s));
+    st.add("state", speaker_state_name(s));
+    st.add("want_on", speaker_->want_on());
+    st.add("firmware_boots", speaker_->reboots());
+    st.add("last_result", speaker_->last_result());
+  }
+
   std::string port_;
   int baud_;
   double hb_timeout_, fov_, min_, max_, no_echo_warn_ = 10.0;
@@ -573,6 +659,12 @@ class Esp32Bridge : public rclcpp::Node {
   std::shared_ptr<GoalHandle> goal_;
   std::shared_ptr<rmw_request_id_t> enable_req_;
   std::unique_ptr<LauncherLogic> logic_;
+  bool speaker_on_ = true;
+  std::unique_ptr<SpeakerLogic> speaker_;
+  rclcpp::Service<SetBool>::SharedPtr speaker_srv_;
+  std::shared_ptr<rmw_request_id_t> speaker_req_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr speaker_state_pub_;
+  std::string last_speaker_state_, last_speaker_msg_;
   std::string last_state_, last_status_;
   double lever_deg_ = std::nan("");
   rclcpp::TimerBase::SharedPtr timer_;

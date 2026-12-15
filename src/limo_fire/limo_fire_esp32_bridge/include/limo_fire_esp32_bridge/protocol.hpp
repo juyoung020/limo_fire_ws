@@ -195,4 +195,35 @@ inline std::optional<LauncherReply> as_launcher(const Line& l) {
   return std::nullopt;
 }
 
+// 스피커 응답 $SP,… (펌웨어 include/speaker.h): boot · on · off · state,<on|off> · error,<까닭>
+struct SpeakerReply {
+  enum Kind { kBoot, kOn, kOff, kState, kError };
+  explicit SpeakerReply(Kind k = kBoot) : kind(k) {}
+  Kind kind;
+  bool on = false;      // state
+  std::string detail;   // error 까닭 (i2s · bad)
+};
+
+inline std::optional<SpeakerReply> as_speaker(const Line& l) {
+  if (l.type != "SP" || l.fields.empty()) return std::nullopt;
+  const auto& f = l.fields;
+  if (f.size() == 1) {
+    if (f[0] == "boot") return SpeakerReply(SpeakerReply::kBoot);
+    if (f[0] == "on") return SpeakerReply(SpeakerReply::kOn);
+    if (f[0] == "off") return SpeakerReply(SpeakerReply::kOff);
+    return std::nullopt;
+  }
+  if (f.size() == 2 && f[0] == "state" && (f[1] == "on" || f[1] == "off")) {
+    SpeakerReply r(SpeakerReply::kState);
+    r.on = f[1] == "on";
+    return r;
+  }
+  if (f.size() == 2 && f[0] == "error" && !f[1].empty()) {
+    SpeakerReply r(SpeakerReply::kError);
+    r.detail = f[1];
+    return r;
+  }
+  return std::nullopt;
+}
+
 }  // namespace limo_fire_esp32_bridge

@@ -36,3 +36,8 @@ esp32_bridge:
       ack_timeout_s: 3.0         # e·x 응답 기한 (펌웨어는 한 loop 안에 답함)
       action_timeout_s: 8.0      # 동작 명령 뒤 마지막 응답까지 (펌웨어 s ≈ 2.5 s: 장전 ≈ 0.23+1.0+0.47+0.3 s, 발사 ≈ 0.08+0.2+0.17 s — config.h 각·속도·버팀으로 셈)
       query_period_s: 1.0        # 쉴 때·펌웨어를 아직 모를 때 상태 질의(?) 간격. 답에 실린 레버 명령 각은 /diagnostics (esp32_bridge: launcher) 에
+    speaker:
+      # 대피 안내 스피커 (I2S 앰프 MAX98357A, 펌웨어 include/speaker.h). 켜면 펌웨어가 안내 소리를 끌 때까지 되풀이
+      enabled: true              # false: 스피커 서비스를 만들지 않음 (스피커가 없는 판)
+      service: /speaker/evacuation   # std_srvs/SetBool — 임무 BT limo_fire_bt.yaml speaker.service 와 같게
+      ack_timeout_s: 2.0         # p1·p0 응답 기한 (펌웨어는 한 loop 안에 답함). 넘기면 서비스 실패 — 스피커 코드가 없는 옛 펌웨어도 여기서 걸림

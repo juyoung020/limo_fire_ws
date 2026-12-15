@@ -1,4 +1,5 @@
-// LIMO 화재 대응 ESP32 펌웨어 — 초음파 HC-SR04 × 2 (연기 모드 위치 추정·장애물) · 열화상 GY-MCU90640 · 레이더 HLK-LD2450 · 탁구공 발사대 레버 서보 (docs/wiring.md, include/launcher.h).
+// LIMO 화재 대응 ESP32 펌웨어 — 초음파 HC-SR04 × 2 (연기 모드 위치 추정·장애물) · 열화상 GY-MCU90640 · 레이더 HLK-LD2450 · 탁구공 발사대 레버 서보 (docs/wiring.md, include/launcher.h)
+// · 대피 안내 스피커 (I2S 앰프, include/speaker.h · src/speaker_i2s.cpp).
 // 하나씩 차례로 트리거(10 µs 이상 HIGH, 데이터시트) → Echo HIGH 길이 = 왕복 시간 → 거리. 결과를 USB 시리얼 한 줄씩 (include/protocol.h).
 #include <Arduino.h>
 
@@ -8,6 +9,9 @@
 #endif
 #include "protocol.h"
 #include "sensor_frames.h"
+#if LF_SPEAKER
+#include "speaker.h"
+#endif
 
 namespace {
 
@@ -93,16 +97,41 @@ void pwm_write_us(int pin, int us) {
 #endif
 }
 launcher::Launcher launch({pwm_attach, pwm_detach_low, pwm_write_us, send});
+#endif
+#if LF_SPEAKER
+bool speaker_ready = false;
+speaker::Speaker spk({[] { return speaker_ready; }, speaker_hw_play, send});
+#endif
+
+#if LF_LAUNCHER || LF_SPEAKER
 char cmd_buf[32];
 size_t cmd_len = 0;
 bool cmd_overflow = false;
 
-// 호스트 → ESP32 명령 줄 (발사대). 너무 긴 줄은 통째로 버린다
+// 호스트 → ESP32 명령 줄: 'p' 로 시작하면 스피커, 나머지는 발사대. 너무 긴 줄은 통째로 버린다
+void dispatch(const char* line) {
+  while (*line == ' ' || *line == '\t') ++line;
+#if LF_SPEAKER
+  if (line[0] == 'p') {
+    char cmd[sizeof cmd_buf];
+    size_t n = strlen(line);
+    while (n && (line[n - 1] == ' ' || line[n - 1] == '\t')) --n;
+    memcpy(cmd, line, n);
+    cmd[n] = '\0';
+    spk.line(cmd);
+    return;
+  }
+#endif
+#if LF_LAUNCHER
+  launch.line(line);
+#endif
+}
+
 void read_commands() {
   while (Serial.available()) {
     const char ch = static_cast<char>(Serial.read());
     if (ch == '\n' || ch == '\r') {
-      if (cmd_len && !cmd_overflow) { cmd_buf[cmd_len] = '\0'; launch.line(cmd_buf); }
+      if (cmd_len && !cmd_overflow) { cmd_buf[cmd_len] = '\0'; dispatch(cmd_buf); }
       cmd_len = 0;
       cmd_overflow = false;
     } else if (cmd_len + 1 < sizeof cmd_buf) {
@@ -144,12 +173,18 @@ void setup() {
 #if LF_LAUNCHER
   launch.boot();   // $LA,boot — 다리가 칩이 다시 켜진 것(레버 꺼짐)을 안다
 #endif
+#if LF_SPEAKER
+  speaker_ready = speaker_hw_begin();   // 실패하면 p1 에 SP,error,i2s
+  spk.boot();                           // $SP,boot — 꺼진 상태. 다리는 켜 두어야 했으면 다시 켠다
+#endif
 }
 
 void loop() {
   const uint32_t now = millis();
-#if LF_LAUNCHER
+#if LF_LAUNCHER || LF_SPEAKER
   read_commands();
+#endif
+#if LF_LAUNCHER
   launch.update(now);
 #endif
 #if LF_THERMAL
