@@ -304,7 +304,7 @@ TEST_F(BridgeHostSim, ShotCockFireRefusalsAndCancelAgainstRealFirmware) {
   EXPECT_NE(log.find(" detach 4"), std::string::npos);   // 끄기·취소 → x → PWM 끔
 }
 
-// 스피커: 서비스 /speaker/evacuation (임무 BT 대피 안내) → 펌웨어 p1·p0 → SP,on·off 를 받은 뒤 답. 재생 중에도 발사대·센서는 그대로
+// 스피커: 서비스 /speaker/evacuation (연기 속 수색 대피 안내) → 펌웨어 p1·p0 → SP,on·off 를 받은 뒤 답. 재생 중에도 발사대·센서는 그대로
 TEST_F(BridgeHostSim, SpeakerServiceAgainstRealFirmware) {
   ASSERT_TRUE(speaker_->wait_for_service(5s));
   ASSERT_TRUE(wait_speaker("off", 15s)) << "다리가 펌웨어 스피커 상태를 알아보지 못함 (마지막 '" << speaker_state_ << "')";

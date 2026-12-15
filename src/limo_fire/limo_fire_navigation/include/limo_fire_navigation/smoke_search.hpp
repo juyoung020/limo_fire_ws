@@ -296,4 +296,100 @@ class SearchBoard {
   }
 };
 
+// 열화상 한 장에서 뜨거운 덩어리(core °C 이상, 4 방향으로 이어짐). body = 그 덩어리를 품은 "바탕보다 over °C 높은" 덩어리의 화소 수 —
+// 얼굴만 세면 몸을 돌린 각도에 따라 거리와 상관없이 크기가 바뀌어, 옷 입은 몸까지 센 이 값으로 가까운지를 본다.
+// 바탕 = 화면에서 시원한 쪽 20 % 값 (가운데값은 사람이 화면 반을 채우면 사람 온도가 된다)
+struct HotBlob {
+  double col;   // 가운데 열 (화소, 왼쪽 끝 0)
+  double top;   // 최고 °C
+  int px, body;
+};
+inline std::vector<HotBlob> hot_blobs(const std::vector<float>& t, int w, int h, double core, double over) {
+  std::vector<HotBlob> out;
+  if (w <= 0 || h <= 0 || t.size() != static_cast<size_t>(w) * h) return out;
+  std::vector<float> s = t;
+  std::nth_element(s.begin(), s.begin() + s.size() / 5, s.end());
+  const double cool = s[s.size() / 5] + over;
+  const auto flood = [&](std::vector<int>& id, double th, const auto& each) {   // 덩어리마다 each(화소들, 번호)
+    id.assign(t.size(), -1);
+    int n = 0;
+    for (size_t i = 0; i < t.size(); ++i) {
+      if (id[i] >= 0 || !(t[i] >= th)) continue;
+      std::vector<size_t> st{i}, blob;
+      id[i] = n;
+      while (!st.empty()) {
+        const size_t k = st.back();
+        st.pop_back();
+        blob.push_back(k);
+        const int x = static_cast<int>(k) % w, y = static_cast<int>(k) / w;
+        const auto push = [&](size_t j) {
+          if (id[j] < 0 && t[j] >= th) id[j] = n, st.push_back(j);
+        };
+        if (x > 0) push(k - 1);
+        if (x + 1 < w) push(k + 1);
+        if (y > 0) push(k - w);
+        if (y + 1 < h) push(k + w);
+      }
+      each(blob);
+      ++n;
+    }
+  };
+  std::vector<int> body_id, id;
+  std::vector<int> body_px;
+  flood(body_id, cool, [&](const std::vector<size_t>& b) { body_px.push_back(static_cast<int>(b.size())); });
+  flood(id, std::max(core, cool), [&](const std::vector<size_t>& b) {
+    HotBlob o{0.0, -1e9, static_cast<int>(b.size()), body_px[body_id[b.front()]]};
+    for (const size_t k : b) o.col += (static_cast<int>(k) % w + 0.5) / b.size(), o.top = std::max<double>(o.top, t[k]);
+    out.push_back(o);
+  });
+  return out;
+}
+
+// 사람을 찾으면 대피 안내 방송을 hold 초 동안. 서비스 부르기와 로봇 세우기는 노드가 한다(announce.stop 이면 active 인 동안 멈춰 있음).
+// 이미 방송한 자리에서 near 안이면 다시 틀지 않는다: 그 둘레 사람은 이미 들었고, 열화상은 거리를 몰라 지나가며 본 같은 사람을 새 사람으로 또 세기 때문
+class AnnounceTimer {
+ public:
+  explicit AnnounceTimer(double hold_s = 17.5, double near_m = 1.5) : hold_(hold_s), near_(near_m) {}
+  // 새 수색: 사람 수와 방송한 자리를 잊는다 (켜진 방송은 그대로)
+  void reset() {
+    seen_ = 0;
+    places_.clear();
+  }
+  // 지금 찾은 사람 수와 로봇 자리(map). 켜야 하면 true
+  bool people(size_t n, double now, double x, double y) {
+    const bool more = n > seen_;
+    seen_ = n;
+    if (!more || on_) return false;
+    for (const auto& q : places_)
+      if (std::hypot(q.x - x, q.y - y) < near_) return false;
+    places_.push_back({x, y, 0.0});
+    until_ = now + hold_;
+    return on_ = true;
+  }
+  bool active(double now) const { return on_ && now < until_; }
+  // 끌 때가 됐으면 true (한 번만)
+  bool due_off(double now) {
+    if (!on_ || now < until_) return false;
+    on_ = false;
+    return true;
+  }
+  // 수색을 중간에 멈춤: 켜져 있었으면 true (노드가 끔)
+  bool stop() {
+    const bool was = on_;
+    on_ = false;
+    return was;
+  }
+  // 켜기 실패·스피커 없음: 기다리지 않고 수색을 이어 감. 못 들었으니 그 자리도 잊는다
+  void failed() {
+    if (on_ && !places_.empty()) places_.pop_back();
+    on_ = false;
+  }
+
+ private:
+  double hold_, near_, until_ = 0.0;
+  size_t seen_ = 0;
+  bool on_ = false;
+  std::vector<Pose2> places_;
+};
+
 }  // namespace limo_fire_navigation

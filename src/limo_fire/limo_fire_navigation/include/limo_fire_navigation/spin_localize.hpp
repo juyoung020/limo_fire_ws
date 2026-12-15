@@ -94,6 +94,19 @@ struct BeamRefineResult {
   double cost0 = 0.0, cost = 0.0;           // 다시 맞추기 앞 · 뒤 평균 비용 (m²)
 };
 
+// 빔으로 다시 맞춘 후보들 중 고르기 (spin_beam_locate)
+struct BeamLocateResult {
+  BeamRefineResult best;                    // ok = false 면 못 찾음
+  int tried = 0;                            // 다시 맞춘 후보 수
+  double ratio = 0.0;                       // 다른 자리(alt_xy · alt_yaw 밖) 2 등 비용 / 1 등 비용 — 2 등이 없으면 무한
+  double alt_dx = 0.0, alt_dy = 0.0, alt_dyaw = 0.0;   // 2 등 (ratio 가 유한할 때만)
+};
+
+// 지도 전체 찾기의 후보 자리 (사전 기준)
+struct SpinCandidate {
+  double dx, dy, dyaw, cost;
+};
+
 struct SpinResult {
   bool accepted = false;
   std::string why;                          // 안 받아들인 까닭 (받아들였으면 빈 글)
@@ -105,6 +118,7 @@ struct SpinResult {
   int basins = 0;                           // 지도 전체 찾기: 1 등 비용 global_enum 배 안의 따로 떨어진 골 수
   bool has_alt = false;                     // 지도 전체 찾기: 2 등 골 (사전 기준 dx, dy, dyaw · 비용) — 애매함이 어디서 오는지 보기
   double alt_dx = 0.0, alt_dy = 0.0, alt_dyaw = 0.0, alt_cost = 0.0;
+  std::vector<SpinCandidate> cands;         // 지도 전체 찾기: 따로 떨어진 골들 (비용 낮은 순, 앞이 찾은 자세, global_keep 개까지)
 };
 
 // 돈 양 고치기: odom 방향은 IMU 자이로를 적분한 것이라 한 바퀴에 0.7 % 쯤 많이 센다(11-27 녹화, spin_exact imu_scale).
@@ -696,6 +710,10 @@ inline SpinResult spin_localize_global(const DistField& f, const Grid& grid, std
                                                    std::max(2 * step, p.alt_yaw * 0.5), p, standable);
   const detail::SpinFine& fin = std::isfinite(pol.cost) ? pol : fine[i1];
   detail::spin_judge(f, arc0, k, cx, cy, fin.x, fin.y, fin.a, p, res);
+  res.cands.push_back({fin.x, fin.y, std::remainder(fin.a, 2 * M_PI), fin.cost});
+  for (size_t i = 0; i < fine.size(); ++i)
+    if (i != i1 && std::isfinite(fine[i].cost)) res.cands.push_back({fine[i].x, fine[i].y, std::remainder(fine[i].a, 2 * M_PI), fine[i].cost});
+  std::sort(res.cands.begin() + 1, res.cands.end(), [](const SpinCandidate& a, const SpinCandidate& b) { return a.cost < b.cost; });
   return res;
 }
 
@@ -757,6 +775,30 @@ inline BeamRefineResult spin_beam_refine(const Grid& grid, const std::vector<Son
   res.ok = true;
   res.cost = best;
   res.dyaw = std::remainder(res.dyaw, 2 * M_PI);
+  return res;
+}
+
+// 사전 없이 첫 위치 잡기: 지도 전체 찾기의 후보를 모두 빔으로 다시 맞춰 가장 잘 맞는 것을 고른다.
+// 벽 선 비용은 후보끼리 거의 동점이라(2 등 / 1 등 1.03 ~ 1.06) 어느 자리인지는 메아리 하나하나의 비용으로 가린다. 그래도 2 등이 가까우면 ratio 가 1 에 가깝다.
+inline BeamLocateResult spin_beam_locate(const Grid& grid, const std::vector<SonarBeam>& beams, double cx, double cy,
+                                         const std::vector<SpinCandidate>& cands, const BeamRefineParams& p, double alt_xy, double alt_yaw) {
+  BeamLocateResult res;
+  std::vector<BeamRefineResult> all;
+  for (const auto& c : cands) {
+    const BeamRefineResult q = spin_beam_refine(grid, beams, cx, cy, c.dx, c.dy, c.dyaw, p);
+    if (q.ok) all.push_back(q);
+  }
+  res.tried = static_cast<int>(all.size());
+  if (all.empty()) return res;
+  std::stable_sort(all.begin(), all.end(), [](const BeamRefineResult& a, const BeamRefineResult& b) { return a.cost < b.cost; });
+  res.best = all.front();
+  res.ratio = std::numeric_limits<double>::infinity();
+  for (const auto& q : all)
+    if (std::hypot(q.dx - res.best.dx, q.dy - res.best.dy) > alt_xy || std::fabs(std::remainder(q.dyaw - res.best.dyaw, 2 * M_PI)) > alt_yaw) {
+      res.ratio = res.best.cost > 0.0 ? q.cost / res.best.cost : (q.cost > 0.0 ? std::numeric_limits<double>::infinity() : 1.0);
+      res.alt_dx = q.dx, res.alt_dy = q.dy, res.alt_dyaw = q.dyaw;
+      break;
+    }
   return res;
 }
 

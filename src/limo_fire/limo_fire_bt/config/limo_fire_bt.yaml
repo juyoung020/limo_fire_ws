@@ -45,10 +45,6 @@ mission:
     frontier:
       free_max: 25              # /map 값 이 이하 = 빈 칸 (Nav2 map_server free_thresh 0.25 와 같게)
 
-    # 스피커 — 부품 대기, 이름·타입 잠정
-    speaker:
-      service: /speaker/evacuation      # std_srvs/SetBool (잠정)
-
     # RViz 운용 화면 임무 현황판 (rviz_2d_overlay_plugins TextOverlay, 왼쪽 아래)
     overlay:
       topic: /mission/overlay

@@ -1848,6 +1848,19 @@ int main(int argc, char** argv) {
           std::printf("      빔으로 다시 맞춤 → %.2f m · %+5.1f° %s (%.3f, %.3f, %+.1f°) | 비용 %.5f → %.5f · 빔 %zu 개 · %.0f ms%s\n", qe, qa,
                       qe <= 0.10 && std::fabs(qa) <= 3.0 ? "✅" : "❌", qx, qy, qyaw * 180 / M_PI, q.cost0, q.cost, beams.size(), qms,
                       q.ok ? "" : " · 못 맞춤");
+          if (spin_global) {   // 후보 모두 다시 맞춰 고르기 (smoke_search 가 사전 없이 첫 위치를 잡는 방식)
+            const auto c2 = std::chrono::steady_clock::now();
+            const BeamLocateResult l = spin_beam_locate(gs, beams, wrong.x, wrong.y, r.cands, BeamRefineParams{}, spin_p.alt_xy, spin_p.alt_yaw);
+            const double lms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - c2).count();
+            const double lx = wrong.x + l.best.dx, ly = wrong.y + l.best.dy, lyaw = std::remainder(wrong.yaw + l.best.dyaw, 2 * M_PI);
+            const double le = std::hypot(lx - tb->x, ly - tb->y), la = std::remainder(lyaw - tb->yaw, 2 * M_PI) * 180 / M_PI;
+            std::printf("      후보 %d 개 중 고름 → %.2f m · %+5.1f° %s (%.3f, %.3f, %+.1f°) | 비용 %.5f · 2 등/1 등 %.2f", l.tried, le, la,
+                        le <= 0.10 && std::fabs(la) <= 3.0 ? "✅" : "❌", lx, ly, lyaw * 180 / M_PI, l.best.cost, l.ratio);
+            if (std::isfinite(l.ratio))
+              std::printf(" (2 등은 정답과 %.2f m · %+.0f°)", std::hypot(wrong.x + l.alt_dx - tb->x, wrong.y + l.alt_dy - tb->y),
+                          std::remainder(wrong.yaw + l.alt_dyaw - tb->yaw, 2 * M_PI) * 180 / M_PI);
+            std::printf(" · %.0f ms\n", lms);
+          }
         }
       }
     }

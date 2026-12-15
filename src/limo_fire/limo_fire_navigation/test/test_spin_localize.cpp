@@ -286,3 +286,33 @@ TEST(SpinBeamRefine, KeepsStartWithoutBeams) {
   EXPECT_DOUBLE_EQ(r.dy, -0.2);
   EXPECT_DOUBLE_EQ(r.dyaw, 0.3);
 }
+
+// 사전 없이 (3 m · 170° 틀린 사전): 허프 후보를 모두 빔으로 맞춰 고름
+TEST(SpinBeamLocate, FindsWithoutPrior) {
+  const Grid g = room();
+  const Truth t{1.2, 1.0, 0.4};
+  double cx, cy;
+  const double eyaw = 170.0 * M_PI / 180.0;
+  const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 2.0, -2.2, eyaw, cx, cy);
+  const SpinParams p = global_params();
+  const SpinResult r = spin_localize_global(make_dist_field(g, 1.0), g, hits, cx, cy, 2 * M_PI + 0.3, p);
+  ASSERT_FALSE(r.cands.empty());
+  const BeamLocateResult l = spin_beam_locate(g, to_beams(hits), cx, cy, r.cands, BeamRefineParams{}, p.alt_xy, p.alt_yaw);
+  ASSERT_TRUE(l.best.ok);
+  EXPECT_GT(l.ratio, 1.3);
+  EXPECT_LT(std::hypot(cx + l.best.dx - t.x, cy + l.best.dy - t.y), 0.05);
+  EXPECT_LT(std::fabs(std::remainder(eyaw + l.best.dyaw, 2 * M_PI)), 2.0 * M_PI / 180.0);
+}
+
+// 똑같이 생긴 자리가 둘인 방이면 빔으로도 못 가림 — 2 등 / 1 등이 1 에 가까워 노드가 출발하지 않는다
+TEST(SpinBeamLocate, SymmetricRoomIsAmbiguous) {
+  const Grid g = bare_room();
+  const Truth t{2.0, 1.5, 0.3};
+  double cx, cy;
+  const auto hits = spin_hits(g, t, 2 * M_PI + 0.3, 0.0, 0.0, 0.0, cx, cy);
+  const SpinParams p = global_params();
+  const SpinResult r = spin_localize_global(make_dist_field(g, 1.0), g, hits, cx, cy, 2 * M_PI + 0.3, p);
+  const BeamLocateResult l = spin_beam_locate(g, to_beams(hits), cx, cy, r.cands, BeamRefineParams{}, p.alt_xy, p.alt_yaw);
+  ASSERT_TRUE(l.best.ok);
+  EXPECT_LT(l.ratio, 1.3);
+}

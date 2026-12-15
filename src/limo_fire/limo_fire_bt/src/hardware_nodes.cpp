@@ -88,45 +88,12 @@ private:
   std::unique_ptr<SetBoolCall> pump_;
 };
 
-// 대피 안내 방송: speaker.service(SetBool, 잠정)로 켜고, 멈출 때까지 RUNNING. 서비스가 없거나 사라지면 FAILURE
-class PlayEvacuationGuidance : public RosAction
-{
-public:
-  using RosAction::RosAction;
-  static PortsList providedPorts() {return {};}
-  NodeStatus onStart() override
-  {
-    if (!speaker_) {speaker_ = std::make_unique<SetBoolCall>(*ctx_, ctx_->param<std::string>("speaker.service"));}
-    speaker_->send(true);
-    return NodeStatus::RUNNING;
-  }
-  NodeStatus onRunning() override
-  {
-    const auto s = speaker_->poll();
-    if (s == CallState::Failed) {
-      RCLCPP_WARN(ctx_->logger(), "대피 안내 방송 실패: %s", speaker_->error().c_str());
-      return NodeStatus::FAILURE;
-    }
-    if (s == CallState::Succeeded &&
-      !ctx_->node()->get_service_names_and_types().count(ctx_->resolve(ctx_->param<std::string>("speaker.service"))))
-    {
-      return NodeStatus::FAILURE;   // 방송 중 스피커 노드가 죽음
-    }
-    return NodeStatus::RUNNING;
-  }
-  void onHalted() override {if (speaker_) {speaker_->fire_and_forget(false);}}
-
-private:
-  std::unique_ptr<SetBoolCall> speaker_;
-};
-
 }  // namespace
 
 void register_hardware_nodes(BT::BehaviorTreeFactory & f, const std::shared_ptr<RosContext> & ctx)
 {
   f.registerNodeType<SprayWater>("SprayWater", ctx);
   f.registerNodeType<StopPump>("StopPump", ctx);
-  f.registerNodeType<PlayEvacuationGuidance>("PlayEvacuationGuidance", ctx);
 }
 
 }  // namespace limo_fire_bt

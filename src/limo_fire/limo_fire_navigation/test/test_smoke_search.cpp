@@ -72,3 +72,48 @@ TEST(SmokeSearch, NowhereToGo) {
   auto b = board();
   EXPECT_TRUE(b.plan(20.0, 20.0).stops.empty());
 }
+// 얼굴 크기가 같아도 몸이 크게 보이는 쪽(가까운 사람)만 크게 센다. 사람이 화면 반을 넘게 채워도 바탕은 벽 온도
+TEST(SmokeSearch, BodySizeTellsNearFromFar) {
+  const auto shot = [](int bw, int bh) {
+    std::vector<float> t(32 * 24, 19.5f);
+    for (int y = 24 - bh; y < 24; ++y)
+      for (int x = 2; x < 2 + bw; ++x) t[y * 32 + x] = 25.0f;
+    for (int y = 24 - bh; y < 24 - bh + 3; ++y)
+      for (int x = 3; x < 7; ++x) t[y * 32 + x] = 30.0f;
+    return hot_blobs(t, 32, 24, 27.0, 4.0);
+  };
+  const auto far = shot(8, 10), near = shot(24, 22);
+  ASSERT_EQ(far.size(), 1u);
+  ASSERT_EQ(near.size(), 1u);
+  EXPECT_EQ(far[0].px, 12);
+  EXPECT_EQ(near[0].px, 12);
+  EXPECT_EQ(far[0].body, 80);
+  EXPECT_EQ(near[0].body, 528);
+  EXPECT_NEAR(near[0].col, 5.0, 1e-6);
+  EXPECT_FLOAT_EQ(near[0].top, 30.0f);
+  EXPECT_TRUE(hot_blobs(std::vector<float>(32 * 24, 19.5f), 32, 24, 27.0, 4.0).empty());
+  EXPECT_TRUE(hot_blobs({}, 32, 24, 27.0, 4.0).empty());
+}
+// 사람을 찾으면 hold 동안 한 번 방송, 같은 자리 둘레에서는 다시 안 틀고, 떨어진 곳에서 새로 찾으면 다시 튼다
+TEST(SmokeSearch, AnnounceOncePerPlace) {
+  AnnounceTimer a(10.0, 1.5);
+  EXPECT_FALSE(a.people(0, 0.0, 0, 0));
+  EXPECT_TRUE(a.people(1, 1.0, 0, 0));      // 첫 사람: 켬
+  EXPECT_TRUE(a.active(5.0));
+  EXPECT_FALSE(a.people(2, 8.0, 0, 0));     // 방송 중 또 찾음: 늘리지 않음 (걷는 사람 때문에 끝없이 서 있지 않게)
+  EXPECT_FALSE(a.due_off(10.9));
+  EXPECT_TRUE(a.due_off(11.0));
+  EXPECT_FALSE(a.due_off(11.1));            // 한 번만
+  EXPECT_FALSE(a.people(3, 12.0, 1.0, 0));  // 방송한 자리에서 1 m: 이미 들었음
+  EXPECT_FALSE(a.people(3, 13.0, 3.0, 0));  // 멀어졌지만 새로 찾은 사람 없음
+  EXPECT_TRUE(a.people(4, 14.0, 3.0, 0));   // 떨어진 곳에서 새 사람: 켬
+  EXPECT_TRUE(a.stop());
+  EXPECT_FALSE(a.active(14.5));
+  EXPECT_FALSE(a.stop());
+  a.reset();
+  EXPECT_TRUE(a.people(1, 20.0, 0, 0));     // 새 수색
+  a.failed();                               // 스피커 없음: 안 기다리고, 같은 자리에서도 다시 해 봄
+  EXPECT_FALSE(a.active(20.1));
+  EXPECT_FALSE(a.due_off(50.0));
+  EXPECT_TRUE(a.people(2, 21.0, 0, 0));
+}

@@ -30,7 +30,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | `src/condition_nodes.cpp` | `IsTopicAlive` `IsAutoMode` `IsFireDetected` `IsSmokeDetected` `IsFireGone` `IsLocalizationStable` `IsSameIncident` `IsServiceAvailable` `IsSmallFire` `IsSurvivorSearchRequested` `IsTemperatureDropped` `IsWithinTimeLimit` `HasUnexploredFrontier` `IsDepthAlignedToColor` |
 | `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `MonitorFromSafeDistance` `SearchSmokeZone` `ExploreFrontiers` |
 | `src/mission_nodes.cpp` | `CreateIncident` `NotifyAdmin` `Call119` `RecordFireLocation` `StartMissionTimer` |
-| `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) `PlayEvacuationGuidance` |
+| `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) |
 | `src/launcher_nodes.cpp` | 발사대 모드: `ApproachAimAndShoot`(조준 노드 `/launcher/approach_aim` 의 `~/start` 를 부르고 `~/state` 가 `shot_done` 이면 SUCCESS, 다른 끝·거절·시간 초과는 FAILURE, 멈추면 `~/cancel`) · `WaitForReload`(사람이 공을 넣고 `ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty`). 시험 `test/test_launcher_nodes.cpp`(가짜 조준 노드) |
 | `config/limo_fire_bt.yaml` | 실물 설정. 시뮬은 위에 `limo_fire_bt_sim.yaml` (토픽 바꿔 읽기·주기 문턱·리모컨 검사 끔) |
 
@@ -46,11 +46,11 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 탐사 | `/explore/enable`·`/explore/state` (limo_fire_explore 합친 탐사) | 있음 |
 | 관리자 알림 | `/mission/events` 에 냄. 받는 웹 앱(limo_fire_report)은 아직 없음 | 내기만 |
 | 119 신고 | 로그와 `/mission/events` 에만 남김 | 중계 없음 |
-| 스피커 | `/speaker/evacuation` (`std_srvs/SetBool`) — `limo_fire_esp32_bridge` 가 냄(ESP32 I2S 앰프, 켜면 끌 때까지 되풀이) | 있음 (실물 시험 전) |
+| 스피커 | BT 는 직접 안 씀 — 연기 속 수색(`smoke_search`)이 사람을 찾으면 `/speaker/evacuation`(esp32_bridge)으로 달리면서 방송 | 있음 |
 | 펌프·열화상 | `/pump/set`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
-| 레이더 사람 수 | 연기 모드에서 `smoke_search` 가 경유지마다 멈춰 `/radar/targets` 로 센 수(`/smoke_search/people`). 레이더 신호가 없으면 열화상 후보 | 실물 시험 전 |
+| 사람 수 | 연기 모드에서 `smoke_search` 가 열화상으로 센 가까운 사람 수(`/smoke_search/people`). `radar.enabled` 를 켜면 경유지마다 멈춰 `/radar/targets` 로 | 실물 시험 전 |
 
-부품이 없으면 그 고급 모드는 진입 조건에서 걸러진다. 연기 모드는 스피커(`/speaker/evacuation`)가 없거나 켜기에 실패하면(옛 펌웨어는 2 s 뒤 실패) `SPEAKER_FAULT` 로 끝나므로 시뮬 S5 는 가짜 스피커가 있어야 한다.
+부품이 없으면 그 고급 모드는 진입 조건에서 걸러진다. 연기 모드는 스피커가 없어도 끝나지 않는다 — 수색 노드가 경고만 하고 방송 없이 수색한다(2026-12-15, 전엔 수색 내내 방송하고 스피커가 없으면 `SPEAKER_FAULT`).
 
 ## 확인한 것 (2026-11-11, Jazzy, Nav2·시뮬 없이 가짜 센서)
 
