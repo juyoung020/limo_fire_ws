@@ -55,11 +55,12 @@ constexpr uint8_t kServoHoldPin[kNumServoHold] = {4, 5};
 #endif
 constexpr int kLeverPin = 4;
 // 레버 서보 각(도, 500~2500 us = 0~180°). 쉼 = 레버가 핀 앞에서 비킨 자리, 장전 = 핀이 걸쇠 뒤로, 발사 = 손가락이 걸쇠 꼬리를 누르는 자리.
+// 2026-12-16 21:30 사용자 지정: 장전 50° → 35° (50° 로는 레버가 중간에 멈춰 웅웅거리고 걸쇠에 안 걸림, 각도 도구로 다시 잼).
 // 2026-12-16 사용자 지정: 쉼 95° → 85° (95° 는 발사 자리를 지나쳐 쉬는 동안 걸쇠를 계속 누름).
 // 2026-12-16 사용자 지정(실물 레버를 돌려 잼): 쉼 95° · 장전 50° · 발사 90°. 그 앞 2026-11-26: 장전 27° · 발사 93°.
 // 2026-11-26 사용자 지정: 쉼 95° · 장전 27°(쉼에서 −68°) · 발사 93°(쉼에서 −2°). 이전 값: 쉼 55° · 장전 30° · 발사 93°.
 // 그 앞 값: 2026-11-25 장전 125° · 발사 25°, 2026-11-16 쉼 100° · 장전 30° · 발사 125°. 설계값 장전 +67° · 발사 −24° (hardware/modeling/탁구공발사대/v5/설계_v5.md)
-constexpr float kLeverRest = 85.0f, kLeverCock = 50.0f, kLeverFire = 90.0f, kLeverTravelDeg = 180.0f;
+constexpr float kLeverRest = 85.0f, kLeverCock = 35.0f, kLeverFire = 90.0f, kLeverTravelDeg = 180.0f;
 // 속도: 장전 쪽은 서보 최대에 가깝게, 복귀는 200°/s 이하(빠르면 공이 차여 굴러 나감 — 설계_v5.md 시뮬)
 constexpr float kLeverCockDegPerS = 300.0f, kLeverReturnDegPerS = 150.0f, kLeverManualDegPerS = 60.0f;
 // 장전 끝에서 버팀 1.0 s(설계_v5.md) · 복귀 뒤 공이 자리 잡는 0.3 s · 발사 끝에서 0.2 s
