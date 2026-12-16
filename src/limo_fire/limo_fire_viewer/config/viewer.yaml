@@ -168,7 +168,7 @@ displays:
   # --- 센서 (ESP32): 숫자는 영상 칸 아래 "가까운 장애물" 한 곳, 지도에는 부채꼴·점만 ---
   - {name: 초음파 왼쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_left, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 왼쪽}
   - {name: 초음파 오른쪽, group: 센서 (ESP32), type: range, topic: /ultrasonic/front_right, qos: {reliable: false}, color: [47, 125, 209], alpha: 0.9, label: 초음파 오른쪽}
-  - {name: 레이더 표적, group: 센서 (ESP32), type: pose_array, topic: /radar/targets, qos: {reliable: false}, color: [43, 52, 64], length: 0.3, label: 레이더}
+  - {name: 레이더 표적, group: 센서 (ESP32), type: pose_array, topic: /radar/targets, qos: {reliable: false}, color: [130, 60, 190], label: 레이더, fov_deg: 120, view_m: 3.0}   # 부채꼴 = smoke_search.yaml radar.fov_deg · view 와 같게
   - {name: "열화상 (15~40 °C)", group: 센서 (ESP32), type: image, topic: /thermal/image, qos: {depth: 1, reliable: false}, normalize: false, min_value: 15, max_value: 40, colormap: heat}
   - {name: 열화상 최고 온도, group: 센서 (ESP32), type: temperature, topic: /thermal/max, qos: {reliable: false}}
   # --- 센서 점검 (기본 꺼짐) ---

@@ -671,7 +671,11 @@ impl App {
                     Data::Range(r) if !r.range.is_finite() => ("멀리 없음".to_string(), theme::MUTED),
                     Data::Range(r) if (r.range as f64) < near => (format!("{:.2} m  가까움", r.range), theme::WARN),
                     Data::Range(r) => (format!("{:.2} m", r.range), theme::INK),
-                    Data::PoseArray(p) => (format!("사람·물체 {} 개", p.poses.len()), theme::INK),
+                    Data::PoseArray(p) => {
+                        let near = p.poses.iter().map(|q| q.t[0].hypot(q.t[1])).fold(f64::INFINITY, f64::min);
+                        let far = if near.is_finite() { format!(" · 가까운 것 {near:.1} m") } else { String::new() };
+                        (format!("사람·물체 {} 개{far}", p.poses.len()), theme::INK)
+                    }
                     _ => ("—".to_string(), theme::MUTED),
                 },
             };
