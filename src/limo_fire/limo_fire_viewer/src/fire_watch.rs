@@ -136,8 +136,11 @@ mod tests {
         feed(&mut w, t, "fire", 0.42, 1);
         assert_eq!(w.view(true, false, &c, now), FireView::LowScore(0.42));
         let mut w = FireWatch::default();
+        feed(&mut w, t, "fire", 0.9, 5);
+        assert_eq!(w.view(true, false, &c, now), FireView::Flicker(2)); // 3 장부터 불로 침 (BT IsFireDetected 와 같게)
+        let mut w = FireWatch::default();
         feed(&mut w, t, "fire", 0.9, 4);
-        assert_eq!(w.view(true, false, &c, now), FireView::Flicker(3));
+        assert_eq!(w.view(true, false, &c, now), FireView::NoDistance(18.0));
         let mut w = FireWatch::default();
         feed(&mut w, t, "fire", 0.9, 1); // 2026-12-15 실물: 18 px, 깊이 0/150
         assert_eq!(w.view(true, false, &c, now), FireView::NoDistance(18.0));
