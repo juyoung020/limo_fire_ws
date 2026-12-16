@@ -290,6 +290,11 @@ pub struct SmokeState {
     pub people_sensor: Option<(Instant, String)>,
     /// 지도 저장 서비스(map_saver)가 떠 있음 — 없으면 저장 단추를 숨김
     pub saver_ready: bool,
+    /// 💾 지도 저장(얼리기) 서비스가 떠 있음 · 저장한 지도로 멈춰 있음 · 누르고 답 기다림 · 답 글
+    pub freeze_ready: bool,
+    pub frozen: bool,
+    pub freezing: Option<Instant>,
+    pub freeze_msg: String,
 }
 
 /// 발사 모드 상태 (ESP32 다리 /launcher/* · 조준 노드 /launcher/approach_aim/*)

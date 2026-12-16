@@ -20,6 +20,8 @@ pub enum Cmd {
     ExploreToggle,
     SmokeToggle,
     SmokeSave,
+    /// 💾 지도 저장 (true) · 지도 만들기 이어 감 (false)
+    MapFreeze(bool),
     PatrolToggle,
     /// 임무 BT 불 대응 켜기·끄기
     MissionSet(bool),
@@ -446,6 +448,7 @@ struct Clients {
     explore: r2r::Client<SetBool>,
     smoke: r2r::Client<SetBool>,
     smoke_save: r2r::Client<Trigger>,
+    freeze: r2r::Client<SetBool>,
     patrol: r2r::Client<SetBool>,
     mission: r2r::Client<SetBool>,
     undo: r2r::Client<Trigger>,
@@ -572,6 +575,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         sc.smoke.added_cells = m.added_cells;
     });
     sub!(RString, pc.smoke.people_sensor, latched(), |sc, m| { sc.smoke.people_sensor = Some((Instant::now(), m.data)); });
+    sub!(RBool, pc.smoke.frozen, latched(), |sc, m| { sc.smoke.frozen = m.data; });
     // "불 감지" 단추: 탐지 상자와 잰 거리 (영상이 아니라 상자 글이라 가벼움)
     {
         use r2r::vision_msgs::msg::Detection2DArray;
@@ -658,6 +662,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             explore: node.create_client::<SetBool>(&format!("{ns}/enable"), svc.clone())?,
             smoke: node.create_client::<SetBool>(&pc.smoke.set, svc.clone())?,
             smoke_save: node.create_client::<Trigger>(&pc.smoke.save_map, svc.clone())?,
+            freeze: node.create_client::<SetBool>(&pc.smoke.freeze, svc.clone())?,
             patrol: node.create_client::<SetBool>(&pc.patrol.set_patrol, svc.clone())?,
             mission: node.create_client::<SetBool>(&pc.patrol.mission_set, svc.clone())?,
             undo: node.create_client::<Trigger>(&pc.patrol.undo, svc.clone())?,
@@ -680,7 +685,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             return;
         }
     };
-    let mut av: Vec<Avail> = (0..14).map(|_| Avail::new()).collect();
+    let mut av: Vec<Avail> = (0..15).map(|_| Avail::new()).collect();
 
     // ---- 도구 (RViz Publish Point · 2D Pose Estimate · 2D Goal Pose 와 같은 토픽) ----
     let tq = QosProfile::default().keep_last(5).reliable().volatile();
@@ -819,6 +824,21 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                             Ok(r) => sc.smoke.error = format!("거절: {}", r.message),
                             Err(e) => sc.smoke.error = format!("요청 실패: {e}"),
                         }
+                    });
+                }
+                Cmd::MapFreeze(on) => {
+                    {
+                        let mut sc = scene.lock().unwrap();
+                        sc.smoke.freezing = Some(Instant::now());
+                        sc.smoke.freeze_msg.clear();
+                    }
+                    request(&sp, &cl.freeze, &r2r::std_srvs::srv::SetBool::Request { data: on }, &scene, |sc, r| {
+                        sc.smoke.freezing = None;
+                        sc.smoke.freeze_msg = match r {
+                            Ok(r) if r.success => r.message,
+                            Ok(r) => format!("거절: {}", r.message),
+                            Err(e) => format!("요청 실패: {e}"),
+                        };
                     });
                 }
                 Cmd::SmokeSave => {
@@ -1105,6 +1125,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                 av[11].poll(&cl.map_reset, &sp),
                 av[12].poll(&cl.recorder, &sp),
                 av[13].poll(&cl.mission, &sp),
+                av[14].poll(&cl.freeze, &sp),
             ];
             let now_ns = node.get_ros_clock().lock().unwrap().get_now().unwrap_or_default().as_nanos() as i64;
             let mut sc = scene.lock().unwrap();
@@ -1112,6 +1133,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             sc.smoke.ready = r[1];
             sc.smoke.save_ready = r[2];
             sc.mission.ready = r[13];
+            sc.smoke.freeze_ready = r[14];
             // 꺼진 임무 BT 는 순찰을 안 돌림 — 그때 순찰 단추는 찍어서 순찰로
             sc.patrol.ready = r[3] && !sc.mission.off();
             sc.patrol.cp_ready = r[4];
@@ -1131,6 +1153,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             for (pending, err) in [
                 (&mut st.explore.pending, &mut st.explore.error),
                 (&mut st.smoke.pending, &mut st.smoke.error),
+                (&mut st.smoke.freezing, &mut st.smoke.freeze_msg),
                 (&mut st.patrol.pending, &mut st.patrol.error),
                 (&mut st.mission.pending, &mut st.mission.error),
                 (&mut st.launcher.pending, &mut st.launcher.error),

@@ -14,6 +14,9 @@
 //   연기 끄기: ① 그 Nav2 목표 취소 ② smoke_mode/set_direct false ③ 지금 map → imu_link(연기 속 추정)를 첫 자세로 Cartographer 새 궤적 시작
 //     (start_trajectory, 첫 궤적 첫 노드 기준 — 같은 map 틀에서 지도를 이어 그림) ④ 새 궤적 첫 자세가 오면 다시 넘김 ⑤ 멈췄던 탐사를 다시 켬
 //   단계가 실패하면 되돌린다(새 궤적 시작 · 탐사 다시 켬)고 까닭을 답한다.
+//   지도 저장 (~/freeze true — 뷰어 💾 지도 저장, 2026-12-16 사용자 결정): 켜기 ①~③ 만 하고(탐사 멈춤 · 궤적 끝내기 · 얼린 지도 넘김 · 파일 저장)
+//     연기 모드는 안 켠 채 멈춘다(frozen). 그다음 로봇을 들어 옮겨도 지도가 안 바뀐다. 이때 연기 켜기는 ①~③ 을 건너뛰고 그 지도로 ④ 부터
+//     (위치는 smoke_mode 의 지도 전체 한 바퀴 찾기가 새로 잡음). ~/freeze false 는 연기 모드 끄기 ③ 처럼 지도 만들기를 이어 감. 상태 ~/frozen (Bool, latched)
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -104,6 +107,7 @@ class SmokeSlamHandover : public rclcpp::Node {
     const auto latched = rclcpp::QoS(1).transient_local().reliable();
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("~/slam_pose", 10);
     frozen_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("~/map", latched);
+    frozen_state_pub_ = create_publisher<std_msgs::msg::Bool>("~/frozen", latched);
     if (debug_) {
       status_pub_ = create_publisher<std_msgs::msg::String>("~/status", latched);
       state_pub_ = create_publisher<std_msgs::msg::String>("~/state", latched);
@@ -141,6 +145,10 @@ class SmokeSlamHandover : public rclcpp::Node {
     set_srv_ = create_service<SetBool>(
         "smoke_mode/set", [this](std::shared_ptr<rclcpp::Service<SetBool>> srv, std::shared_ptr<rmw_request_id_t> id,
                                  std::shared_ptr<SetBool::Request> req) { on_set(srv, id, req->data); });
+    // 지도 저장(얼리기) · 지도 만들기 이어 가기
+    freeze_srv_ = create_service<SetBool>(
+        "~/freeze", [this](std::shared_ptr<rclcpp::Service<SetBool>> srv, std::shared_ptr<rmw_request_id_t> id,
+                           std::shared_ptr<SetBool::Request> req) { on_freeze(srv, id, req->data); });
 
     // 단계 진행·시간 끝 검사·준비 검사 (노드 시계 — 시뮬이면 시뮬 시간)
     tick_ = rclcpp::create_timer(this, get_clock(), rclcpp::Duration::from_seconds(0.05), [this] { on_tick(); });
@@ -161,7 +169,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   }
 
  private:
-  enum class Phase { Slam, Entering, Smoke, Leaving };
+  enum class Phase { Slam, Entering, Smoke, Leaving, Frozen };
   // 켜기·끄기 중 지금 기다리는 것
   enum class Wait { None, States, ExplorerOff, Finish, Map, SmokeMap, SmokeOn, SmokeOff, Query, Start, FirstPose };
 
@@ -171,12 +179,16 @@ class SmokeSlamHandover : public rclcpp::Node {
       case Phase::Entering: return "entering";
       case Phase::Smoke: return "smoke";
       case Phase::Leaving: return "leaving";
+      case Phase::Frozen: return "frozen";
     }
     return "?";
   }
 
   void set_phase(Phase p, const std::string& why) {
     phase_ = p;
+    std_msgs::msg::Bool fz;
+    fz.data = p == Phase::Frozen;
+    frozen_state_pub_->publish(fz);
     if (state_pub_) {
       std_msgs::msg::String s;
       s.data = phase_name(p);
@@ -279,9 +291,45 @@ class SmokeSlamHandover : public rclcpp::Node {
     };
     if (phase_ == Phase::Entering || phase_ == Phase::Leaving) return reply(false, "연기 모드로 넘어가는 중 — 끝난 뒤 다시");
     if (on && phase_ == Phase::Smoke) return reply(true, "이미 연기 모드");
-    if (!on && phase_ == Phase::Slam) return reply(true, "이미 평상시");
+    if (!on && (phase_ == Phase::Slam || phase_ == Phase::Frozen)) return reply(true, "이미 평상시");
     pending_ = reply;
-    if (on) start_enter(); else start_leave();
+    if (on && phase_ == Phase::Frozen) enter_from_frozen();
+    else if (on) start_enter();
+    else start_leave();
+  }
+
+  void on_freeze(std::shared_ptr<rclcpp::Service<SetBool>> srv, std::shared_ptr<rmw_request_id_t> id, bool on) {
+    const auto reply = [srv, id](bool ok, const std::string& msg) {
+      SetBool::Response r;
+      r.success = ok;
+      r.message = msg;
+      srv->send_response(*id, r);
+    };
+    if (phase_ == Phase::Entering || phase_ == Phase::Leaving) return reply(false, "넘어가는 중 — 끝난 뒤 다시");
+    if (phase_ == Phase::Smoke) return reply(false, "연기 모드 중 — 끄면 지도 만들기로 돌아감");
+    if (on && phase_ == Phase::Frozen) return reply(true, "이미 저장한 지도로 멈춰 있음 (" + last_saved_ + ".yaml)");
+    if (!on && phase_ == Phase::Slam) return reply(true, "이미 지도 만드는 중");
+    pending_ = reply;
+    if (on) {
+      freeze_only_ = true;
+      start_enter();
+    } else {
+      begin_restart();
+    }
+  }
+
+  // 저장한 지도로 연기 켜기: 궤적은 이미 끝났으니 얼린 지도를 다시 넘기고(④ smoke_mode 가 새로 받은 것을 확인) ⑤ 로
+  void enter_from_frozen() {
+    if (!smoke_set_->service_is_ready() || !frozen_) return finish_request(false, "연기 모드 못 켬: 연기 모드 노드 서비스(smoke_mode/set_direct)가 없음");
+    from_frozen_ = true;
+    set_phase(Phase::Entering, "연기 모드로 넘어감: 저장한 지도로");
+    pending_fail_.clear();
+    paused_explorer_ = false;
+    sent_goal_.reset();
+    frozen_->header.stamp = now();
+    frozen_pub_->publish(*frozen_);
+    frozen_sent_at_ = now();
+    expect(Wait::SmokeMap);
   }
 
   void finish_request(bool ok, const std::string& msg) {
@@ -308,8 +356,11 @@ class SmokeSlamHandover : public rclcpp::Node {
     else if (!states_cli_->service_is_ready() || !finish_cli_->service_is_ready() || !start_cli_->service_is_ready() ||
              !query_cli_->service_is_ready())
       why = "Cartographer 서비스(get_trajectory_states · finish_trajectory · start_trajectory · trajectory_query)가 없음";
-    if (!why.empty()) return finish_request(false, "연기 모드 못 켬: " + why);
-    set_phase(Phase::Entering, "연기 모드로 넘어감: 지도 만들기를 멈추는 중");
+    if (!why.empty()) {
+      freeze_only_ = false;
+      return finish_request(false, fail_prefix() + why);
+    }
+    set_phase(Phase::Entering, freeze_only_ ? "지도 저장: 지도 만들기를 멈추는 중" : "연기 모드로 넘어감: 지도 만들기를 멈추는 중");
     pending_fail_.clear();
     last_saved_.clear();
     paused_explorer_ = false;
@@ -333,7 +384,9 @@ class SmokeSlamHandover : public rclcpp::Node {
     }
     if (active.size() != 1) {
       set_phase(Phase::Slam, "지도 만들기");
-      return finish_request(false, "연기 모드 못 켬: 돌고 있는 Cartographer 궤적이 " + std::to_string(active.size()) + " 개 (1 개여야 함)");
+      const std::string pre = fail_prefix();
+      freeze_only_ = false;
+      return finish_request(false, pre + "돌고 있는 Cartographer 궤적이 " + std::to_string(active.size()) + " 개 (1 개여야 함)");
     }
     active_traj_ = active.front();
     // ② 탐사가 돌고 있으면 멈춘다 (탐사는 라이다로 피하고 /cmd_vel 을 바로 내 연기 모드의 속도 한도·가상 스캔을 안 거친다)
@@ -378,6 +431,15 @@ class SmokeSlamHandover : public rclcpp::Node {
     frozen_pub_->publish(*frozen_);
     frozen_sent_at_ = now();
     save_frozen();
+    if (freeze_only_) {
+      // 지도 저장만: 탐사는 멈춘 채 두고(옮기는 동안 안 움직이게, 연기를 켜도 탐사 목표로 안 감) 여기서 멈춘다
+      freeze_only_ = false;
+      paused_explorer_ = false;
+      explorer_goal_.reset();
+      set_phase(Phase::Frozen, "지도 저장 — 지도 만들기 멈춤");
+      return finish_request(true, "지도 저장" + (last_saved_.empty() ? std::string("") : " (" + last_saved_ + ".yaml)") +
+                                      " — 로봇을 시작 자리로 옮긴 뒤 연기 모드를 켜면 이 지도로");
+    }
     expect(Wait::SmokeMap);
     say("얼린 지도 " + std::to_string(m->info.width) + " × " + std::to_string(m->info.height) + " 를 연기 모드 노드에 넘김");
   }
@@ -450,6 +512,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   }
 
   void entered() {
+    from_frozen_ = false;
     set_phase(Phase::Smoke, "연기 모드");
     std::string extra;
     // ⑥ 탐사가 가던 목표를 Nav2 로 (연기 모드의 속도 한도·가상 스캔을 거쳐) 이어 간다 — 제자리 한 바퀴가 끝난 뒤(on_smoke_status)
@@ -482,7 +545,13 @@ class SmokeSlamHandover : public rclcpp::Node {
 
   // 켜기 실패: 궤적을 끝냈으면 지금 자리에서 새 궤적을 시작해 지도 만들기로 되돌린다
   void abort_enter(const std::string& why, bool restart_slam) {
-    const std::string msg = "연기 모드 못 켬: " + why;
+    const std::string msg = fail_prefix() + why;
+    freeze_only_ = false;
+    if (from_frozen_) {   // 저장한 지도로 켜다 실패: 저장한 지도로 멈춘 채 둔다
+      from_frozen_ = false;
+      set_phase(Phase::Frozen, "저장한 지도로 멈춤");
+      return finish_request(false, msg);
+    }
     if (restart_slam) {
       say(msg + " — 지도 만들기로 되돌림");
       pending_fail_ = msg;
@@ -517,6 +586,8 @@ class SmokeSlamHandover : public rclcpp::Node {
 
   // 새 궤적: 지금 map → tracking(연기 속 추정 또는 붙잡은 자세)을 첫 궤적의 첫 노드 기준으로 넘긴다.
   // Cartographer: 새 궤적의 local → map = (첫 궤적에서 시각 0 의 전역 자세 = 첫 노드) · relative_pose (pose_graph_2d.cc ComputeLocalToGlobalTransform)
+  std::string fail_prefix() const { return freeze_only_ ? "지도 저장 못 함: " : "연기 모드 못 켬: "; }
+
   void begin_restart() {
     if (phase_ != Phase::Leaving) set_phase(Phase::Leaving, "지도 만들기로 되돌리는 중");
     geometry_msgs::msg::TransformStamped mt;
@@ -696,6 +767,8 @@ class SmokeSlamHandover : public rclcpp::Node {
 
   // 상태
   Phase phase_ = Phase::Slam;
+  bool freeze_only_ = false;   // 켜기 ①~③ 만 하고 멈춤 (지도 저장)
+  bool from_frozen_ = false;   // 저장한 지도로 연기 켜는 중
   Wait wait_ = Wait::None;
   rclcpp::Time wait_since_, finished_at_, frozen_sent_at_, smoke_asked_at_, held_since_;
   std::function<void(bool, const std::string&)> pending_;
@@ -713,6 +786,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   std::unique_ptr<tf2_ros::TransformListener> tf_listener_;
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr frozen_pub_;
+  rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr frozen_state_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, state_pub_;   // debug:=true 일 때만
   bool debug_ = false;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tracked_sub_;
@@ -730,7 +804,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   rclcpp::Client<carto::srv::WriteState>::SharedPtr write_cli_;
   rclcpp::Client<nav2_msgs::srv::SaveMap>::SharedPtr saver_cli_;
   rclcpp_action::Client<Nav>::SharedPtr nav_;
-  rclcpp::Service<SetBool>::SharedPtr set_srv_;
+  rclcpp::Service<SetBool>::SharedPtr set_srv_, freeze_srv_;
   rclcpp::TimerBase::SharedPtr tick_, feed_timer_, stats_timer_;
   std::optional<geometry_msgs::msg::PoseStamped> waiting_pose_;   // 그 시각 odom TF 를 기다리는 Cartographer 자세 (가장 새 것 하나)
   rclcpp::Time pending_rx_;

@@ -1125,6 +1125,30 @@ impl App {
         if big(ui, t, Some(fill), e.pending.is_none()).tap(ui) {
             let _ = self.tx.send(Cmd::ExploreToggle);
         }
+        self.map_freeze_ui(ui);
+    }
+
+    /// 💾 지도 저장 (탐사·발사 칸): 지도 만들기를 멈추고 얼려 저장 → 로봇을 옮긴 뒤 연기 모드를 켜면 이 지도로 (2026-12-16 사용자 결정)
+    fn map_freeze_ui(&mut self, ui: &mut egui::Ui) {
+        let s = self.scene.lock().unwrap().smoke.clone();
+        if !s.freeze_ready || s.active {
+            return;   // 지도 만들기(slam) 가 아니거나 연기 모드 중
+        }
+        ui.add_space(4.0);
+        let busy = s.freezing.is_some();
+        let t = if busy { "저장 중…" } else if s.frozen { "↺ 지도 만들기 다시" } else { "💾 지도 저장" };
+        if small_btn(ui, t, !busy)
+            .on_hover_text(if s.frozen { "저장한 지도를 버리고 지금 자리에서 지도 만들기를 이어 감" } else { "탐사를 멈추고 지금 지도를 얼려 파일로 저장 — 그 뒤 로봇을 옮기고 연기 모드를 켜면 이 지도로" })
+            .tap(ui)
+        {
+            let _ = self.tx.send(Cmd::MapFreeze(!s.frozen));
+        }
+        if s.frozen {
+            ui.label(RichText::new("지도 저장됨 — 로봇을 시작 자리에 두고 💨 연기 모드").color(theme::OK));
+        }
+        if !s.freeze_msg.is_empty() {
+            ui.label(RichText::new(&s.freeze_msg).font(font(12.0, false)).color(theme::MUTED));
+        }
     }
 
     fn patrol_panel(&mut self, ui: &mut egui::Ui) {
@@ -1170,6 +1194,7 @@ impl App {
     fn launcher_panel(&mut self, ui: &mut egui::Ui) {
         let l = self.scene.lock().unwrap().launcher.clone();
         Self::title(ui, "발사");
+        self.map_freeze_ui(ui);
         let lever = if l.lever_state.is_empty() { format!("발사대 소식 없음 — {}", esp32_hint("", "")) } else { format!("발사대: {}", lever_ko(&l.lever_state)) };
         ui.label(lever).on_hover_text(if l.lever_status.is_empty() { "-".into() } else { l.lever_status.clone() });
         let aim = if l.aim_state.is_empty() { "조준 노드가 안 떠 있음 — real.launch.xml 이 띄움 (aim:=false 였나?)".to_string() } else { format!("조준: {}", aim_ko(&l.aim_state)) };

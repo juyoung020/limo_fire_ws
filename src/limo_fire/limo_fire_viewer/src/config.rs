@@ -159,6 +159,10 @@ pub struct SmokePanelCfg {
     pub people_sensor_stale_s: f64,
     /// 연기 모드 노드가 저장할 때 부르는 지도 저장 서비스 — 떠 있을 때만 저장 단추를 보임
     pub map_saver: String,
+    /// std_srvs/SetBool — 💾 지도 저장(true: 지도 만들기를 멈추고 얼려 저장, false: 지도 만들기 이어 감). 지도 만들기(slam) 때만 뜸
+    pub freeze: String,
+    /// std_msgs/Bool (latched) — 저장한 지도로 멈춰 있음
+    pub frozen: String,
 }
 
 #[derive(Debug, Clone, Deserialize)]
