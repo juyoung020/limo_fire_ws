@@ -101,7 +101,7 @@ class SmokeSearch : public rclcpp::Node {
     refine_p_.echo_max = echo_max_;
     announce_on_ = declare_parameter<bool>("announce.enabled", true);
     const auto announce_service = declare_parameter<std::string>("announce.service", "/speaker/evacuation");
-    const double hold = declare_parameter<double>("announce.hold_s", 17.5);
+    const double hold = declare_parameter<double>("announce.hold_s", 16.0);
     announce_ = AnnounceTimer(hold, declare_parameter<double>("announce.near", 1.5));
     announce_stop_ = declare_parameter<bool>("announce.stop", false);
     radar_on_ = declare_parameter<bool>("radar.enabled", true);

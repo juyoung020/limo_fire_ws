@@ -236,7 +236,7 @@
       <ForceSuccess>
         <Sequence name="AnnounceFireOnce">
           <ScriptCondition code="fire_seen == true &amp;&amp; fire_announced == false"/>
-          <AnnounceEvacuation service="/speaker/evacuation" hold_s="17.5"/>
+          <AnnounceEvacuation service="/speaker/evacuation" hold_s="16.0"/>
           <Script code="fire_announced:=true"/>
         </Sequence>
       </ForceSuccess>
@@ -520,7 +520,7 @@
   <!-- ================================================================ -->
   <TreeNodesModel>
     <Action ID="AnnounceEvacuation">
-      <input_port name="hold_s" type="double" default="17.500000">방송하는 시간 = 안내 두 번</input_port>
+      <input_port name="hold_s" type="double" default="16.000000">방송하는 시간 = 안내 두 번</input_port>
       <input_port name="service" type="std::string" default="/speaker/evacuation">std_srvs/SetBool</input_port>
     </Action>
     <Action ID="Call119">

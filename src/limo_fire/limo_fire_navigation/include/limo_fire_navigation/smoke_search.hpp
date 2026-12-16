@@ -378,7 +378,7 @@ class RadarWatch {
 // 이미 방송한 자리에서 near 안이면 다시 틀지 않는다: 그 둘레는 이미 들었고, 열화상은 거리를 몰라 지나가며 본 같은 불을 새 불로 또 세기 때문
 class AnnounceTimer {
  public:
-  explicit AnnounceTimer(double hold_s = 17.5, double near_m = 1.5) : hold_(hold_s), near_(near_m) {}
+  explicit AnnounceTimer(double hold_s = 16.0, double near_m = 1.5) : hold_(hold_s), near_(near_m) {}
   // 새 수색: 불 수와 방송한 자리를 잊는다 (켜진 방송은 그대로)
   void reset() {
     seen_ = 0;

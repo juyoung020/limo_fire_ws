@@ -104,7 +104,7 @@ public:
   static PortsList providedPorts()
   {
     return {InputPort<std::string>("service", "/speaker/evacuation", "std_srvs/SetBool"),
-      InputPort<double>("hold_s", 17.5, "방송하는 시간 = 안내 두 번")};
+      InputPort<double>("hold_s", 16.0, "방송하는 시간 = 안내 두 번")};
   }
   NodeStatus tick() override
   {
