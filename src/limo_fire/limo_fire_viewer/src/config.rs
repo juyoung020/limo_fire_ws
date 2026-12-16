@@ -179,6 +179,18 @@ pub struct PatrolPanelCfg {
     pub start: String,
     /// 임무 BT 현황판 (OverlayText) — 그 "단계" 줄을 위 흐름 띠에 보임
     pub mission_overlay: String,
+    /// 임무 BT 불 대응 켜기·끄기 (SetBool) 와 지금 켜져 있는지 (Bool, 늘 남음)
+    #[serde(default = "d_mission_set")]
+    pub mission_set: String,
+    #[serde(default = "d_mission_enabled")]
+    pub mission_enabled: String,
+}
+
+fn d_mission_set() -> String {
+    "/mission/set_enabled".into()
+}
+fn d_mission_enabled() -> String {
+    "/mission/enabled".into()
 }
 
 /// "불 감지" 단추. 기준은 임무 BT IsFireDetected(min_score·min_hits·hit_window_s)와 같게

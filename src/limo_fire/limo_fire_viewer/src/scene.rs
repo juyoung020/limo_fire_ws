@@ -446,6 +446,27 @@ impl PatrolState {
     }
 }
 
+/// 임무 BT 불 대응 켜기·끄기 (위 띠 단추)
+#[derive(Default, Clone)]
+pub struct MissionSwitch {
+    /// ~/set_enabled 가 떠 있음
+    pub ready: bool,
+    /// 마지막으로 받은 ~/enabled (None = 아직 모름)
+    pub enabled: Option<bool>,
+    pub pending: Option<Instant>,
+    pub error: String,
+}
+
+impl MissionSwitch {
+    pub fn on(&self) -> bool {
+        self.ready && self.enabled == Some(true)
+    }
+    /// 떠 있지만 꺼져 있음 — 순찰은 찍어서 순찰로, 단계 띠는 임무 현황판 대신 모드 상태로
+    pub fn off(&self) -> bool {
+        self.ready && self.enabled == Some(false)
+    }
+}
+
 /// 녹화 (limo_fire_recorder /recorder) — 위 띠 녹화 단추
 #[derive(Default, Clone)]
 pub struct RecorderState {
@@ -480,6 +501,7 @@ pub struct Scene {
     pub patrol: PatrolState,
     /// 임무 BT 현황판(/mission/overlay)의 "단계" 줄 — 임무 BT 가 없으면 빈 글
     pub mission_stage: String,
+    pub mission: MissionSwitch,
     /// 불이 왜 감지되지 않는지 (위 띠 "불 감지" 단추)
     pub fire: crate::fire_watch::FireWatch,
     pub launcher: LauncherState,
@@ -503,6 +525,7 @@ impl Scene {
             smoke: SmokeState { sigma_xy: -1.0, sigma_yaw: -1.0, ..Default::default() },
             patrol: PatrolState { points: -1, ..Default::default() },
             mission_stage: String::new(),
+            mission: Default::default(),
             fire: Default::default(),
             launcher: LauncherState::default(),
             map_reset: MapResetState::default(),

@@ -85,7 +85,8 @@ ESP32 다리 → /ultrasonic/front_left·right · /thermal/image · /radar/targe
 | `/goal_pose` | PoseStamped | 뷰어 → bt_navigator | 지도 클릭 목표 |
 
 서비스: `/click_patrol/start` · `stop` · `clear` · `undo` (Trigger), `/click_patrol/waypoint_mode` (SetBool).
-임무 BT(`bt:=true`)를 켰을 때만: `/mission/patrol_active` (Bool), `/mission/overlay`, 서비스 `/mission/set_patrol`.
+임무 BT: `/mission/enabled` (Bool, 켜져 있는지), `/mission/patrol_active` (Bool), `/mission/overlay`(켜져 있을 때만), 서비스 `/mission/set_enabled`(켜기·끄기) · `/mission/set_patrol`.
+`real.launch.xml bt:=false` 는 꺼진 채로 띄운다 — 운용 화면 불 대응 단추로 켠다.
 
 ## 5. 연기 모드 (limo_fire_navigation smoke_mode — 팀원 담당)
 

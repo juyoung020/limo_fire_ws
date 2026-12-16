@@ -21,6 +21,8 @@ pub enum Cmd {
     SmokeToggle,
     SmokeSave,
     PatrolToggle,
+    /// 임무 BT 불 대응 켜기·끄기
+    MissionSet(bool),
     PatrolUndo,
     PatrolClear,
     /// 조준 — /launcher/approach_aim/start (누르면 바로)
@@ -445,6 +447,7 @@ struct Clients {
     smoke: r2r::Client<SetBool>,
     smoke_save: r2r::Client<Trigger>,
     patrol: r2r::Client<SetBool>,
+    mission: r2r::Client<SetBool>,
     undo: r2r::Client<Trigger>,
     clear: r2r::Client<Trigger>,
     aim_start: r2r::Client<Trigger>,
@@ -598,6 +601,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             sc.smoke.sigma_yaw = c[35].max(0.0).sqrt();
         }
     });
+    sub!(RBool, pc.patrol.mission_enabled, latched(), |sc, m| { sc.mission.enabled = Some(m.data); });
     sub!(RBool, pc.patrol.active, latched(), |sc, m| {
         sc.patrol.known = true;
         sc.patrol.active = m.data;
@@ -655,6 +659,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             smoke: node.create_client::<SetBool>(&pc.smoke.set, svc.clone())?,
             smoke_save: node.create_client::<Trigger>(&pc.smoke.save_map, svc.clone())?,
             patrol: node.create_client::<SetBool>(&pc.patrol.set_patrol, svc.clone())?,
+            mission: node.create_client::<SetBool>(&pc.patrol.mission_set, svc.clone())?,
             undo: node.create_client::<Trigger>(&pc.patrol.undo, svc.clone())?,
             clear: node.create_client::<Trigger>(&pc.patrol.clear, svc.clone())?,
             aim_start: node.create_client::<Trigger>(&format!("{aim}/start"), svc.clone())?,
@@ -675,7 +680,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             return;
         }
     };
-    let mut av: Vec<Avail> = (0..13).map(|_| Avail::new()).collect();
+    let mut av: Vec<Avail> = (0..14).map(|_| Avail::new()).collect();
 
     // ---- 도구 (RViz Publish Point · 2D Pose Estimate · 2D Goal Pose 와 같은 토픽) ----
     let tq = QosProfile::default().keep_last(5).reliable().volatile();
@@ -828,6 +833,28 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                             Ok(r) if r.success => sc.smoke.saved = r.message,
                             Ok(r) => sc.smoke.error = format!("저장 거절: {}", r.message),
                             Err(e) => sc.smoke.error = format!("저장 요청 실패: {e}"),
+                        }
+                    });
+                }
+                Cmd::MissionSet(on) => {
+                    {
+                        let mut sc = scene.lock().unwrap();
+                        sc.mission.pending = Some(Instant::now());
+                        sc.mission.error.clear();
+                    }
+                    // 켜면 주행을 임무 BT 에 넘김: 찍어서 순찰이 돌고 있으면 멈춤 (둘이 같이 목표를 내지 않게)
+                    if on && cp_stop_ok && scene.lock().unwrap().patrol.cp_running {
+                        request(&sp, &cl.cp_stop, &r2r::std_srvs::srv::Trigger::Request {}, &scene, |sc, r| match r {
+                            Ok(_) => sc.patrol.cp_running = false,
+                            Err(e) => sc.push_log(format!("찍어서 순찰 멈춤 실패: {e}")),
+                        });
+                    }
+                    request(&sp, &cl.mission, &r2r::std_srvs::srv::SetBool::Request { data: on }, &scene, |sc, r| {
+                        sc.mission.pending = None;
+                        match r {
+                            Ok(r) if r.success => {}
+                            Ok(r) => sc.mission.error = format!("거절: {}", r.message),
+                            Err(e) => sc.mission.error = format!("요청 실패: {e}"),
                         }
                     });
                 }
@@ -1077,13 +1104,16 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                 av[10].poll(&cl.cp_start, &sp),
                 av[11].poll(&cl.map_reset, &sp),
                 av[12].poll(&cl.recorder, &sp),
+                av[13].poll(&cl.mission, &sp),
             ];
             let now_ns = node.get_ros_clock().lock().unwrap().get_now().unwrap_or_default().as_nanos() as i64;
             let mut sc = scene.lock().unwrap();
             sc.explore.ready = r[0];
             sc.smoke.ready = r[1];
             sc.smoke.save_ready = r[2];
-            sc.patrol.ready = r[3];
+            sc.mission.ready = r[13];
+            // 꺼진 임무 BT 는 순찰을 안 돌림 — 그때 순찰 단추는 찍어서 순찰로
+            sc.patrol.ready = r[3] && !sc.mission.off();
             sc.patrol.cp_ready = r[4];
             sc.launcher.start_ready = r[5];
             sc.launcher.cancel_ready = r[6];
@@ -1102,6 +1132,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
                 (&mut st.explore.pending, &mut st.explore.error),
                 (&mut st.smoke.pending, &mut st.smoke.error),
                 (&mut st.patrol.pending, &mut st.patrol.error),
+                (&mut st.mission.pending, &mut st.mission.error),
                 (&mut st.launcher.pending, &mut st.launcher.error),
             ] {
                 if pending.map(|t| t.elapsed() > reply_timeout).unwrap_or(false) {

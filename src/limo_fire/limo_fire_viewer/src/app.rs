@@ -64,6 +64,8 @@ pub struct App {
     browser_open: bool,
     /// "불 감지" 창이 열려 있나
     fire_open: bool,
+    /// "불 대응 켜기" 확인 창이 열려 있나
+    mission_ask: bool,
     /// 발사 기록 칸에서 고치는 중인 보정 각 (None = 조준 노드가 쓰는 값을 따라감)
     bias_edit: Option<f64>,
     /// 발사 기록 칸에서 고치는 중인 정지 거리 (None = 조준 노드 값)
@@ -100,6 +102,7 @@ impl App {
             right_top: 0.0,
             browser_open: false,
             fire_open: false,
+            mission_ask: false,
             bias_edit: None,
             dist_edit: None,
             left_open: true,
@@ -189,6 +192,7 @@ impl eframe::App for App {
             .show(ctx, |ui| self.map_view(ui));
         self.topic_window(ctx);
         self.fire_window(ctx);
+        self.mission_window(ctx);
     }
 }
 
@@ -293,14 +297,18 @@ impl App {
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| Self::flow_row(ui, &flow));
                         });
                     } else {
+                        self.mission_button(ui);
                         self.fire_button(ui);
                         Self::flow_row(ui, &flow);
                     }
                 });
-                // 좁은 화면: 불 감지 단추는 따로 한 줄 (둘째 줄은 상태 글로 참)
+                // 좁은 화면: 불 대응·불 감지 단추는 따로 한 줄 (둘째 줄은 상태 글로 참)
                 if narrow {
                     ui.add_space(6.0);
-                    ui.horizontal(|ui| self.fire_button(ui));
+                    ui.horizontal(|ui| {
+                        self.mission_button(ui);
+                        self.fire_button(ui);
+                    });
                 }
                 // 좁은 화면: 녹화 상태 줄은 맨 아래 줄 (모드 단추 줄이 넘치지 않게)
                 if narrow && self.record_has_status() {
@@ -431,7 +439,7 @@ impl App {
 
     /// 위 흐름 띠: 임무 BT 현황판이 오면 그 단계, 아니면 모드 상태·물체 지도·조준 상태로 단계를 이어 보임
     fn flow(&self, sc: &Scene) -> Flow {
-        if !sc.mission_stage.is_empty() {
+        if !sc.mission_stage.is_empty() && !sc.mission.off() {
             return Flow::Mission(sc.mission_stage.clone());
         }
         let first = if sc.smoke.known && sc.smoke.active {
@@ -461,6 +469,78 @@ impl App {
         let fire = if fires > 0 { format!("불 발견 {fires}곳") } else { "불 발견".into() };
         let aim = if aiming { aim_ko(a) } else { "접근·조준".into() };
         Flow::Chain(vec![first.into(), fire, aim, "조준 완료".into()], at)
+    }
+}
+
+// ---------------------------------------------------------------- 불 대응(임무 BT) 켜기·끄기
+
+impl App {
+    /// 끄기는 바로, 켜기는 확인 창을 거침 (오토면 불을 보는 순간 움직이고 쏨)
+    fn mission_button(&mut self, ui: &mut egui::Ui) {
+        let m = self.scene.lock().unwrap().mission.clone();
+        let (text, fg, bg) = if m.pending.is_some() {
+            ("불 대응 …", theme::MUTED, theme::CARD)
+        } else if m.on() {
+            ("● 불 대응 켜짐", Color32::WHITE, theme::OK)
+        } else if m.off() {
+            ("○ 불 대응 꺼짐", theme::INK, theme::CARD)
+        } else {
+            ("불 대응 없음", theme::MUTED, theme::CARD)
+        };
+        let mut b = egui::Button::new(RichText::new(text).font(font(15.0, true)).color(fg)).fill(bg).min_size(egui::vec2(0.0, touch::cfg().small_h));
+        if self.mission_ask {
+            b = b.stroke(Stroke::new(2.0, theme::ROBOT));
+        }
+        let r = ui.add_enabled(m.pending.is_none(), b).on_hover_text("임무 BT: 불을 보면 탐사·순찰을 멈추고 다가가 조준·발사");
+        if r.tap(ui) {
+            if m.on() {
+                let _ = self.tx.send(Cmd::MissionSet(false));
+                self.mission_ask = false;
+            } else {
+                self.mission_ask = !self.mission_ask;
+            }
+        }
+        if !m.error.is_empty() {
+            ui.label(RichText::new(&m.error).font(font(13.0, false)).color(theme::WARN));
+        }
+        ui.add_space(8.0);
+    }
+
+    fn mission_window(&mut self, ctx: &egui::Context) {
+        if !self.mission_ask {
+            return;
+        }
+        let (m, aim) = {
+            let sc = self.scene.lock().unwrap();
+            (sc.mission.clone(), sc.launcher.start_ready)
+        };
+        let mut open = true;
+        let mut go = false;
+        egui::Window::new(RichText::new("불 대응 켜기").font(font(18.0, true)))
+            .id(egui::Id::new("mission_window"))
+            .open(&mut open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(egui::pos2(ctx.screen_rect().center().x - 230.0, 130.0))
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                if !m.ready {
+                    ui.label(RichText::new("임무 BT 가 안 떠 있음").font(font(20.0, true)).color(theme::WARN));
+                    ui.label(RichText::new("real.launch.xml 로 로봇을 켜면 같이 뜸").font(font(15.0, false)));
+                    return;
+                }
+                ui.label(RichText::new("리모컨이 오토면 불을 보는 순간 로봇이 스스로 다가가 쏩니다.").font(font(15.0, true)).color(theme::WARN));
+                ui.label(RichText::new("충전선을 빼고, 사람이 비켜났는지 확인하세요. 이미 쏜 불도 새로 봅니다.").font(font(15.0, false)));
+                if !aim {
+                    ui.label(RichText::new("조준 노드가 안 떠 있음 (aim:=false) — 불을 보고 멈추기만 하고 쏘지는 못함").font(font(15.0, true)).color(theme::WARN));
+                }
+                ui.add_space(6.0);
+                go = big(ui, "▶ 불 대응 켜기", Some(theme::OK), m.pending.is_none()).tap(ui);
+            });
+        if go {
+            let _ = self.tx.send(Cmd::MissionSet(true));
+        }
+        self.mission_ask = open && !go && !m.on();
     }
 }
 
@@ -926,7 +1006,7 @@ impl App {
         if !p.can_run() {
             Self::missing(ui, "순찰 노드가 안 떠 있음 — real.launch.xml 이 띄움 (click_patrol)");
         } else if !p.ready {
-            ui.label(RichText::new("찍은 점을 Nav2 로 돎 (불 대응까지 하는 임무 BT 는 bt:=true)").font(font(12.0, false)).color(theme::MUTED));
+            ui.label(RichText::new("찍은 점을 Nav2 로 돎 (불 대응까지 하려면 위 불 대응 단추를 켬)").font(font(12.0, false)).color(theme::MUTED));
         }
         let on = p.on();
         let pts = if p.points < 0 { "순찰점을 받는 노드(click_patrol)가 없음".to_string() } else { format!("순찰점 {} 개", p.points) };
