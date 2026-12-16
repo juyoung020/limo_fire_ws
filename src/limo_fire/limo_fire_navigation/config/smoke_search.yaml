@@ -1,8 +1,8 @@
 # 연기 속 사람 수색 (limo_fire_navigation smoke_search). 값은 모두 잠정 — 실물 시험 전
 smoke_search:
   ros__parameters:
-    auto_start: false         # true 면 연기 모드를 켤 때마다 스스로 시작 (한 바퀴 → 허프 자세 → 수색). false 면 smoke_search/set true 로 예약했을 때만 (임무 BT 가 예약) —
-                              #   launch 에 늘 떠 있으므로, 사람이 연기 모드만 켰는데 로봇이 혼자 돌아다니지 않게 (2026-12-14)
+    auto_start: true          # true 면 연기 모드를 켤 때마다 스스로 시작 (한 바퀴 → 허프 자세 → 수색). false 면 smoke_search/set true 로 예약했을 때만 (임무 BT 가 예약) —
+                              #   2026-12-16 사용자 결정: 기본 true — 시연 때 화면 연기 모드 단추만으로 한 바퀴 → 시작 자세 → 수색까지 (12-14 의 false 는 단추로 안 움직여 착오)
     explore: true             # false 면 자세만 찾고 안 움직임
     clearance: 0.28           # m, 설 자리 · 길이 벽에서 떨어질 거리 (로봇 외접 반경 0.194 m)
     spacing: 1.0              # m, 경유지 간격 (길 거리). PC 계산(12-14 미로 지도 2 장, 0.3 m/s · 3 s 정지): 1.0 m = 약 20 곳 · 20 m · 2 분 30 초, 0.5 m = 약 80 곳 · 48 m · 8 분
@@ -20,7 +20,7 @@ smoke_search:
     thermal_view: 3.0         # m, 열화상 후보 자리를 이 안에 둠
     thermal_seen: 1.2         # m, 열화상으로 찾을 때 본 바닥으로 치는 거리 — body_px 를 넘는 거리와 맞춤 (아래 실측 1.2 m 204 화소). 잠정
     thermal_mirror: false     # 영상 좌우가 뒤집혀 있으면 true
-    fire_c: 50.0              # °C, 이 이상이면 불
+    fire_c: 40.0              # °C, 이 이상이면 불 (핫팩 시연 실측 39~43 °C · 사람 얼굴 37.5 °C 사이)
     person_c: 27.0            # °C, 사람 후보 최저
     person_over: 4.0          # °C, 사람 후보는 바탕(화면에서 시원한 쪽 20 % 값)보다 이만큼 높아야 함
     blob_px: 4                # 사람 후보 최소 화소

@@ -172,7 +172,7 @@ ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
 ## 연기 속 수색
 
 연기 모드에서 사람을 찾으러 다니는 노드 `smoke_search`. 경유지를 손으로 정하지 않고 지금 지도(저장 지도나 얼린 SLAM 지도 + 초음파로 찾은 장애물)에서 뽑으므로 지도가 바뀌어도 그대로 쓴다. 지도에 없는 곳은 안 간다.
-`navigation.launch.xml` 이 늘 띄우지만 **예약해야만 움직인다** — 사람이 연기 모드만 켰을 때 로봇이 혼자 돌아다니지 않게(`auto_start: false`).
+`navigation.launch.xml` 이 늘 띄우고, **연기 모드를 켜면 예약 없이도 한 바퀴 → 시작 자세 → 수색까지 간다**(`auto_start: true`, 2026-12-16 — 시연 때 화면 연기 모드 단추만으로). 예약해야만 움직이게 하려면 `auto_start: false`.
 
 ```bash
 ros2 service call /smoke_search/set std_srvs/srv/SetBool "{data: true}"   # 예약 (연기 모드가 이미 켜져 있으면 바로 수색)
@@ -184,13 +184,13 @@ ros2 service call /smoke_search/set std_srvs/srv/SetBool "{data: false}"  # 멈�
   비슷하게 맞는 다른 자리가 있거나(2 등 / 1 등 비용 < `hough.min_ratio` 1.3) 지도와 잘 안 맞으면(`hough.max_cost`) 출발하지 않고 `failed` 로 끝난다 — 자리를 조금 옮겨 다시 켠다.
 - 경유지: 로봇이 설 수 있는 칸이 모두 어느 경유지에서 길 거리 `spacing`(1 m) 안에 들게 뽑고, 총 거리가 짧게 순서를 정해 한 번씩 간다(길은 Nav2 A*). 다 돌면 끝. 길이 막히거나 못 간 곳은 건너뛴다.
 - 경유지마다 아직 안 본 바닥이 많은 쪽으로 서서 `dwell`(3 s) 멈춘다 — 벽만 보고 서지 않게.
-- **불을 찾으면**(열화상 `fire_c` 50 °C 이상이 같은 자리에 `confirm_frames` 장) 가던 길을 그대로 가며 대피 안내 방송을 켜고(`announce.service` = esp32_bridge `/speaker/evacuation`) `announce.hold_s`(16 s — 안내 두 번 15.7 s, 17.2 s 부터는 세 번째) 뒤 끈다. `announce.stop: true` 면 그 자리에 바로 멈춰(달리던 중이면 Nav2 목표를 취소) 방송하고, 끝나면 가던 경유지로 다시 출발한다. 방송한 자리에서 `announce.near`(1.5 m, 잠정) 안에서는 또 찾아도 다시 안 튼다 — 둘레 사람은 이미 들었고, 열화상은 거리를 몰라 같은 사람을 또 셀 수 있다. 스피커가 없거나 켜기에 실패하면 경고만 하고 멈추지 않는다. 중간에 멈추면(set false·리모컨 수동 등) 바로 끈다.
+- **불을 찾으면**(열화상 `fire_c` 40 °C 이상이 같은 자리에 `confirm_frames` 장) 가던 길을 그대로 가며 대피 안내 방송을 켜고(`announce.service` = esp32_bridge `/speaker/evacuation`) `announce.hold_s`(16 s — 안내 두 번 15.7 s, 17.2 s 부터는 세 번째) 뒤 끈다. `announce.stop: true` 면 그 자리에 바로 멈춰(달리던 중이면 Nav2 목표를 취소) 방송하고, 끝나면 가던 경유지로 다시 출발한다. 방송한 자리에서 `announce.near`(1.5 m, 잠정) 안에서는 또 찾아도 다시 안 튼다 — 둘레 사람은 이미 들었고, 열화상은 거리를 몰라 같은 사람을 또 셀 수 있다. 스피커가 없거나 켜기에 실패하면 경고만 하고 멈추지 않는다. 중간에 멈추면(set false·리모컨 수동 등) 바로 끈다.
 - 사람: **레이더로 찾고, 레이더가 안 들어오면 열화상으로 찾는다.** 레이더(`/radar/targets`)는 **멈춰 있을 때만** 센다(달리면 벽도 움직이는 것으로 잡힘). 한 경유지에서 같은 자리로 10 장 잡히고 지도 안쪽 바닥이면 사람. 지도 벽 밖 표적은 버린다.
   **가만히 있는 사람은 레이더에 약하고, 걸어 다니는 사람은 자리마다 따로 셀 수 있다.**
 - 레이더가 `radar.timeout_s`(1 s) 넘게 끊기면 그때부터 열화상으로 센다(달리는 동안에도, 가까운 사람만 — `body_px`). 다시 `radar.back_s`(3 s) 동안 이어서 들어오면 레이더로 돌아간다. 멈춰 보던 중에 바뀌면 그 자리에서 새 센서로 한 번 더 본다.
   먼저 찾은 사람은 센서가 바뀌어도 남는다. 볼 방향과 본 바닥도 지금 쓰는 센서의 시야(레이더 120° · 3 m, 열화상 55° · `thermal_seen` 1.2 m)로 정한다. `radar.enabled: false` 면 늘 열화상만.
   지금 쓰는 센서는 `/smoke_search/people_sensor`(latched String, 1 s 마다): `radar` · `thermal`(레이더 대신) · `thermal_only`(설정으로 끔) · `none`(둘 다 안 들어옴). 뷰어가 이것으로 "레이더 대신 열화상으로 사람을 찾음" 을 보인다.
-- 레이더가 들어올 때 열화상은 불(50 °C 이상)과 보조: 레이더로 찾은 사람과 같은 방향이면 온도를 붙이고, 열화상에만 보이면 사람 수에 넣지 않고 따로 알린다.
+- 레이더가 들어올 때 열화상은 불(40 °C 이상)과 보조: 레이더로 찾은 사람과 같은 방향이면 온도를 붙이고, 열화상에만 보이면 사람 수에 넣지 않고 따로 알린다.
 - 사람을 찾은 것으로는 방송하지 않는다(2026-12-16 사용자 결정, 전엔 가까운 사람을 찾았을 때). 카메라로 불을 처음 본 것은 임무 BT 가 방송한다(limo_fire_bt README "스피커").
 - PC 계산(0.3 m/s, 실제 주행 아님): 12-14 · 12-11 미로 지도 모두 1 m 간격이면 경유지 20 곳 · 약 21 m · 2 분 30 초, 0.5 m 면 약 80 곳 · 48 m · 8 분.
 - 상태 `/smoke_search/state`(latched String): `idle` · `armed`(예약) · `spin`(한 바퀴) · `search` · `done`(다 돎) · `failed`(끝까지 못 함). 까닭·들른 경유지·사람 수는 `/smoke_search/status` 글, 찾은 사람 자리는 `/smoke_search/people`, 경유지·길·찾은 것은 `/smoke_search/markers`(뷰어 "연기 속 수색").
