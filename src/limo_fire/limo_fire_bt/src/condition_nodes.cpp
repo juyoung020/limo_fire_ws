@@ -100,7 +100,8 @@ public:
       InputPort<double>("min_score", 0.5, ""), InputPort<int>("min_hits", 5, ""),
       InputPort<bool>("use_depth", false, "false 면 로봇 위치 + 방향으로 대략 위치"),
       OutputPort<MapPoint>("location"),
-      OutputPort<bool>("measured", "위치를 물체 지도·깊이로 쟀는가 (false = 카메라 앞 approx_distance_m 로 대략)")};
+      OutputPort<bool>("measured", "위치를 물체 지도·깊이로 쟀는가 (false = 카메라 앞 approx_distance_m 로 대략)"),
+      OutputPort<bool>("mapped", "물체 지도(objects_topic)에 올라간 것인가 — 대피 방송은 이것이 true 일 때만 (한두 장 오탐으로 울리지 않게)")};
     if (with_size) {p.insert(OutputPort<double>("size", "불 폭 (m)"));}
     return p;
   }
@@ -124,6 +125,7 @@ public:
         if (d < best) {best = d; where = o.p; size = o.size; measured = !o.rough;}
       }
     }
+    const bool mapped = where.has_value();
     if (!where || !measured) {   // 지도 자리가 대략뿐이면 이 장의 깊이로 재 본다
       // 마지막으로 찍힌 장에서 가장 확실한 상자 → 깊이로 잰 지도 위치 (깊이가 없으면 고정 거리로 대략)
       const vision_msgs::msg::BoundingBox2D * box = nullptr;
@@ -150,6 +152,7 @@ public:
     }
     setOutput("location", *where);
     setOutput("measured", measured);
+    if (config().output_ports.count("mapped")) {setOutput("mapped", mapped);}
     if (config().output_ports.count("size")) {setOutput("size", size);}
     return NodeStatus::SUCCESS;
   }

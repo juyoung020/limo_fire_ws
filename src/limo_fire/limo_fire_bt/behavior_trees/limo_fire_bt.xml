@@ -41,7 +41,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence name="Boot">
       <Script name="InitBlackboard"
-              code="fire_seen:=false; hazard_recheck_s:=300.0; monitor_ms:=60000; quick_rechecks:=0; closer_steps:=0; incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; fire_announced:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
+              code="fire_seen:=false; fire_mapped:=false; hazard_recheck_s:=300.0; monitor_ms:=60000; quick_rechecks:=0; closer_steps:=0; incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; fire_announced:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
       <!-- 순찰점 파일은 mission 노드 설정 patrol_file (블랙보드 patrol_file) -->
       <LoadPatrolRoute file="{patrol_file}" route="{patrol_route}"/>
       <SubTree ID="CheckDepthAlignment" _autoremap="true"/>
@@ -197,10 +197,10 @@
         <!-- 불은 3 장: 탐사하며 스치듯 본 먼 불도 놓치지 않게 (2026-12-16, 전엔 5). 발사대로 쏠 때는 아래에서 다시 5 장 -->
         <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="3"
                         objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                        location="{fire_location}" measured="{location_measured}" size="{fire_size}" _onSuccess="fire_seen:=true"/>
+                        location="{fire_location}" measured="{location_measured}" size="{fire_size}" mapped="{fire_mapped}" _onSuccess="fire_seen:=true"/>
         <IsSmokeDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
                          objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                         location="{fire_location}" measured="{location_measured}" _onSuccess="fire_seen:=false"/>
+                         location="{fire_location}" measured="{location_measured}" _onSuccess="fire_seen:=false; fire_mapped:=false"/>
       </Fallback>
       <Inverter>
         <IsKnownHazard location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0" recheck_s="{hazard_recheck_s}"/>
@@ -237,9 +237,11 @@
   <BehaviorTree ID="BasicEmergencyReport">
     <Sequence>
       <!-- 불을 보면 사건당 한 번 대피 안내 방송. 연기만 본 사건은 나중에 불이 보일 때. 기다리지 않고 바로 다음으로 (2026-12-16) -->
+      <!-- 불이 물체 지도에 올라가 있을 때만 (2026-12-16 사용자 결정: 지도에 없는 한두 장 오탐에 울려 프론티어 탐사 중 불 없이 방송됨).
+           지도에 아직 없으면 이번엔 넘기고, 같은 사건을 다시 볼 때 지도에 올라와 있으면 그때 튼다 -->
       <ForceSuccess>
         <Sequence name="AnnounceFireOnce">
-          <ScriptCondition code="fire_seen == true &amp;&amp; fire_announced == false"/>
+          <ScriptCondition code="fire_seen == true &amp;&amp; fire_mapped == true &amp;&amp; fire_announced == false"/>
           <AnnounceEvacuation service="/speaker/evacuation" hold_s="16.0"/>
           <Script code="fire_announced:=true"/>
         </Sequence>
@@ -585,6 +587,7 @@
     </Action>
     <Condition ID="IsFireDetected">
       <output_port name="measured" type="bool">위치를 물체 지도·깊이로 쟀는가 (false = 카메라 앞 approx_distance_m 로 대략)</output_port>
+      <output_port name="mapped" type="bool">물체 지도(objects_topic)에 올라간 것인가 — 대피 방송은 이것이 true 일 때만 (한두 장 오탐으로 울리지 않게)</output_port>
       <input_port name="use_depth" type="bool" default="false">false 면 로봇 위치 + 방향으로 대략 위치</input_port>
       <output_port name="size" type="double">불 폭 (m)</output_port>
       <output_port name="location" type="limo_fire_bt::MapPoint"/>
@@ -637,6 +640,7 @@
     </Condition>
     <Condition ID="IsSmokeDetected">
       <output_port name="measured" type="bool">위치를 물체 지도·깊이로 쟀는가 (false = 카메라 앞 approx_distance_m 로 대략)</output_port>
+      <output_port name="mapped" type="bool">물체 지도(objects_topic)에 올라간 것인가 — 대피 방송은 이것이 true 일 때만 (한두 장 오탐으로 울리지 않게)</output_port>
       <input_port name="use_depth" type="bool" default="false">false 면 로봇 위치 + 방향으로 대략 위치</input_port>
       <output_port name="location" type="limo_fire_bt::MapPoint"/>
       <input_port name="min_hits" type="int" default="5"/>

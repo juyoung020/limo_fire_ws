@@ -33,6 +33,7 @@ protected:
     bb_->set("incident_id", ctx_->create_incident(MapPoint{1, 0, 0}));
     bb_->set("reported_119", false);
     bb_->set("fire_announced", false);
+    bb_->set("fire_mapped", true);
     factory_.registerBehaviorTreeFromFile(TREE_XML);
   }
   void TearDown() override
@@ -94,6 +95,21 @@ TEST_F(Announce, SmokeOnlyIsSilentUntilFire)
   EXPECT_EQ(run(t), BT::NodeStatus::SUCCESS);
   EXPECT_TRUE(calls_.empty());
   bb_->set("fire_seen", true);
+  EXPECT_EQ(run(t), BT::NodeStatus::SUCCESS);
+  EXPECT_EQ(calls_, (std::vector<bool>{true}));
+}
+
+// 물체 지도에 아직 없는 불(한두 장 오탐일 수 있음)은 조용하고, 지도에 올라오면 그때 방송한다
+TEST_F(Announce, UnmappedFireIsSilentUntilMapped)
+{
+  speaker_on_line();
+  bb_->set("fire_seen", true);
+  bb_->set("fire_mapped", false);
+  auto t = factory_.createTree("BasicEmergencyReport", bb_);
+  EXPECT_EQ(run(t), BT::NodeStatus::SUCCESS);
+  EXPECT_TRUE(calls_.empty());
+  EXPECT_TRUE(bb_->get<bool>("reported_119"));   // 신고·기록은 그대로
+  bb_->set("fire_mapped", true);
   EXPECT_EQ(run(t), BT::NodeStatus::SUCCESS);
   EXPECT_EQ(calls_, (std::vector<bool>{true}));
 }
