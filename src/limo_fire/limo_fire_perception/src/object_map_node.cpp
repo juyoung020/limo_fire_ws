@@ -230,6 +230,10 @@ public:
     // 물체 지도 저장: ~/save (objects_file 에) · ~/save_to (std_msgs/String 경로 — save_map.launch.xml 이 지도 옆에) · ~/load
     // 연기 모드를 켜는 순간 저장된 물체를 비운다 (지도 · 저장 파일은 그대로): 연기 속에서는 옛 물체가 아직 거기 있는지 카메라로 확인할 수 없음
     if (declare_parameter<bool>("clear_on_smoke", true)) {
+      // transient_local 이라 프로세스 안 전달을 끈다 — 안 끄면 실물 launch(use_intra_process_comms)에서 생성자가 예외로 죽어
+      // 물체 지도가 아예 안 뜬다 (2026-12-16 실물: 불이 보여도 지도에 안 올라 조준이 늘 거절됨)
+      rclcpp::SubscriptionOptions no_intra;
+      no_intra.use_intra_process_comm = rclcpp::IntraProcessSetting::Disable;
       smoke_sub_ = create_subscription<std_msgs::msg::Bool>(declare_parameter<std::string>("smoke_topic", "/smoke_mode/active"),
           rclcpp::QoS(1).transient_local().reliable(), [this](std_msgs::msg::Bool::ConstSharedPtr m) {
             if (m->data && smoke_ == 0) {
@@ -238,7 +242,7 @@ public:
               RCLCPP_INFO(get_logger(), "연기 모드 켜짐 — 지도 위 물체 %zu 개를 비움 (지도는 그대로)", n);
             }
             smoke_ = m->data ? 1 : 0;
-          });
+          }, no_intra);
     }
     save_srv_ = create_service<std_srvs::srv::Trigger>("save_objects",
         [this](std_srvs::srv::Trigger::Request::SharedPtr, std_srvs::srv::Trigger::Response::SharedPtr res) {
