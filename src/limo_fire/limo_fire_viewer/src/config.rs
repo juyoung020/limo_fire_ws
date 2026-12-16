@@ -83,6 +83,9 @@ pub struct ToolsCfg {
 /// 패널이 부르는 토픽·서비스 (발사대 터미널과 같은 이름 — 값은 config/viewer.yaml)
 #[derive(Debug, Clone, Deserialize)]
 pub struct PanelsCfg {
+    /// 불이 왜 감지되지 않는지 보이는 단추
+    #[serde(default)]
+    pub fire: FirePanelCfg,
     pub explore: ExplorePanelCfg,
     pub smoke: SmokePanelCfg,
     pub patrol: PatrolPanelCfg,
@@ -176,6 +179,35 @@ pub struct PatrolPanelCfg {
     pub start: String,
     /// 임무 BT 현황판 (OverlayText) — 그 "단계" 줄을 위 흐름 띠에 보임
     pub mission_overlay: String,
+}
+
+/// "불 감지" 단추. 기준은 임무 BT IsFireDetected(min_score·min_hits·hit_window_s)와 같게
+#[derive(Debug, Clone, Deserialize)]
+#[serde(default)]
+pub struct FirePanelCfg {
+    pub detections: String,
+    /// 거리를 잰 탐지만 담긴 토픽 (object_map)
+    pub depth: String,
+    pub class: String,
+    pub min_score: f64,
+    pub min_hits: usize,
+    pub window_s: f32,
+    /// 탐지가 이만큼 안 오면 꺼진 것
+    pub stale_s: f32,
+}
+
+impl Default for FirePanelCfg {
+    fn default() -> Self {
+        FirePanelCfg {
+            detections: "/perception/detections".into(),
+            depth: "/perception/detection_depth".into(),
+            class: "fire".into(),
+            min_score: 0.5,
+            min_hits: 5,
+            window_s: 1.0,
+            stale_s: 2.0,
+        }
+    }
 }
 
 /// 발사 모드: 상태 보기 + 조준 시작(누르면 바로)·취소. 장전·발사는 발사대 터미널에서만

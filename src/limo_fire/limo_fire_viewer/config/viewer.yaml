@@ -62,6 +62,14 @@ panels:
     plan_action: /compute_path_to_pose
     replan_s: 30.0          # 지도가 바뀌었으면 이 간격으로 다시 물음 (점을 안 바꿔도)
     mission_overlay: /mission/overlay   # 임무 BT 현황판 — "단계" 줄을 위 흐름 띠에
+  fire:                     # 위 띠 "불 감지" 단추 — 왜 감지되지 않는지. 기준은 임무 BT IsFireDetected 와 같게
+    detections: /perception/detections
+    depth: /perception/detection_depth   # 거리를 잰 탐지만 (object_map)
+    class: fire
+    min_score: 0.5
+    min_hits: 5             # window_s 동안 이만큼 보여야 불로 침
+    window_s: 1.0
+    stale_s: 2.0            # 탐지가 이만큼 안 오면 꺼진 것
   launcher:                 # 발사 모드 (limo_fire_esp32_bridge /launcher/* · limo_fire_hardware approach_aim)
     state: /launcher/state
     status: /launcher/status

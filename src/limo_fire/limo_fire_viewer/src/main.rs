@@ -4,6 +4,7 @@
 mod app;
 mod config;
 mod draw;
+mod fire_watch;
 mod html;
 mod mapview;
 mod robot;

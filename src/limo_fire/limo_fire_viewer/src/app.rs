@@ -9,6 +9,7 @@ use eframe::egui::{self, Color32, Pos2, Rect, RichText, Sense, Shape, Stroke, Te
 
 use crate::config::{Config, DisplayKind};
 use crate::draw::{self, Layers, View};
+use crate::fire_watch::FireView;
 use crate::html;
 use crate::mapview::c32;
 use crate::ros::Cmd;
@@ -61,6 +62,8 @@ pub struct App {
     right_h: f32,
     right_top: f32,
     browser_open: bool,
+    /// "불 감지" 창이 열려 있나
+    fire_open: bool,
     /// 발사 기록 칸에서 고치는 중인 보정 각 (None = 조준 노드가 쓰는 값을 따라감)
     bias_edit: Option<f64>,
     /// 발사 기록 칸에서 고치는 중인 정지 거리 (None = 조준 노드 값)
@@ -96,6 +99,7 @@ impl App {
             right_h: 600.0,
             right_top: 0.0,
             browser_open: false,
+            fire_open: false,
             bias_edit: None,
             dist_edit: None,
             left_open: true,
@@ -184,6 +188,7 @@ impl eframe::App for App {
             .frame(egui::Frame::none().fill(theme::BG).inner_margin(egui::Margin::symmetric(0.0, 12.0)))
             .show(ctx, |ui| self.map_view(ui));
         self.topic_window(ctx);
+        self.fire_window(ctx);
     }
 }
 
@@ -288,10 +293,16 @@ impl App {
                             ui.with_layout(egui::Layout::left_to_right(egui::Align::Center), |ui| Self::flow_row(ui, &flow));
                         });
                     } else {
+                        self.fire_button(ui);
                         Self::flow_row(ui, &flow);
                     }
                 });
-                // 좁은 화면: 녹화 상태 줄은 셋째 줄 (모드 단추 줄이 넘치지 않게)
+                // 좁은 화면: 불 감지 단추는 따로 한 줄 (둘째 줄은 상태 글로 참)
+                if narrow {
+                    ui.add_space(6.0);
+                    ui.horizontal(|ui| self.fire_button(ui));
+                }
+                // 좁은 화면: 녹화 상태 줄은 맨 아래 줄 (모드 단추 줄이 넘치지 않게)
                 if narrow && self.record_has_status() {
                     ui.horizontal(|ui| self.record_status(ui));
                 }
@@ -450,6 +461,68 @@ impl App {
         let fire = if fires > 0 { format!("불 발견 {fires}곳") } else { "불 발견".into() };
         let aim = if aiming { aim_ko(a) } else { "접근·조준".into() };
         Flow::Chain(vec![first.into(), fire, aim, "조준 완료".into()], at)
+    }
+}
+
+// ---------------------------------------------------------------- 불이 왜 감지되지 않는지
+
+impl App {
+    fn fire_view(&self) -> (FireView, Option<(Instant, FireView)>) {
+        let now = Instant::now();
+        let c = &self.cfg.panels.fire;
+        let mut sc = self.scene.lock().unwrap();
+        // 카메라: YOLO 결과 영상이나 대신 보는 원본이 오고 있나
+        let recent = |t: Instant| now.duration_since(t).as_secs_f32() <= c.stale_s;
+        let camera = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Image && !d.fallback_topic.is_empty()).is_some_and(|i| {
+            matches!(&sc.data[i], Data::Image(Some(m)) if recent(m.recv)) || sc.cam.get(&i).and_then(|c| c.image.as_ref()).is_some_and(|m| recent(m.recv))
+        });
+        let on_map = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Objects).is_some_and(|i| matches!(&sc.data[i], Data::Objects(o) if o.objects.iter().any(|e| e.class == c.class)));
+        let v = sc.fire.view(camera, on_map, c, now);
+        (v, sc.fire.last())
+    }
+
+    /// 단추 하나 (단계 띠 앞): 막힌 곳이 있으면 주황과 짧은 까닭, 아니면 회색. 누르면 자세한 창
+    fn fire_button(&mut self, ui: &mut egui::Ui) {
+        let (v, _) = self.fire_view();
+        let (short, ..) = v.text();
+        let (text, fg, bg) = if v.warn() { (format!("⚠ 불 감지 안 됨: {short}"), Color32::WHITE, theme::WARN) } else { (format!("🔥 {short}"), theme::INK, theme::CARD) };
+        let mut b = egui::Button::new(RichText::new(text).font(font(15.0, true)).color(fg)).fill(bg).min_size(egui::vec2(0.0, touch::cfg().small_h));
+        if self.fire_open {
+            b = b.stroke(Stroke::new(2.0, theme::ROBOT));
+        }
+        if ui.add(b).tap(ui) {
+            self.fire_open = !self.fire_open;
+        }
+        ui.add_space(8.0);
+        // 토픽이 다 끊겨도 "안 들어옴" 으로 바뀌게
+        ui.ctx().request_repaint_after(std::time::Duration::from_secs(1));
+    }
+
+    fn fire_window(&mut self, ctx: &egui::Context) {
+        if !self.fire_open {
+            return;
+        }
+        let (v, last) = self.fire_view();
+        egui::Window::new(RichText::new("불 감지").font(font(18.0, true)))
+            .id(egui::Id::new("fire_window"))
+            .open(&mut self.fire_open)
+            .collapsible(false)
+            .resizable(false)
+            .default_pos(egui::pos2(ctx.screen_rect().center().x - 230.0, 130.0))
+            .show(ctx, |ui| {
+                ui.set_width(460.0);
+                let (short, why, todo) = v.text();
+                ui.label(RichText::new(short).font(font(20.0, true)).color(if v.warn() { theme::WARN } else { theme::INK }));
+                ui.label(RichText::new(why).font(font(15.0, false)));
+                if !todo.is_empty() {
+                    ui.label(RichText::new(format!("할 일: {todo}")).font(font(15.0, true)));
+                }
+                if let Some((t, l)) = last.filter(|(_, l)| std::mem::discriminant(l) != std::mem::discriminant(&v)) {
+                    ui.separator();
+                    let (_, why, _) = l.text();
+                    ui.label(RichText::new(format!("{:.0}초 전: {why}", t.elapsed().as_secs_f32())).font(font(13.0, false)).color(theme::MUTED));
+                }
+            });
     }
 }
 

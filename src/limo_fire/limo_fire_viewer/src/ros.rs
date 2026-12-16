@@ -569,6 +569,22 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         sc.smoke.added_cells = m.added_cells;
     });
     sub!(RString, pc.smoke.people_sensor, latched(), |sc, m| { sc.smoke.people_sensor = Some((Instant::now(), m.data)); });
+    // "불 감지" 단추: 탐지 상자와 잰 거리 (영상이 아니라 상자 글이라 가벼움)
+    {
+        use r2r::vision_msgs::msg::Detection2DArray;
+        let (c, class) = (pc.fire.clone(), pc.fire.class.clone());
+        sub!(Detection2DArray, pc.fire.detections, QosProfile::sensor_data().keep_last(2), |sc, m| {
+            let best = |d: &r2r::vision_msgs::msg::Detection2D| d.results.first().map(|r| (r.hypothesis.class_id.clone(), r.hypothesis.score, d.bbox.size_x));
+            let dets: Vec<_> = m.detections.iter().filter_map(best).collect();
+            sc.fire.frame(dets.iter().map(|d| (d.0.as_str(), d.1, d.2)), &c, Instant::now());
+        });
+        sub!(Detection2DArray, pc.fire.depth, QosProfile::sensor_data().keep_last(2), |sc, m| {
+            let ok = |d: &r2r::vision_msgs::msg::Detection2D| d.results.first().is_some_and(|r| r.hypothesis.class_id == class && r.pose.pose.position.z.is_finite() && r.pose.pose.position.z > 0.0);
+            if m.detections.iter().any(ok) {
+                sc.fire.measured(Instant::now());
+            }
+        });
+    }
     // 임무 BT 현황판: "단계" 줄만 꺼내 위 흐름 띠에 (임무 BT status_overlay.cpp 의 표 형식)
     if !pc.patrol.mission_overlay.is_empty() {
         sub!(r2r::rviz_2d_overlay_msgs::msg::OverlayText, pc.patrol.mission_overlay, latched(), |sc, m| {

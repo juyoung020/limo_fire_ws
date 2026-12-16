@@ -480,6 +480,8 @@ pub struct Scene {
     pub patrol: PatrolState,
     /// 임무 BT 현황판(/mission/overlay)의 "단계" 줄 — 임무 BT 가 없으면 빈 글
     pub mission_stage: String,
+    /// 불이 왜 감지되지 않는지 (위 띠 "불 감지" 단추)
+    pub fire: crate::fire_watch::FireWatch,
     pub launcher: LauncherState,
     pub map_reset: MapResetState,
     pub recorder: RecorderState,
@@ -501,6 +503,7 @@ impl Scene {
             smoke: SmokeState { sigma_xy: -1.0, sigma_yaw: -1.0, ..Default::default() },
             patrol: PatrolState { points: -1, ..Default::default() },
             mission_stage: String::new(),
+            fire: Default::default(),
             launcher: LauncherState::default(),
             map_reset: MapResetState::default(),
             recorder: RecorderState::default(),
