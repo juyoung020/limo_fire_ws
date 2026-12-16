@@ -41,6 +41,20 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=<맵>        # 시뮬: 1(sim
 
 매핑과 네비게이션은 동시에 켜지 않는다(둘 다 `/map` 을 낸다). 네비게이션은 뷰어 **📌 2D Pose Estimate** 로 처음 위치를 찍어야 시작한다.
 
+## 로봇 바탕화면·자동 실행
+
+로봇(wego)은 로그인하면 10 s 뒤 `scripts/limo_fire_real.sh` 가 터미널 창으로 뜬다(real.launch.xml, 통합본 이 저장소 하나만 — 다른 워크스페이스를 덧씌우지 않음).
+바탕화면 "LIMO Fire 실물" 아이콘도 같은 것. 이미 떠 있으면 두 벌 띄우지 않는다. 로그는 `~/real_launch_MMDD_HHMM.log`.
+대시보드 `limo_base` 등 WeGo 실행과 같이 켜지 않는다(섀시 포트를 둘이 엶) — 그 창에서 Ctrl+C 로 끈 뒤에.
+
+```bash
+# 로봇에서 한 번 (아이콘 = 자동 실행 파일)
+chmod +x ~/limo_fire_ws/src/limo_fire/limo_fire_bringup/scripts/limo_fire_real.sh
+cp ~/limo_fire_ws/src/limo_fire/limo_fire_bringup/scripts/limo_fire_real.desktop ~/Desktop/ ~/.config/autostart/
+gio set ~/Desktop/limo_fire_real.desktop metadata::trusted true; chmod +x ~/Desktop/limo_fire_real.desktop
+# 자동 실행을 끄려면: rm ~/.config/autostart/limo_fire_real.desktop
+```
+
 ## 실물에서 운용 화면 켜기
 
 운용 화면은 통합 뷰어 [limo_fire_viewer](../limo_fire_viewer/README.md) 하나다(지도·라이다·Nav2 경로·물체·영상, 순찰·탐사·발사·연기 단추).

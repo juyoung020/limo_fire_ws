@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=LIMO Fire 실물 (통합본 — 센서·지도·YOLO·임무·뷰어)
+Comment=~/limo_fire_ws real.launch.xml (limo_fire_bringup/scripts/limo_fire_real.sh) — 로그인 때 자동, 아이콘으로 다시
+Exec=gnome-terminal --title=limo_fire_real -- /home/wego/limo_fire_ws/src/limo_fire/limo_fire_bringup/scripts/limo_fire_real.sh
+Terminal=false
+Icon=utilities-terminal
+X-GNOME-Autostart-enabled=true
+X-GNOME-Autostart-Delay=10
