@@ -272,6 +272,7 @@ class SmokeSearch : public rclcpp::Node {
     basic_spun_ = localizing_;
     basic_ok_ = false;
     pending_.reset();
+    hough_bad_.clear();
     basic_done_.reset();
     phase_ = Phase::kSpin;
     phase_t_ = now();
@@ -415,8 +416,15 @@ class SmokeSearch : public rclcpp::Node {
       char buf[400];
       if (!use_prior_ && !ok) {
         char b[400];
-        std::snprintf(b, sizeof(b), "첫 위치를 못 잡음: %s%s · 메아리 %zu — 출발 안 함", bad.c_str(), fix.c_str(), echoes_.size());
-        return finish(b);
+        std::snprintf(b, sizeof(b), "허프+빔으로 첫 위치를 못 잡음: %s%s · 메아리 %zu", bad.c_str(), fix.c_str(), echoes_.size());
+        if (start_pose_ == "hough") return finish(std::string(b) + " — 출발 안 함");
+        // 기본 한 바퀴(smoke_mode)가 고쳤으면 그 자세를 통째로 써서 출발 (2026-12-16 실물: 기본은 97 % 로 맞았는데 허프 메아리 36 < 40 으로 멈춰 경유지가 안 생김)
+        hough_bad_ = b;
+        pending_ = compose(found, inverse(ob));
+        pending_note_ = b;
+        phase_ = Phase::kWaitBasic;
+        phase_t_ = now();
+        return wait_basic(ob);
       }
       const bool use = ok && (!use_prior_ || (shift <= max_shift_ && std::fabs(dyaw) <= max_turn_));
       std::snprintf(buf, sizeof(buf), "허프: 메아리 %zu 점 %zu · 유사도 %.0f %%%s · 켜기 직전에서 %.2f m %+.1f° → %s%s", echoes_.size(), points, 100 * r.inlier,
@@ -453,6 +461,12 @@ class SmokeSearch : public rclcpp::Node {
     const Pose2 mine = compose(*pending_, ob);
     pending_.reset();
     const auto rp = look("map", "base_link");
+    const std::string hough_bad = hough_bad_;
+    hough_bad_.clear();
+    if (!hough_bad.empty()) {   // 허프+빔은 못 씀 — 기본 한 바퀴 답이 있을 때만 출발
+      if (basic_ok_ && rp) return send_start(*rp, hough_bad + " · 시작 자세 [기본 한 바퀴 그대로]");
+      return finish(hough_bad + (basic_spun_ ? " · 기본 한 바퀴도 못 고침" : " · 기본 한 바퀴 없음") + " — 출발 안 함");
+    }
     if (basic_ok_ && rp) {
       char b[200];
       const bool both = start_pose_ == "basic_xy_hough_yaw";
@@ -877,6 +891,7 @@ class SmokeSearch : public rclcpp::Node {
   std::string start_pose_;
   std::optional<Pose2> pending_;   // start_pose: 허프+빔 답의 map → odom
   std::string pending_note_;
+  std::string hough_bad_;   // 허프+빔이 못 잡은 까닭 (있으면 기본 한 바퀴 답만 씀)
   std::optional<rclcpp::Time> basic_done_;   // 기본 한 바퀴 답이 나온 때
   bool search_ = false;   // 시작 자세를 잡은 뒤 수색까지 하나 (false: 자세만)
   bool pose_always_ = true;
