@@ -28,7 +28,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | `src/status_overlay.cpp` | RViz 임무 현황판: 트리에서 실행 중인 서브트리·노드와 블랙보드 값을 읽어 `OverlayText` 로 냄 (트리는 바꾸지 않음) |
 | `src/ros_helpers.cpp` | Nav2 목표·`SetBool` 서비스 호출을 틱마다 상태만 보게 감싼 것. 서버가 `server_timeout_s` 안에 없으면 실패 |
 | `src/condition_nodes.cpp` | `IsTopicAlive` `IsAutoMode` `IsFireDetected` `IsSmokeDetected` `IsFireGone` `IsLocalizationStable` `IsSameIncident` `IsServiceAvailable` `IsSmallFire` `IsSurvivorSearchRequested` `IsTemperatureDropped` `IsWithinTimeLimit` `HasUnexploredFrontier` `IsDepthAlignedToColor` |
-| `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `MonitorFromSafeDistance` `SearchSmokeZone` `ExploreFrontiers` |
+| `src/motion_nodes.cpp` | `LoadPatrolRoute` `GetNextWaypoint` `NavigateToWaypoint` `LogPatrolIssue` `StopRobot` `LookAtHazard`(멈춘 채 불을 다시 보고, 안 보이면 그쪽으로 돌거나 한 바퀴 돌며 찾기) `StepTowardHazard`(거리를 못 잰 불 쪽으로 조금 다가가기) `MonitorFromSafeDistance` `SearchSmokeZone` `ExploreFrontiers` |
 | `src/mission_nodes.cpp` | `CreateIncident` `NotifyAdmin` `Call119` `RecordFireLocation` `StartMissionTimer` |
 | `src/hardware_nodes.cpp` | `SprayWater` `StopPump`(물 모드 때 것 — 트리에서 안 씀) |
 | `src/launcher_nodes.cpp` | 발사대 모드: `ApproachAimAndShoot`(조준 노드 `/launcher/approach_aim` 의 `~/start` 를 부르고 `~/state` 가 `shot_done` 이면 SUCCESS, 다른 끝·거절·시간 초과는 FAILURE, 멈추면 `~/cancel`) · `WaitForReload`(사람이 공을 넣고 `ros2 topic pub --once /launcher/reloaded std_msgs/msg/Empty`). 시험 `test/test_launcher_nodes.cpp`(가짜 조준 노드) |

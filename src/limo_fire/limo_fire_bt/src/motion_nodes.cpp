@@ -3,12 +3,16 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <utility>
+#include <vector>
 
 #include <behaviortree_cpp/action_node.h>
 #include <algorithm>
 #include <geometry_msgs/msg/pose_array.hpp>
 #include <geometry_msgs/msg/twist.hpp>
 #include <nav_msgs/msg/path.hpp>
+#include <sensor_msgs/msg/laser_scan.hpp>
+#include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
 #include <geometry_msgs/msg/twist_stamped.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
@@ -243,27 +247,16 @@ private:
   std::shared_ptr<RosContext> ctx_;
 };
 
-// 멈춤: Nav2 목표를 모두 취소하고 /cmd_vel 0 을 낸다
-class StopRobot : public BT::SyncActionNode
+// 바퀴 속도 명령. 타입은 그래프에서 고른다: 실물 섀시·Humble 시뮬은 Twist, Jazzy 시뮬 바퀴 제어기는 TwistStamped.
+// 아직 받는 쪽이 없으면 그 명령은 건너뛴다
+class WheelCommand
 {
 public:
-  StopRobot(const std::string & name, const BT::NodeConfig & cfg, std::shared_ptr<RosContext> ctx)
-  : BT::SyncActionNode(name, cfg), ctx_(std::move(ctx)) {}
-  static PortsList providedPorts()
+  explicit WheelCommand(std::shared_ptr<RosContext> ctx) : ctx_(std::move(ctx)) {}
+  void send(const std::string & topic_in_tree, double yaw_rate = 0.0)
   {
-    return {InputPort<std::string>("cmd_vel_topic", "/cmd_vel", "0 속도 발행 (Twist·TwistStamped 는 그래프에서 고름)"),
-      InputPort<std::string>("action_name", "/navigate_to_pose", "목표를 취소할 Nav2 액션"),
-      InputPort<bool>("stop_outside_explore", false, "true: 운용 화면 단추로 켠(BT 밖) 탐사도 끔 — 불 대응 시작 때")};
-  }
-  NodeStatus tick() override
-  {
-    if (!nav_) {nav_ = std::make_unique<NavGoal>(*ctx_, need<std::string>(*this, "action_name"));}
-    nav_->cancel_all();
-    if (need<bool>(*this, "stop_outside_explore")) {ctx_->stop_outside_explore("HAZARD_DETECTED");}
-    // 속도 토픽 타입은 그래프에서 고른다: 실물 섀시·Humble 시뮬은 Twist, Jazzy 시뮬 바퀴 제어기는 TwistStamped.
-    // 아직 받는 쪽이 없으면 이번에는 0 속도를 건너뛴다 (Nav2 목표 취소만으로도 멈춘다)
-    const std::string topic = ctx_->resolve(need<std::string>(*this, "cmd_vel_topic"));
     if (!pub_ && !stamped_pub_) {
+      const std::string topic = ctx_->resolve(topic_in_tree);
       const auto all = ctx_->node()->get_topic_names_and_types();
       const auto it = all.find(topic);
       if (it != all.end()) {
@@ -275,21 +268,261 @@ public:
         }
       }
     }
-    if (pub_) {pub_->publish(geometry_msgs::msg::Twist());}
+    geometry_msgs::msg::TwistStamped m;
+    m.twist.angular.z = yaw_rate;
+    if (pub_) {pub_->publish(m.twist);}
     if (stamped_pub_) {
-      geometry_msgs::msg::TwistStamped m;
       m.header.stamp = ctx_->now();
       m.header.frame_id = ctx_->param<std::string>("robot_frame");
       stamped_pub_->publish(m);
     }
+  }
+
+private:
+  std::shared_ptr<RosContext> ctx_;
+  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub_;
+  rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr stamped_pub_;
+};
+
+// 멈춤: Nav2 목표를 모두 취소하고 /cmd_vel 0 을 낸다 (받는 쪽이 아직 없으면 목표 취소만으로도 멈춘다)
+class StopRobot : public BT::SyncActionNode
+{
+public:
+  StopRobot(const std::string & name, const BT::NodeConfig & cfg, std::shared_ptr<RosContext> ctx)
+  : BT::SyncActionNode(name, cfg), ctx_(std::move(ctx)), wheels_(ctx_) {}
+  static PortsList providedPorts()
+  {
+    return {InputPort<std::string>("cmd_vel_topic", "/cmd_vel", "0 속도 발행 (Twist·TwistStamped 는 그래프에서 고름)"),
+      InputPort<std::string>("action_name", "/navigate_to_pose", "목표를 취소할 Nav2 액션"),
+      InputPort<bool>("stop_outside_explore", false, "true: 운용 화면 단추로 켠(BT 밖) 탐사도 끔 — 불 대응 시작 때")};
+  }
+  NodeStatus tick() override
+  {
+    if (!nav_) {nav_ = std::make_unique<NavGoal>(*ctx_, need<std::string>(*this, "action_name"));}
+    nav_->cancel_all();
+    if (need<bool>(*this, "stop_outside_explore")) {ctx_->stop_outside_explore("HAZARD_DETECTED");}
+    wheels_.send(need<std::string>(*this, "cmd_vel_topic"));
     return NodeStatus::SUCCESS;
   }
 
 private:
   std::shared_ptr<RosContext> ctx_;
   std::unique_ptr<NavGoal> nav_;
-  rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr pub_;
-  rclcpp::Publisher<geometry_msgs::msg::TwistStamped>::SharedPtr stamped_pub_;
+  WheelCommand wheels_;
+};
+
+// 로봇 좌표로 옮긴 라이다 점 (차체·붙은 선은 뺌). 라이다가 없거나 0.5 s 넘게 오래됐으면 nullopt 와 까닭
+std::optional<std::vector<std::pair<double, double>>> scan_points(RosContext & ctx, const std::string & topic, std::string & why)
+{
+  rclcpp::Time at;
+  const auto s = ctx.latest<sensor_msgs::msg::LaserScan>(topic, rclcpp::SensorDataQoS(), &at);
+  if (!s || (ctx.now() - at).seconds() > 0.5) {why = "라이다가 없어 둘레를 확인 못 함"; return std::nullopt;}
+  geometry_msgs::msg::TransformStamped tf;
+  try {
+    tf = ctx.tf().lookupTransform(ctx.param<std::string>("robot_frame"), s->header.frame_id, tf2::TimePointZero);
+  } catch (const tf2::TransformException & e) {
+    why = std::string("라이다 TF 없음: ") + e.what();
+    return std::nullopt;
+  }
+  std::vector<std::pair<double, double>> out;
+  for (std::size_t i = 0; i < s->ranges.size(); ++i) {
+    const double r = s->ranges[i];
+    if (!std::isfinite(r) || r < s->range_min || r > s->range_max) {continue;}
+    const double a = s->angle_min + i * s->angle_increment;
+    geometry_msgs::msg::PointStamped p, q;
+    p.point.x = r * std::cos(a);
+    p.point.y = r * std::sin(a);
+    tf2::doTransform(p, q, tf);
+    if (std::abs(q.point.x) < 0.18 && std::abs(q.point.y) < 0.13) {continue;}   // 차체(0.32 × 0.22 m)
+    out.emplace_back(q.point.x, q.point.y);
+  }
+  return out;
+}
+
+// 멈춰 서서 불·연기를 다시 본다. 탐사·순찰로 도는 중에 스쳐 본 불은 멈추고 나면 화면 밖이라 조준이 거절됐다(2026-12-15 실물).
+// 보기(look_s) → 안 보이면 location 쪽으로 제자리 회전 → 보기 → 그래도 없으면 한 바퀴 돌며 찾기 → 보기.
+// 선 채로 settle_s 동안 min_hits 장 넘게 보이면 SUCCESS. 끝내 안 보이거나, 둘레 clear_radius_m 안에 라이다 점이 있어 못 돌거나,
+// 시간이 넘으면 FAILURE. 돌기는 바퀴에 바로 내므로 리모컨 오토여야 돈다(수동이면 시간 초과)
+class LookAtHazard : public RosAction
+{
+public:
+  LookAtHazard(const std::string & name, const BT::NodeConfig & cfg, std::shared_ptr<RosContext> ctx)
+  : RosAction(name, cfg, ctx), wheels_(ctx) {}
+  static PortsList providedPorts()
+  {
+    return {InputPort<MapPoint>("location", "불·연기 지도 위치 (대략이어도 됨)"),
+      InputPort<std::string>("detections_topic", "/perception/detections", ""), InputPort<double>("min_score", 0.5, ""),
+      InputPort<int>("min_hits", 5, "settle_s 동안 이 장 수 넘게"),
+      InputPort<std::string>("cmd_vel_topic", "/cmd_vel", "제자리 회전"),
+      InputPort<std::string>("scan_topic", "/scan", "돌기 전·도는 동안 둘레 확인"),
+      InputPort<double>("settle_s", 1.0, "멈춘 뒤 본 것만 치게 기다리는 시간"),
+      InputPort<double>("look_s", 2.0, "한 자리에서 보는 최대 시간"),
+      InputPort<double>("yaw_rate", 0.5, "rad/s"),
+      InputPort<double>("clear_radius_m", 0.24, "로봇 가운데에서 이 안에 라이다 점이 있으면 안 돎 (차체 모서리 0.19 m)"),
+      InputPort<double>("timeout_s", 30.0, "전체")};
+  }
+  NodeStatus onStart() override
+  {
+    ctx_->latest<sensor_msgs::msg::LaserScan>(need<std::string>(*this, "scan_topic"), rclcpp::SensorDataQoS());   // 첫 호출이 구독을 만든다
+    start_ = ctx_->now();
+    turned_to_fire_ = swept_ = false;
+    look();
+    return NodeStatus::RUNNING;
+  }
+  NodeStatus onRunning() override
+  {
+    const auto t = ctx_->now();
+    if ((t - start_).seconds() > need<double>(*this, "timeout_s")) {return give_up("시간 초과 (리모컨 수동이면 돌지 않음)");}
+    if (phase_ == Phase::Look) {
+      const double in = (t - since_).seconds(), settle = need<double>(*this, "settle_s");
+      if (in < settle) {wheels_.send(need<std::string>(*this, "cmd_vel_topic")); return NodeStatus::RUNNING;}
+      if (hits(settle) >= need<int>(*this, "min_hits")) {
+        RCLCPP_INFO(ctx_->logger(), "불·연기를 선 채로 다시 봄 (%.1f s)", (t - start_).seconds());
+        return NodeStatus::SUCCESS;
+      }
+      if (in < need<double>(*this, "look_s")) {return NodeStatus::RUNNING;}
+      const auto robot = ctx_->robot_pose();
+      if (!robot) {return give_up("로봇 위치 없음");}
+      last_yaw_ = robot->yaw;
+      turned_ = 0;
+      if (!turned_to_fire_) {
+        turned_to_fire_ = true;
+        phase_ = Phase::Face;
+        RCLCPP_INFO(ctx_->logger(), "멈추니 불·연기가 안 보임 — 본 쪽으로 돎 (%.0f°)", bearing(*robot) * 180 / M_PI);
+      } else if (!swept_) {
+        swept_ = true;
+        phase_ = Phase::Sweep;
+        RCLCPP_INFO(ctx_->logger(), "본 쪽에도 없음 — 한 바퀴 돌며 찾음");
+      } else {
+        return give_up("한 바퀴 돌아도 안 보임");
+      }
+      return NodeStatus::RUNNING;
+    }
+    const auto robot = ctx_->robot_pose();
+    if (!robot) {return give_up("로봇 위치 없음");}
+    if (const auto why = blocked()) {return give_up(*why);}
+    const double rate = need<double>(*this, "yaw_rate");
+    if (phase_ == Phase::Face) {
+      const double err = bearing(*robot);
+      if (std::abs(err) < 0.12) {look(); return NodeStatus::RUNNING;}   // 약 7° — 카메라 반각 33° 안에 넉넉히
+      wheels_.send(need<std::string>(*this, "cmd_vel_topic"),
+        std::copysign(std::clamp(1.5 * std::abs(err), std::min(0.25, rate), rate), err));
+      return NodeStatus::RUNNING;
+    }
+    turned_ += std::abs(std::remainder(robot->yaw - last_yaw_, 2 * M_PI));
+    last_yaw_ = robot->yaw;
+    if (hits(0.3) >= 3 || turned_ >= 2 * M_PI) {look(); return NodeStatus::RUNNING;}
+    wheels_.send(need<std::string>(*this, "cmd_vel_topic"), rate);
+    return NodeStatus::RUNNING;
+  }
+  void onHalted() override {wheels_.send(need<std::string>(*this, "cmd_vel_topic"));}
+
+private:
+  enum class Phase {Look, Face, Sweep};
+
+  void look()
+  {
+    phase_ = Phase::Look;
+    since_ = ctx_->now();
+    wheels_.send(need<std::string>(*this, "cmd_vel_topic"));
+  }
+  NodeStatus give_up(const std::string & why)
+  {
+    wheels_.send(need<std::string>(*this, "cmd_vel_topic"));
+    RCLCPP_WARN(ctx_->logger(), "불·연기 다시 보기 실패: %s", why.c_str());
+    return NodeStatus::FAILURE;
+  }
+  int hits(double window_s)
+  {
+    const auto topic = need<std::string>(*this, "detections_topic");
+    const double score = need<double>(*this, "min_score");
+    return std::max(ctx_->detection_hits(topic, ctx_->param<std::string>("classes.fire"), score, window_s),
+             ctx_->detection_hits(topic, ctx_->param<std::string>("classes.smoke"), score, window_s));
+  }
+  double bearing(const Pose2 & robot)
+  {
+    const auto f = need<MapPoint>(*this, "location");
+    return std::remainder(std::atan2(f.y - robot.y, f.x - robot.x) - robot.yaw, 2 * M_PI);
+  }
+  // 돌면 안 되는 까닭. 라이다를 못 믿어도 안 돈다
+  std::optional<std::string> blocked()
+  {
+    std::string why;
+    const auto points = scan_points(*ctx_, need<std::string>(*this, "scan_topic"), why);
+    if (!points) {return why;}
+    const double r = need<double>(*this, "clear_radius_m");
+    for (const auto & [x, y] : *points) {if (std::hypot(x, y) < r) {return "둘레가 좁아 돌지 않음";}}
+    return std::nullopt;
+  }
+
+  WheelCommand wheels_;
+  Phase phase_ = Phase::Look;
+  rclcpp::Time start_, since_;
+  bool turned_to_fire_ = false, swept_ = false;
+  double last_yaw_ = 0, turned_ = 0;
+};
+
+// 거리를 못 잰 불 쪽으로 Nav2 로 step_m 만 다가간다 (멀고 작은 불에는 깊이 값이 없어 제자리에서는 몇 번을 재도 같다, 2026-12-15 실물).
+// location 은 거리를 모르는 대략 위치라 방향만 쓴다. 그 방향 폭 corridor_m 안의 라이다 점(불일 수도 있음)까지 keep_m 은 남긴다.
+// 갈 수 있는 거리가 min_step_m 보다 짧거나, 라이다가 없거나, Nav2 가 실패하거나, 시간이 넘으면 FAILURE
+class StepTowardHazard : public RosAction
+{
+public:
+  using RosAction::RosAction;
+  static PortsList providedPorts()
+  {
+    return {InputPort<MapPoint>("location", "불 지도 위치 (방향만 씀)"),
+      InputPort<std::string>("action_name", "/navigate_to_pose", ""), InputPort<std::string>("scan_topic", "/scan", ""),
+      InputPort<double>("step_m", 0.6, "한 번에 다가가는 거리"),
+      InputPort<double>("min_step_m", 0.35, "이보다 짧으면 안 감 (Nav2 도착 허용 0.25 m 보다 길게)"),
+      InputPort<double>("keep_m", 0.8, "앞에 있는 것까지 로봇 가운데에서 남길 거리"),
+      InputPort<double>("corridor_m", 0.4, "앞을 보는 폭"),
+      InputPort<double>("timeout_s", 20.0, "")};
+  }
+  NodeStatus onStart() override
+  {
+    if (!nav_) {nav_ = std::make_unique<NavGoal>(*ctx_, need<std::string>(*this, "action_name"));}
+    start_ = ctx_->now();
+    const auto robot = ctx_->robot_pose();
+    if (!robot) {return give_up("로봇 위치 없음");}
+    const auto fire = need<MapPoint>(*this, "location");
+    const double yaw = std::atan2(fire.y - robot->y, fire.x - robot->x);
+    std::string why;
+    const auto points = scan_points(*ctx_, need<std::string>(*this, "scan_topic"), why);
+    if (!points) {return give_up(why);}
+    const double c = std::cos(yaw - robot->yaw), s = std::sin(yaw - robot->yaw), half = need<double>(*this, "corridor_m") / 2;
+    double ahead = 1e9;
+    for (const auto & [x, y] : *points) {
+      const double along = c * x + s * y, side = -s * x + c * y;
+      if (along > 0 && std::abs(side) < half) {ahead = std::min(ahead, along);}
+    }
+    const double step = std::min(need<double>(*this, "step_m"), ahead - need<double>(*this, "keep_m"));
+    if (step < need<double>(*this, "min_step_m")) {return give_up("앞이 가까워 더 못 다가감");}
+    RCLCPP_INFO(ctx_->logger(), "불까지 거리를 못 재 %.2f m 다가감", step);
+    nav_->send({robot->x + step * std::cos(yaw), robot->y + step * std::sin(yaw), yaw});
+    return NodeStatus::RUNNING;
+  }
+  NodeStatus onRunning() override
+  {
+    const auto s = nav_->poll();
+    if (s == CallState::Succeeded) {return NodeStatus::SUCCESS;}
+    if (s == CallState::Failed) {return give_up(nav_->error());}
+    if ((ctx_->now() - start_).seconds() > need<double>(*this, "timeout_s")) {
+      nav_->cancel();
+      return give_up("시간 초과");
+    }
+    return NodeStatus::RUNNING;
+  }
+  void onHalted() override {if (nav_) {nav_->cancel();}}
+
+private:
+  NodeStatus give_up(const std::string & why)
+  {
+    RCLCPP_WARN(ctx_->logger(), "불 쪽으로 못 다가감: %s", why.c_str());
+    return NodeStatus::FAILURE;
+  }
+  std::unique_ptr<NavGoal> nav_;
+  rclcpp::Time start_;
 };
 
 // 불에서 safe_distance_m 떨어진 곳(지금 로봇 쪽)으로 가서 불을 보며 머문다. 멈추게 하는 건 위의 Timeout
@@ -528,6 +761,8 @@ void register_motion_nodes(BT::BehaviorTreeFactory & f, const std::shared_ptr<Ro
   f.registerNodeType<NavigateToWaypoint>("NavigateToWaypoint", ctx);
   f.registerNodeType<LogPatrolIssue>("LogPatrolIssue", ctx);
   f.registerNodeType<StopRobot>("StopRobot", ctx);
+  f.registerNodeType<LookAtHazard>("LookAtHazard", ctx);
+  f.registerNodeType<StepTowardHazard>("StepTowardHazard", ctx);
   f.registerNodeType<MonitorFromSafeDistance>("MonitorFromSafeDistance", ctx);
   f.registerNodeType<SearchSmokeZone>("SearchSmokeZone", ctx);
   f.registerNodeType<ExploreFrontiers>("ExploreFrontiers", ctx);

@@ -41,7 +41,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence name="Boot">
       <Script name="InitBlackboard"
-              code="incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
+              code="hazard_recheck_s:=300.0; monitor_ms:=60000; quick_rechecks:=0; closer_steps:=0; incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
       <!-- 순찰점 파일은 mission 노드 설정 patrol_file (블랙보드 patrol_file) -->
       <LoadPatrolRoute file="{patrol_file}" route="{patrol_route}"/>
       <SubTree ID="CheckDepthAlignment" _autoremap="true"/>
@@ -202,7 +202,7 @@
                          location="{fire_location}" measured="{location_measured}"/>
       </Fallback>
       <Inverter>
-        <IsKnownHazard location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0" recheck_s="300"/>
+        <IsKnownHazard location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0" recheck_s="{hazard_recheck_s}"/>
       </Inverter>
     </Sequence>
   </BehaviorTree>
@@ -213,13 +213,13 @@
   <!-- ================================================================ -->
   <BehaviorTree ID="IncidentManager">
     <Sequence>
-      <Script name="ResetCycleResult" code="failed_mode:='NONE'; fail_reason:=''"/>
+      <Script name="ResetCycleResult" code="failed_mode:='NONE'; fail_reason:=''; launcher_skip:=''; hazard_recheck_s:=300.0"/>
       <Fallback name="SameOrNewIncident">
         <IsSameIncident incident="{incident_id}" location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0"/>
         <Sequence name="NewIncident">
           <CreateIncident incident="{incident_id}" location="{fire_location}"/>
           <Script name="ResetIncidentFlags"
-                  code="fail_history:=''; reported_119:=false; launcher_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
+                  code="quick_rechecks:=0; fail_history:=''; reported_119:=false; launcher_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
         </Sequence>
       </Fallback>
       <MarkIncidentHandled incident="{incident_id}"/>
@@ -260,6 +260,10 @@
   <!-- ================================================================ -->
   <BehaviorTree ID="AdvancedModes">
     <Sequence>
+      <!-- 멈춘 채로 불·연기를 다시 본다: 안 보이면 본 쪽으로 돌고, 그래도 없으면 한 바퀴. 못 봐도 아래 진입 조건이 판단한다 -->
+      <ForceSuccess>
+        <LookAtHazard location="{fire_location}" detections_topic="/perception/detections" cmd_vel_topic="/cmd_vel" scan_topic="/scan"/>
+      </ForceSuccess>
       <SubTree ID="SelectAdvancedMode" _autoremap="true"/>
       <Switch3 variable="{active_mode}" case_1="SMOKE" case_2="LAUNCHER" case_3="FRONTIER">
         <SubTree ID="SmokeMode" _autoremap="true"/>
@@ -286,19 +290,50 @@
       <!-- 우선순위 2: 작은 불 진압 = 탁구공 발사대. 조준 노드(/launcher/approach_aim)가 떠 있어야 한다 -->
       <!-- 못 고르면 어느 조건에서 막혔는지 launcher_skip 에 남겨 fail_reason 뒤에 붙인다 (실물에서 까닭을 바로 보게) -->
       <Sequence name="LauncherEntry">
-        <Script code="launcher_skip:=''"/>
-        <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
-                        objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                        location="{fire_location}" measured="{location_measured}" size="{fire_size}"
-                        _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SEEN'"/>
-        <!-- 폭: 물체 지도의 마스크 넓이 √(m²), 없으면 상자 너비(m). 둘 다 모르면 0 = 작다고 하지 않음 -->
-        <IsSmallFire size="{fire_size}" max_size="0.3" _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SMALL_OR_SIZE_UNKNOWN'"/>
-        <!-- 이번 불 위치를 깊이로 쟀어야 조준점을 믿는다. 부팅 때 한 번 정한 depth_aligned 로 막지 않음 —
-             카메라가 BT 보다 늦게 뜨면 depth_aligned 가 false 로 굳어 발사대 모드를 영영 못 고르던 것 -->
-        <ScriptCondition code="location_measured == true" _onFailure="launcher_skip:='LAUNCHER_LOCATION_NOT_MEASURED'"/>
+        <Script code="launcher_skip:=''; closer_steps:=0"/>
         <ScriptCondition code="launcher_failed == false" _onFailure="launcher_skip:='LAUNCHER_ALREADY_FAILED_THIS_INCIDENT'"/>
         <IsServiceAvailable service="/launcher/approach_aim/start" _onFailure="launcher_skip:='LAUNCHER_AIM_NODE_MISSING'"/>
-        <Script code="active_mode:='LAUNCHER'"/>
+        <!-- 재기 → 거리를 못 재면 불 쪽으로 0.6 m 다가가 다시 보고 재기. 4 번(2.4 m)까지. 더 못 다가가거나 다른 까닭이면 바로 그만 -->
+        <RetryUntilSuccessful name="MeasureOrStepCloser" num_attempts="5">
+          <Fallback>
+            <Sequence>
+              <!-- 선 채로 3 s(0.5 s × 6)까지 잰다 -->
+              <RetryUntilSuccessful name="MeasureFire" num_attempts="6">
+                <Fallback>
+                  <Sequence>
+                    <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
+                                    objects_topic="/perception/objects" use_depth="{depth_aligned}"
+                                    location="{fire_location}" measured="{location_measured}" size="{fire_size}"
+                                    _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SEEN'"/>
+                    <!-- 이번 불 위치를 깊이로 쟀어야 조준점을 믿는다. 부팅 때 한 번 정한 depth_aligned 로 막지 않음 —
+                         카메라가 BT 보다 늦게 뜨면 depth_aligned 가 false 로 굳어 발사대 모드를 영영 못 고르던 것 -->
+                    <ScriptCondition code="location_measured == true" _onFailure="launcher_skip:='LAUNCHER_LOCATION_NOT_MEASURED'"/>
+                    <!-- 폭: 물체 지도의 마스크 넓이 √(m²), 없으면 상자 너비(m). 둘 다 모르면 0 = 작다고 하지 않음 -->
+                    <IsSmallFire size="{fire_size}" max_size="0.3" _onFailure="launcher_skip:='LAUNCHER_FIRE_NOT_SMALL_OR_SIZE_UNKNOWN'"/>
+                  </Sequence>
+                  <Sequence>
+                    <Sleep msec="500"/>
+                    <AlwaysFailure/>
+                  </Sequence>
+                </Fallback>
+              </RetryUntilSuccessful>
+              <Script code="launcher_skip:=''"/>
+            </Sequence>
+            <!-- 다가갔으면 FAILURE(다시 재기), 못 다가갔으면 SUCCESS(그만) — 쟀는지는 아래 launcher_skip 이 가린다 -->
+            <Inverter>
+              <Sequence name="StepCloser">
+                <ScriptCondition code="launcher_skip == 'LAUNCHER_LOCATION_NOT_MEASURED' &amp;&amp; closer_steps &lt; 4"/>
+                <Script code="closer_steps:=closer_steps + 1"/>
+                <StepTowardHazard location="{fire_location}" action_name="/navigate_to_pose" scan_topic="/scan"/>
+                <ForceSuccess>
+                  <LookAtHazard location="{fire_location}" detections_topic="/perception/detections" cmd_vel_topic="/cmd_vel" scan_topic="/scan"/>
+                </ForceSuccess>
+              </Sequence>
+            </Inverter>
+          </Fallback>
+        </RetryUntilSuccessful>
+        <ScriptCondition code="launcher_skip == ''"/>
+        <Script code="launcher_skip:=''; active_mode:='LAUNCHER'"/>
       </Sequence>
       <!-- 우선순위 3: 미지 영역 / 요구조자 탐색. 카메라(person) 만으로도 가능 -->
       <Sequence name="FrontierEntry">
@@ -338,6 +373,10 @@
                 <Script code="launcher_loaded:=true"/>
               </Sequence>
             </Fallback>
+            <!-- 조준 노드는 선 채로 방금 본 불이 있어야 시작을 받는다 -->
+            <ForceSuccess>
+              <LookAtHazard location="{fire_location}" detections_topic="/perception/detections" cmd_vel_topic="/cmd_vel" scan_topic="/scan"/>
+            </ForceSuccess>
             <ApproachAimAndShoot aim_node="/launcher/approach_aim" timeout_s="180" ball_loaded="{launcher_loaded}"
                                  result="{aim_result}" reason="{aim_reason}"
                                  _onFailure="fail_reason:='AIM_' .. aim_result"/>
@@ -440,6 +479,15 @@
     <ForceSuccess>
       <Sequence>
         <Script code="active_mode:='BASIC'"/>
+        <!-- 못 보거나 거리를 못 재서 발사대를 못 골랐으면 300 s 대신 20 s 뒤 다시 대응한다. 이어서 세 번까지 — 그 뒤엔 300 s -->
+        <ForceSuccess>
+          <Sequence name="QuickRecheck">
+            <ScriptCondition code="launcher_skip == 'LAUNCHER_FIRE_NOT_SEEN' || launcher_skip == 'LAUNCHER_LOCATION_NOT_MEASURED'"/>
+            <Script code="quick_rechecks:=quick_rechecks + 1; hazard_recheck_s:=(quick_rechecks &lt; 4) ? 20.0 : 300.0; quick_rechecks:=(quick_rechecks &lt; 4) ? quick_rechecks : 0"/>
+          </Sequence>
+        </ForceSuccess>
+        <!-- 곧 다시 대응할 불이면 감시도 그만큼만 -->
+        <Script code="monitor_ms:=(hazard_recheck_s &lt; 60) ? 20000 : 60000"/>
         <ForceSuccess>
           <RetryUntilSuccessful num_attempts="3">
             <NotifyAdmin event="FALLBACK_TO_BASIC" incident="{incident_id}" location="{fire_location}"
@@ -451,7 +499,7 @@
                               image_topic="/perception/detection_image"/>
         </ForceSuccess>
         <ForceSuccess>
-          <Timeout msec="60000">
+          <Timeout msec="{monitor_ms}">
             <MonitorFromSafeDistance location="{fire_location}" safe_distance_m="2.0"
                                      action_name="/navigate_to_pose" detections_topic="/perception/detections"/>
           </Timeout>
@@ -584,6 +632,29 @@
     </Action>
     <Action ID="MarkIncidentHandled">
       <input_port name="incident" type="int"/>
+    </Action>
+    <Action ID="LookAtHazard">
+      <input_port name="clear_radius_m" type="double" default="0.240000">로봇 가운데에서 이 안에 라이다 점이 있으면 안 돎 (차체 모서리 0.19 m)</input_port>
+      <input_port name="timeout_s" type="double" default="30.000000">전체</input_port>
+      <input_port name="yaw_rate" type="double" default="0.500000">rad/s</input_port>
+      <input_port name="settle_s" type="double" default="1.000000">멈춘 뒤 본 것만 치게 기다리는 시간</input_port>
+      <input_port name="cmd_vel_topic" type="std::string" default="/cmd_vel">제자리 회전</input_port>
+      <input_port name="look_s" type="double" default="2.000000">한 자리에서 보는 최대 시간</input_port>
+      <input_port name="scan_topic" type="std::string" default="/scan">돌기 전·도는 동안 둘레 확인</input_port>
+      <input_port name="min_score" type="double" default="0.500000"/>
+      <input_port name="detections_topic" type="std::string" default="/perception/detections"/>
+      <input_port name="min_hits" type="int" default="5">settle_s 동안 이 장 수 넘게</input_port>
+      <input_port name="location" type="limo_fire_bt::MapPoint">불·연기 지도 위치 (대략이어도 됨)</input_port>
+    </Action>
+    <Action ID="StepTowardHazard">
+      <input_port name="timeout_s" type="double" default="20.000000"/>
+      <input_port name="corridor_m" type="double" default="0.400000">앞을 보는 폭</input_port>
+      <input_port name="keep_m" type="double" default="0.800000">앞에 있는 것까지 로봇 가운데에서 남길 거리</input_port>
+      <input_port name="min_step_m" type="double" default="0.350000">이보다 짧으면 안 감 (Nav2 도착 허용 0.25 m 보다 길게)</input_port>
+      <input_port name="step_m" type="double" default="0.600000">한 번에 다가가는 거리</input_port>
+      <input_port name="scan_topic" type="std::string" default="/scan"/>
+      <input_port name="action_name" type="std::string" default="/navigate_to_pose"/>
+      <input_port name="location" type="limo_fire_bt::MapPoint">불 지도 위치 (방향만 씀)</input_port>
     </Action>
     <Action ID="MonitorFromSafeDistance">
       <input_port name="min_score" type="double" default="0.500000"/>
