@@ -55,17 +55,16 @@ constexpr uint8_t kServoHoldPin[kNumServoHold] = {4, 5};
 #endif
 constexpr int kLeverPin = 4;
 // 레버 서보 각(도, 500~2500 us = 0~180°). 쉼 = 레버가 핀 앞에서 비킨 자리, 장전 = 핀이 걸쇠 뒤로, 발사 = 손가락이 걸쇠 꼬리를 누르는 자리.
-// 2026-12-10 사용자 지정(발사대 모델·MG996R 로 바꾼 뒤 뷰어로 찾음): 쉼 100° · 장전 170° · 발사 70°. 장전·발사 뒤 쉼 각에서 서보 힘을 푼다(launcher.h).
-//   장전 순서(사용자 방법): 170° → 0.5 s 머묾 → 80° 를 한 번에 → 3 s 뒤 100° 를 한 번에(레버가 80° 로 가는 도중에 바꿈) = 쉼 → 힘 빼기.
-//   100° 를 바로 보내면 레버가 안 돌아오고, 80° 까지 가면 발사됨 — 각은 실물에서 찾은 명령 값이다.
-// 이전 값: 2026-11-26 쉼 95° · 장전 27° · 발사 93°, 그 앞 쉼 55° · 장전 30° · 발사 93°. 그 앞 값: 2026-11-25 장전 125° · 발사 25°, 2026-11-16 쉼 100° · 장전 30° · 발사 125°. 설계값 장전 +67° · 발사 −24° (hardware/modeling/탁구공발사대/v5/설계_v5.md)
-constexpr float kLeverRest = 100.0f, kLeverCock = 170.0f, kLeverFire = 70.0f, kLeverTravelDeg = 180.0f;
-constexpr float kLeverCockDrive = 80.0f;  // 장전 뒤 쉼으로 오기 전에 한 번에 주는 각
+// 2026-12-16 사용자 지정: 쉼 95° → 85° (95° 는 발사 자리를 지나쳐 쉬는 동안 걸쇠를 계속 누름).
+// 2026-12-16 사용자 지정(실물 레버를 돌려 잼): 쉼 95° · 장전 50° · 발사 90°. 그 앞 2026-11-26: 장전 27° · 발사 93°.
+// 2026-11-26 사용자 지정: 쉼 95° · 장전 27°(쉼에서 −68°) · 발사 93°(쉼에서 −2°). 이전 값: 쉼 55° · 장전 30° · 발사 93°.
+// 그 앞 값: 2026-11-25 장전 125° · 발사 25°, 2026-11-16 쉼 100° · 장전 30° · 발사 125°. 설계값 장전 +67° · 발사 −24° (hardware/modeling/탁구공발사대/v5/설계_v5.md)
+constexpr float kLeverRest = 85.0f, kLeverCock = 50.0f, kLeverFire = 90.0f, kLeverTravelDeg = 180.0f;
 // 속도: 장전 쪽은 서보 최대에 가깝게, 복귀는 200°/s 이하(빠르면 공이 차여 굴러 나감 — 설계_v5.md 시뮬)
 constexpr float kLeverCockDegPerS = 300.0f, kLeverReturnDegPerS = 150.0f, kLeverManualDegPerS = 60.0f;
-// 장전 뒤 80° 를 보내고 100° 로 바꿀 때까지 3 s (2026-12-10 사용자) · 쉼 뒤 공이 자리 잡는 0.3 s · 발사 끝에서 0.2 s
-// 장전 끝(170°)에서 0.5 s 머묾: 80° 를 한 번에 보내면 서보가 170° 에 닿기 전에 돌아섬(2026-12-10 실물 — 장전 안 됨)
-constexpr uint32_t kCockHoldMs = 500, kCockDriveMs = 3000, kCockSettleMs = 300, kFireHoldMs = 200;
+// 장전 끝에서 버팀 1.0 s(설계_v5.md) · 복귀 뒤 공이 자리 잡는 0.3 s · 발사 끝에서 0.2 s
+constexpr uint32_t kCockHoldMs = 1000, kCockSettleMs = 300, kFireHoldMs = 200;
+constexpr uint32_t kReleaseMs = 300;   // 쉼 각을 보낸 뒤 서보가 다 갈 때까지 기다렸다 힘을 풂 (잠정)
 
 // 대피 안내 스피커 (include/speaker.h, src/speaker_i2s.cpp): I2S 앰프 MAX98357A + 3 W 8 Ω 스피커 (docs/wiring.md "스피커").
 // 안내 소리는 include/evacuation_clip.h (16 kHz 16 비트 모노, tools/clip_header 로 만듦)를 끝까지 틀고 kSpeakerGapMs 쉰 뒤 다시 — 끌 때까지.

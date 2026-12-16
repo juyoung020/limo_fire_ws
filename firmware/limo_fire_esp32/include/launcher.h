@@ -7,6 +7,7 @@
 // 응답 (ESP32 → 호스트, 센서 줄과 같은 $ 틀 + 체크섬 — protocol.h. 여기서는 몸통만 만든다)
 //   LA,boot  LA,on  LA,off  LA,cocked  LA,fired  LA,home  LA,lever,<각>  LA,state,<각>,<on|off>,<busy 0|1>
 //   LA,blocked,off (꺼진 채 움직임 명령)  LA,error,busy (쌓을 자리 넘침)  LA,error,bad (모르는 명령·범위 밖)
+//   c·f·s·h 는 끝나면 쉼 자리에서 힘을 푼다(꺼짐) — 다시 움직이려면 e 부터.
 //   s 는 LA,cocked 다음 LA,fired. 움직이는 명령은 끝났을 때 응답한다(움직임 자체는 재지 않음).
 // 움직이는 동안 들어온 명령은 4 개까지 쌓았다가 차례로 실행한다.
 // 하드웨어는 Hw 로만 만진다 — 호스트 시험(test/test_launcher.cpp)이 가짜 Hw 로 같은 코드를 돌린다.
@@ -70,7 +71,7 @@ class Launcher {
       }
       Step& s = steps_[head_];
       if (s.kind == Step::kSay) { hw_.say(s.text); pop(); continue; }
-      if (s.kind == Step::kRelease) { if (on_) hw_.detach_low(kLeverPin); on_ = false; pop(); continue; }
+      if (s.kind == Step::kRelease) { hw_.detach_low(kLeverPin); on_ = false; pop(); continue; }
       if (s.kind == Step::kWait) {
         if (!s.started) { s.started = true; s.t0 = now; }
         if (static_cast<int32_t>(now - s.t0) < static_cast<int32_t>(s.ms)) return;
@@ -90,7 +91,7 @@ class Launcher {
   }
 
  private:
-  static constexpr int kLineMax = 16, kQueueMax = 4, kStepsMax = 16;
+  static constexpr int kLineMax = 16, kQueueMax = 4, kStepsMax = 12;
   struct Step {
     enum Kind : uint8_t { kMove, kWait, kSay, kRelease } kind;
     float target, deg_per_s;
@@ -120,7 +121,7 @@ class Launcher {
   }
 
   void push(Step s) {
-    if (head_ + n_ >= kStepsMax) return;   // 명령 하나가 넣는 걸음은 12 개 이하(s) — 넘칠 일 없음(시험이 확인)
+    if (head_ + n_ >= kStepsMax) return;   // 명령 하나가 넣는 걸음은 11 개 이하(s) — 넘칠 일 없음(시험이 확인)
     s.started = false;
     steps_[head_ + n_++] = s;
   }
@@ -130,19 +131,18 @@ class Launcher {
   }
   void move(float target, float deg_per_s) { push({Step::kMove, target, deg_per_s, 0, nullptr, false, 0}); }
   void wait(uint32_t ms) { push({Step::kWait, 0, 0, ms, nullptr, false, 0}); }
-  void say(const char* t) { push({Step::kSay, 0, 0, 0, t, false, 0}); }
-  void jump(float target) { move(target, 1e6f); }   // 나눠 걷지 않고 한 번에(한 걸음)
+  // 쉼 = 힘 풂: 계속 버티면 서보가 뜨거워져 토크가 떨어짐 (2026-12-16 사용자). 다음 동작은 다리가 e 부터 보냄
   void release() { push({Step::kRelease, 0, 0, 0, nullptr, false, 0}); }
+  void say(const char* t) { push({Step::kSay, 0, 0, 0, t, false, 0}); }
 
-  // 장전: 장전 각까지 빠르게 → 80° 를 한 번에 → 기다림 → 쉼 자리를 한 번에 → 공 자리 잡기
-  // (2026-12-10 사용자 방법: 170° → 80° 한 번에 → 3 s 뒤 100° 한 번에 = 쉼 — config.h)
-  void cock_steps() {
+  // 장전: 장전 각까지 빠르게 → 끝에서 버팀(걸쇠가 내려앉을 시간) → 쉼 자리로 천천히 → 공 자리 잡기
+  // last: 뒤에 발사가 이어지지 않음 → 쉼에서 힘을 풂
+  void cock_steps(bool last) {
     move(kLeverCock, kLeverCockDegPerS);
     wait(kCockHoldMs);
-    jump(kLeverCockDrive);
-    wait(kCockDriveMs);
-    jump(kLeverRest);
+    move(kLeverRest, kLeverReturnDegPerS);
     wait(kCockSettleMs);
+    if (last) release();
     say("LA,cocked");
   }
   // 발사: 손가락이 걸쇠 꼬리를 눌러 풀고 쉼 자리로
@@ -150,6 +150,8 @@ class Launcher {
     move(kLeverFire, kLeverCockDegPerS);
     wait(kFireHoldMs);
     move(kLeverRest, kLeverReturnDegPerS);
+    wait(kReleaseMs);
+    release();
     say("LA,fired");
   }
 
@@ -173,11 +175,9 @@ class Launcher {
       case 'c': case 'f': case 's': case 'h':
         if (cmd[1]) { hw_.say("LA,error,bad"); break; }
         if (!on_) { hw_.say("LA,blocked,off"); break; }
-        if (cmd[0] == 'c' || cmd[0] == 's') cock_steps();
+        if (cmd[0] == 'c' || cmd[0] == 's') cock_steps(cmd[0] == 'c');
         if (cmd[0] == 'f' || cmd[0] == 's') fire_steps();
-        // 쉼 = 쉼 각으로 돌아온 뒤 서보 힘 풀기(2026-12-10 사용자 결정). 다음 동작은 다리가 e 로 다시 켬(마지막 각 = 쉼 각)
-        if (cmd[0] != 'h') release();
-        if (cmd[0] == 'h') { move(kLeverRest, kLeverReturnDegPerS); say("LA,home"); }
+        if (cmd[0] == 'h') { move(kLeverRest, kLeverReturnDegPerS); wait(kReleaseMs); release(); say("LA,home"); }
         break;
       case 'l':
         if (!number(cmd + 1, v) || v < 0 || v > kLeverTravelDeg) { hw_.say("LA,error,bad"); break; }
