@@ -4,6 +4,7 @@ smoke_search:
     auto_start: true          # true 면 연기 모드를 켤 때마다 스스로 시작 (한 바퀴 → 허프 자세 → 수색). false 면 smoke_search/set true 로 예약했을 때만 (임무 BT 가 예약) —
                               #   2026-12-16 사용자 결정: 기본 true — 시연 때 화면 연기 모드 단추만으로 한 바퀴 → 시작 자세 → 수색까지 (12-14 의 false 는 단추로 안 움직여 착오)
     explore: true             # false 면 자세만 찾고 안 움직임
+    pose_always: true         # 예약 없이 연기 모드만 켜도(화면 단추) 한 바퀴 초음파로 시작 자세를 잡음 (hough.start_pose). 움직이지는 않음. false 면 예약했을 때만
     clearance: 0.28           # m, 설 자리 · 길이 벽에서 떨어질 거리 (로봇 외접 반경 0.194 m)
     spacing: 1.0              # m, 경유지 간격 (길 거리). PC 계산(12-14 미로 지도 2 장, 0.3 m/s · 3 s 정지): 1.0 m = 약 20 곳 · 20 m · 2 분 30 초, 0.5 m = 약 80 곳 · 48 m · 8 분
     radar:                    # HLK-LD2450. 사람은 레이더로 찾고, 안 들어오면 열화상으로. 멈춰 있을 때만 셈. 가만히 있는 사람은 약함 (docs/hardware.md)
@@ -22,12 +23,16 @@ smoke_search:
     thermal_mirror: false     # 영상 좌우가 뒤집혀 있으면 true
     fire_c: 40.0              # °C, 이 이상이면 불 (핫팩 시연 실측 39~43 °C · 사람 얼굴 37.5 °C 사이)
     person_c: 27.0            # °C, 사람 후보 최저
-    person_over: 4.0          # °C, 사람 후보는 바탕(화면에서 시원한 쪽 20 % 값)보다 이만큼 높아야 함
+    person_over: 3.0          # °C, 사람 후보는 바탕(화면에서 시원한 쪽 20 % 값)보다 이만큼 높아야 함
     blob_px: 4                # 사람 후보 최소 화소
-    body_px: 150              # 바탕보다 person_over 높은 덩어리(옷 입은 몸까지)가 이 화소 이상이어야 사람 — 가까운 사람만 세려고. 열화상은 거리를 못 재서 크기로 대신함.
+    body_px: 100              # 바탕보다 person_over 높은 덩어리(옷 입은 몸까지)가 이 화소 이상이어야 사람 — 가까운 사람만 세려고. 열화상은 거리를 못 재서 크기로 대신함.
                               #   2026-12-15 실측(32×24): 약 2 m 72 ~ 99 · 1.4 m 107(한 장) · 1.2 m 204(한 장) → 잠정. 0 이면 안 거름
     confirm_frames: 4         # 같은 자리에서 이만큼 보이면 찾은 것
-    dwell: 3.0                # s, 경유지마다 멈춰 보는 시간
+    dwell: 3.0                # s, 한 방향을 멈춰 보는 시간
+    stop_on_fire: false       # true: 열화상으로 불(fire_c 이상)을 찾으면 그 자리에서 수색을 끝냄 (방송은 그대로). 임무 BT 는 불을 안 뒤 사람을 찾으러 들어가므로 기본 false
+    look:                     # 한 경유지에서 여러 방향 보기: 돌면 새로 보일 바닥이 있을 때만 제자리에서 돌아 또 봄
+      max: 5                  # 한 경유지에서 보는 방향 수 상한. 1 이면 한 방향만 (예전)
+      min_area: 0.15          # m², 새로 보일 바닥이 이보다 작으면 안 돎. PC 계산(12-15 지도 2 장): 열화상 본 바닥 45 ~ 61 % → 85 ~ 95 % · 40 ~ 45 s 더, 레이더 89 ~ 100 % → 99 ~ 100 % · 15 s 더
     announce:                 # 불을 찾으면(fire_c 이상) 대피 안내 방송 (esp32_bridge 스피커). 사람을 찾은 것으로는 안 함 (2026-12-16 사용자 결정). 스피커가 없으면 경고만 하고 수색을 이어 감
       enabled: true
       service: /speaker/evacuation   # std_srvs/SetBool — esp32_bridge.yaml speaker.service 와 같게
@@ -41,6 +46,8 @@ smoke_search:
       use_prior: false        # false: 첫 위치를 초음파와 지도만으로 잡음 (켜기 직전 라이다 위치를 안 봄). true: 직전 위치에서 max_shift · max_turn_deg 안일 때만 씀
       min_ratio: 1.3          # use_prior false: 다른 자리의 빔 비용이 1 등의 이 배보다 작으면 애매함 — 출발 안 함 (녹화 9 개에서 다른 자리가 있던 둘은 2.1 · 2.6)
       max_cost: 0.010         # m², use_prior false: 빔 비용이 이보다 크면 지도와 안 맞음 — 출발 안 함 (녹화 9 개는 0.003 ~ 0.005, 잠정)
+      start_pose: basic_xy_hough_yaw   # use_prior false 일 때 시작 자세: 위치는 smoke_mode 기본 한 바퀴, 방향은 허프+빔 (2026-12-16 사용자 결정, 초음파 4° 와 같이) ·
+                              #   hough = 허프+빔 그대로 · basic = 기본 한 바퀴 그대로. 기본이 못 고쳤으면 허프+빔. 실물 비교: docs/benchmarks/smoke-start-pose-20261215
       max_shift: 0.15         # m, use_prior true: 허프 자세가 켜기 직전 자세에서 이보다 멀면 안 씀
       max_turn_deg: 8.0
       echo_max: 1.8           # m, 1.9 m 쯤부터 바닥 반사

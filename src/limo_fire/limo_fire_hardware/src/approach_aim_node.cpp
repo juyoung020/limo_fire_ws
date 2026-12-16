@@ -7,6 +7,7 @@
 // 장착 위치·방향은 TF base_link → launcher_pivot (URDF limo_fire_description launcher_v5.xacro) 에서 읽는다.
 // 상태: ~/state (짧은 영문, TRANSIENT_LOCAL) · ~/status (한글 한 줄). 서비스: ~/start · ~/cancel (std_srvs/Trigger).
 // 예전 Python approach_aim.py 를 옮겼다. 안전 규칙(신선도·정지 확인·표적 이동 한계·취소 시 정지 확인)은 그대로, 상하각·탄도·각도 피드백은 뺐다.
+#include <algorithm>
 #include <signal.h>
 
 #include <atomic>
@@ -148,6 +149,9 @@ class ApproachAim : public rclcpp::Node {
     trim_timeout_ = p<double>("distance_trim_timeout_s", 8.0);
     trim_attempts_ = static_cast<int>(p<int64_t>("distance_trim_attempts", 2));
     trim_min_cos_ = std::cos(rad(p<double>("distance_trim_max_heading_deg", 20.0)));
+    direct_align_ = p<bool>("direct_align_enabled", true);
+    near_unknown_ = p<bool>("near_allow_unknown", true);
+    clearance_ = p<bool>("clearance_check_enabled", true);   // false: costmap 여유 검사를 모두 건너뜀 (Nav2 자체 충돌 검사만 남음)
     auto_fire_ = p<bool>("auto_fire_enabled", false);
     shot_timeout_ = p<double>("shot_timeout_s", 12.0);
     planner_id_ = p<std::string>("planner_id", "GridBased");
@@ -428,7 +432,7 @@ class ApproachAim : public rclcpp::Node {
     try {
       if (!latest_fire_ || !stamp_fresh(latest_fire_->header.stamp, target_fresh_))
         throw AimError("지도 좌표가 있는 최근 불 관측이 필요");
-      if (!grid_fresh()) throw AimError("최근 global costmap 이 필요");
+      if (clearance_ && !grid_fresh()) throw AimError("최근 global costmap 이 필요");
       const Pose now_pose = pose();
       read_mount();
       if (!stopped()) throw AimError("시작 전 정지한 최근 오도메트리가 필요");
@@ -466,10 +470,17 @@ class ApproachAim : public rclcpp::Node {
       cand_idx_ = 0;
       next_ = 0;
       trims_ = 0;
+      realigns_ = 0;
       after_alignment_ = false;
       active_ = true;
       ++epoch_;
-      next_candidate();
+      if (direct_align_ready(now_pose)) {
+        stop_since_.reset();
+        publish_candidates();
+        set_state("wait_stop", "이미 표적 앞 " + num(pivot_distance(initial_, now_pose, mount_)) + " m — Nav2 없이 제자리 정렬·직진/후진으로 맞춤");
+      } else {
+        next_candidate();
+      }
       r.success = true;
       r.message = "받음 — ~/state·~/status 를 볼 것";
     } catch (const std::exception& e) {
@@ -537,15 +548,23 @@ class ApproachAim : public rclcpp::Node {
     ps.pose.orientation.w = std::cos(yaw / 2);
     return ps;
   }
-  bool clear(const Candidate& c) { return grid_fresh() && candidate_clear(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_); }
+  bool clear(const Candidate& c) { return !clearance_ || (grid_fresh() && candidate_clear(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_)); }
+
+  // 지금 서 있는 자리·짧은 직진(후진) 길: 라이다가 뒤를 못 봐 막 켠 지도에서는 로봇 뒤가 모르는 칸이다(2026-12-14 실물). 모르는 칸은 봐주고
+  // (표적은 카메라가 지금 보고 있어 시선도) 장애물 칸은 그대로 막는다. Nav2 로 갈 후보 자리는 위 clear 로 엄하게
+  bool clear_near(const Candidate& c) {
+    if (!clearance_) return true;
+    return grid_fresh() && candidate_clear(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_, near_unknown_);
+  }
 
   ClearCheck check(const Candidate& c) {
+    if (!clearance_) return {};
     if (!grid_fresh()) return {Block::kBadGrid, -1, c.base_x, c.base_y};
     return candidate_check(grid_view(), c, xyz(*target_), radius_, blocked_cost_, sight_margin_, sight_blocked_cost_);
   }
 
   void next_candidate() {
-    if (!grid_fresh()) return fail("global costmap 이 오래됨");
+    if (clearance_ && !grid_fresh()) return fail("global costmap 이 오래됨");
     while (next_ < candidates_.size()) {
       const size_t idx = next_;
       const Candidate c = candidates_[next_++];
@@ -662,6 +681,20 @@ class ApproachAim : public rclcpp::Node {
     return heading_error(t, out, mount_, aim_yaw_);
   }
 
+  // 시작할 때 이미 정지 거리 ± 거리 맞춤 한계 안이고 거의 앞을 보면 Nav2 로 가지 않는다: Nav2(RPP 제자리 회전)는 후진을 못 해, 가까울 때
+  // 뒤쪽 자리로 가려면 돌아서 표적을 놓친다. 맞춤 길에 장애물이 있거나 정면부터 보기를 켰으면 예전대로 후보 자리
+  bool direct_align_ready(const Pose& b) {
+    if (!motion_ || !direct_align_ || !trim_enabled_ || yaw_mode_ != "yaw_rate" || prefer_front_) return false;
+    const Vec3 t = xyz(*target_);
+    const double s = pivot_distance(t, b, mount_) - distance_;
+    if (std::fabs(s) > trim_max_ || std::fabs(heading_error(t, b, mount_, aim_yaw_)) > yaw_max_err_) return false;
+    Pose a = b;
+    a.yaw = body_yaw_for_target(t, b, mount_, aim_yaw_);
+    for (double f : {0.0, 0.5, 1.0})
+      if (!clear_near(candidate_at(moved_straight(a, s * f), mount_, distance_))) return false;
+    return true;
+  }
+
   // 거리 맞춤: Nav2 도착 허용(xy_goal_tolerance)이 거리 허용보다 넓어 멈춘 자리가 멀거나 가깝다.
   // 좌우 정렬 뒤 발사대가 차체 앞을 향하므로 /cmd_vel linear.x 직진·후진만으로 회전축–표적 거리를 맞춘다(회전 없음)
   void start_trim(const Pose& ps, double d) {
@@ -671,7 +704,7 @@ class ApproachAim : public rclcpp::Node {
     if (fwd < trim_min_cos_) throw AimError("발사대가 차체 앞쪽을 향하지 않아 직진으로 거리를 맞출 수 없음");
     const double s = (d - distance_) / fwd;   // + 앞으로
     for (double f : {0.5, 1.0})
-      if (!clear(candidate_at(moved_straight(ps, s * f), mount_, distance_)))
+      if (!clear_near(candidate_at(moved_straight(ps, s * f), mount_, distance_)))
         throw AimError("거리 맞춤 길(" + num(s, 2) + " m) 의 costmap 여유가 없음");
     ++trims_;
     cmd_owned_ = true;
@@ -856,7 +889,7 @@ class ApproachAim : public rclcpp::Node {
               if (!stopped() || goals_outstanding()) throw AimError("제자리 회전 전에 Nav2 가 끝나고 정지해 있어야 함");
               if (!yaw_drive_ready()) throw AimError("제자리 회전 전에 LIMO 주행 모드가 바뀜");
               if (std::fabs(err) > yaw_max_err_) throw AimError("처음 좌우 오차가 제자리 회전 한계를 넘음");
-              if (!clear(candidate_at(ps, mount_, distance_))) throw AimError("제자리 회전 전에 costmap 여유가 바뀜");
+              if (!clear_near(candidate_at(ps, mount_, distance_))) throw AimError("제자리 회전 전에 costmap 여유가 바뀜");
               cmd_owned_ = true;
               yaw_start_err_ = err;
               set_state("yaw_aligning", "좌우 오차 " + num(deg(err), 1) + "°");
@@ -870,6 +903,9 @@ class ApproachAim : public rclcpp::Node {
             } else {
               start_trim(ps, d);
             }
+          } else if (std::fabs(err) > yaw_tol_ && yaw_mode_ == "yaw_rate" && realigns_ < 3) {
+            ++realigns_;   // 멈춘 뒤 다시 재니 허용 밖: 실패로 끝내지 않고 다시 정렬 (세 번까지)
+            after_alignment_ = false;
           } else if (std::fabs(err) > yaw_tol_) {
             fail("정렬 뒤 좌우 오차 " + num(deg(err), 1) + "° 가 허용 밖" +
                  (yaw_mode_ == "nav2" ? " (nav2 정렬은 Nav2 yaw_goal_tolerance 안에서 멈춤 — 차동·메카넘이면 yaw_rate)" : ""));
@@ -886,7 +922,7 @@ class ApproachAim : public rclcpp::Node {
         Pose ps;
         double d = 0;
         const double err = measure(ps, d, coarse_limit());
-        if (!clear(candidate_at(ps, mount_, distance_))) throw AimError("제자리 정렬 중 costmap 여유가 바뀜");
+        if (!clear_near(candidate_at(ps, mount_, distance_))) throw AimError("제자리 정렬 중 costmap 여유가 바뀜");
         if (std::fabs(err) > yaw_max_err_) throw AimError("좌우 오차가 정렬 한계를 넘음");
         // 가운데(yaw_rate_stop_deg)까지 돈다 — 허용(yaw_tolerance_deg) 안에 들자마자 서면 늘 돌아온 쪽 가장자리에 섰다
         // (2026-11-23 실물 −1.35° 에서 쏴 왼쪽으로 빗나감). 허용 안에서 반대쪽으로 넘어가면 되돌지 않고 거기서 선다(왔다 갔다 방지)
@@ -906,6 +942,8 @@ class ApproachAim : public rclcpp::Node {
         measure(ps, d, trim_max_);
         if (forward_alignment(xyz(*target_), ps, mount_) < trim_min_cos_)
           throw AimError("거리 맞춤 중 발사대가 차체 앞쪽에서 벗어남");
+        if (!clear_near(candidate_at(moved_straight(ps, std::clamp(d - distance_, -0.10, 0.10)), mount_, distance_)))
+          throw AimError("거리 맞춤 중 가는 쪽에 장애물");
         const double v = distance_trim_speed(d - distance_, trim_deadband_, trim_gain_, trim_min_v_, trim_max_v_);
         publish_cmd(v, 0.0);
         if (v == 0.0) {
@@ -927,7 +965,7 @@ class ApproachAim : public rclcpp::Node {
 
   void aimed(const Pose& ps, double err) {
     if (!stopped()) throw AimError("조준 확인 전에 로봇이 움직임");
-    if (!clear(candidate_at(ps, mount_, distance_))) throw AimError("조준 자리 costmap 여유를 확인하지 못함");
+    if (!clear_near(candidate_at(ps, mount_, distance_))) throw AimError("조준 자리 costmap 여유를 확인하지 못함");
     if (!auto_fire_)
       return finish("aim_ready", "좌우 오차 " + num(deg(err), 1) + "° · 발사대 각 " + num(launcher_pitch_deg_, 1) +
                                      "° 고정 · 발사는 하지 않음");
@@ -948,6 +986,8 @@ class ApproachAim : public rclcpp::Node {
   }
 
   // 설정
+  int realigns_ = 0;
+  bool direct_align_ = true, near_unknown_ = true, clearance_ = true;
   bool motion_, mount_calibrated_, yaw_drive_verified_, auto_fire_;
   std::string map_frame_, base_frame_, launcher_frame_, yaw_mode_, planner_id_;
   double max_launcher_tilt_, launcher_pitch_deg_, distance_, distance_tol_, radius_, sight_margin_, target_fresh_,

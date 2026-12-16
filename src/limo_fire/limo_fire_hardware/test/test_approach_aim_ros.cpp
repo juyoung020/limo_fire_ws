@@ -107,6 +107,9 @@ class FakeRobot : public rclcpp::Node {
   int control_mode = 1;           // /limo_status control_mode (1 = 리모컨 오토)
   double status_period_s = 0.0;   // /limo_status 간격 (0 이면 센서와 같이 20 Hz, 실물 LIMO 는 0.5 s)
   double nav_short_m = 0.0;   // 첫 Nav2 목표에서 목표 방향 뒤로 이만큼 덜 가서 섬 (도착 허용 가장자리 흉내)
+  double start_x = 0.0;           // 시작 자리 (표적은 x = 2)
+  bool unknown_behind = false;    // x < start_x - 0.1 은 모르는 칸 (막 켠 지도)
+  bool wall_behind = false;       // 로봇 뒤 0.35 m 에 벽
   bool fake_launcher = false;
   std::atomic<int> nav_goals{0}, nav_cancels{0}, launch_goals{0}, nonzero_yaw{0}, nonzero_linear{0};
 
@@ -157,6 +160,17 @@ class FakeRobot : public rclcpp::Node {
         rcl_action_server_get_default_options(), group_);
     sensor_timer_ = create_wall_timer(50ms, [this] { publish_sensors(); }, group_);
     grid_timer_ = create_wall_timer(200ms, [this] { publish_grid(); }, group_);
+  }
+
+  void place(double x, bool unknown, bool wall) {
+    std::lock_guard<std::mutex> l(mu_);
+    x_ = start_x = x;
+    unknown_behind = unknown;
+    wall_behind = wall;
+  }
+  double x() {
+    std::lock_guard<std::mutex> l(mu_);
+    return x_;
   }
 
   double yaw_deg() {
@@ -225,6 +239,12 @@ class FakeRobot : public rclcpp::Node {
     g.info.origin.position.x = g.info.origin.position.y = -5.0;
     g.info.origin.orientation.w = 1.0;
     g.data.assign(40000, 0);
+    for (int j = 0; j < 200; ++j)
+      for (int i = 0; i < 200; ++i) {
+        const double gx = -5.0 + (i + 0.5) * 0.05;
+        if (unknown_behind && gx < start_x - 0.1) g.data[j * 200 + i] = -1;
+        if (wall_behind && std::fabs(gx - (start_x - 0.35)) < 0.03) g.data[j * 200 + i] = 100;
+      }
     grid_pub_->publish(g);
   }
   void publish_sensors() {
@@ -299,7 +319,8 @@ class AimRos : public ::testing::Test {
  protected:
   // 시험마다 바꾸는 것
   std::vector<std::string> aim_params;
-  bool fake_launcher = false, delay_navigation = false;
+  bool fake_launcher = false, delay_navigation = false, unknown_behind = false, wall_behind = false;
+  double start_x = 0.0;
   double nav_yaw_bias_deg = 0.0, nav_short_m = 0.0, status_period_s = 0.0;
   int control_mode = 1;
 
@@ -312,6 +333,7 @@ class AimRos : public ::testing::Test {
     rclcpp::init(0, nullptr);
     robot_ = std::make_shared<FakeRobot>();
     robot_->delay_navigation = delay_navigation;
+    robot_->place(start_x, unknown_behind, wall_behind);
     robot_->nav_yaw_bias_deg = nav_yaw_bias_deg;
     robot_->nav_short_m = nav_short_m;
     robot_->status_period_s = status_period_s;
@@ -411,6 +433,45 @@ class AimRos : public ::testing::Test {
 };
 
 }  // namespace
+
+// 정지 거리보다 가깝고(0.95 m) 뒤가 모르는 칸(막 켠 지도)이어도 Nav2 없이 후진해 맞춘다 (2026-12-14 실물: "후보 자리가 없음 — 모르는 칸")
+TEST_F(AimRos, TooCloseReversesWithoutNav2) {
+  aim_params = {"motion_enabled:=true"};
+  start_x = 1.05;
+  unknown_behind = true;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_EQ(robot_->nav_goals.load(), 0);
+  EXPECT_TRUE(seen("distance_trim"));
+  EXPECT_NEAR(robot_->x(), 0.8, 0.05);
+}
+
+// 뒤에 벽(장애물 칸)이 있으면 후진하지 않는다
+TEST_F(AimRos, WallBehindIsNotReversedInto) {
+  aim_params = {"motion_enabled:=true", "clearance_check_enabled:=true"};
+  start_x = 1.05;
+  wall_behind = true;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  wait_state("failed", 25s);
+  EXPECT_FALSE(seen("distance_trim")) << slurp(dir_ + "/aim.log");
+  EXPECT_GT(robot_->x(), 0.0);
+}
+
+// 조금 멀면(1.45 m) Nav2 없이 직진으로 맞춘다
+TEST_F(AimRos, SlightlyFarDrivesStraightWithoutNav2) {
+  aim_params = {"motion_enabled:=true"};
+  start_x = 0.55;
+  start_fixture();
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("aim_ready", 25s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  EXPECT_EQ(robot_->nav_goals.load(), 0);
+  EXPECT_NEAR(robot_->x(), 0.8, 0.05);
+}
 
 TEST_F(AimRos, PreviewHasNoActuatorCommands) {
   aim_params = {"motion_enabled:=false"};

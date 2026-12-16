@@ -1,12 +1,12 @@
 # 접근·좌우 조준 (limo_fire_hardware approach_aim). 실물 시험은 이 파일을 복사해 고친 판을 config:= 로 준다.
-# 저장소 기본값은 안전 쪽: 움직임·자동 발사 꺼짐, 장착값 미확정.
+# 장착값은 기본으로 확정(2026-12-14 사용자 결정): real.launch.xml 을 인자 없이 켜도 조준해 쏜다. 움직임·자동 발사는 launch 인자(aim_motion · aim_auto_fire, 실물 기본 true)가 정한다.
 /launcher/approach_aim:
   ros__parameters:
     motion_enabled: false
     auto_fire_enabled: false        # true 면 조준 뒤 /launcher/launch SHOT 한 번 (motion_enabled 필요, 다리 launcher.firing_enabled 도 켜야 함)
     # 장착값: TF base_link → launcher_pivot (limo_fire_description limo_fire.urdf.xacro launcher_xyz·yaw). 2026-11-20 결정:
-    # 회전축 높이 실측(바닥 21.0 cm), x·y·yaw 는 CAD 값. 실물 설정 파일에서 true 로, 저장소 기본은 false
-    mount_calibrated: false
+    # 회전축 높이 실측(바닥 21.0 cm), x·y·yaw 는 CAD 값. 2026-12-14 기본 true (전에는 false 라 인자 없이 켜면 조준이 늘 거절됨). 발사대 자리를 옮기면 URDF 값부터 고칠 것
+    mount_calibrated: true
     launcher_frame: launcher_pivot
     max_launcher_tilt_deg: 1.0
     # 발사대 각: 각도 서보를 뗐고 기구로 15° 고정(2026-11-20). 계산에는 안 쓰고 상태 글에만 보인다 — 거리로 맞춘다
@@ -35,8 +35,15 @@
     distance_trim_gain: 1.0            # 1/s, 속도 = gain·거리 오차를 [min, max] 로 자름
     distance_trim_min_mps: 0.03        # 잠정: 실물 LIMO 가 움직이기 시작하는 최소 속도로 다시 정할 것
     distance_trim_max_mps: 0.10
-    distance_trim_timeout_s: 8.0
-    distance_trim_attempts: 2          # 맞춤 → 다시 정렬 을 몇 번까지
+    distance_trim_timeout_s: 15.0
+    distance_trim_attempts: 4          # 맞춤 → 다시 정렬 을 몇 번까지
+    # 이미 정지 거리 ± distance_trim_max_m 안에서 시작하면 Nav2 없이 제자리 정렬 + 직진/후진 (2026-12-14: Nav2 는 후진을 못 해 가까우면 늘 실패)
+    direct_align_enabled: true
+    # 지금 자리·후진 길의 모르는 칸을 봐줌(라이다가 뒤를 못 봄). 장애물 칸은 막음 — 로봇 뒤 35 cm 는 사람이 비워 둘 것
+    near_allow_unknown: true
+    # 2026-12-14 사용자 결정(일단 쏘게): 조준 노드의 costmap 여유 검사를 모두 끔. 후진·제자리 회전 때 둘레 장애물을 안 본다 — 사람이 비워 둘 것.
+    # 리모컨 SWB 아래(수동)와 ~/cancel 로 멈춘다. 다시 켜려면 true
+    clearance_check_enabled: false
     distance_trim_max_heading_deg: 20.0   # 회전축→표적 방향이 차체 앞에서 이보다 틀어져 있으면 직진으로 맞추지 않음
     candidate_offsets_deg: [0.0, 15.0, -15.0, 30.0, -30.0, 60.0, -60.0]
     # 표적 정면부터 (2026-12-02): 물체 지도가 판 표적의 겉보기 폭으로 정면을 맞췄으면(FireObservation facing_valid) 후보 각을 정면 쪽 쏘는 방향 기준으로
@@ -49,23 +56,23 @@
     # 98~1 팽창(멀수록 작음). 99 = 차체 가장자리가 장애물에서 로봇 반지름 안으로 들 때만 막힘(가장자리 기준이라 여유가 남음).
     # 65 에서 바꿈(2026-11-24): 가장자리 점에 65 를 대면 장애물 둘레 팽창 66~72 에도 걸려 2026-11-23 실물에서 "후보 없음"·
     # "회전 전에 costmap 여유가 바뀜" 이 반복됐고, 99 로 같은 자리에서 끝까지 성공. 모르는 칸(−1)은 그대로 막힘
-    blocked_cost: 99
+    blocked_cost: 100   # 2026-12-14: 99(팽창 안쪽 칸)까지 막으면 costmap 팽창 0.2 m 와 여유 0.25 m 가 겹쳐 사방 0.45 m 넘게 비어야 했음(실물: 장애물 0.52 m 인데 네모 모서리 2 점이 99). 진짜 장애물 칸(100)만 막음
     sight_target_margin_m: 0.15        # 시선 끝에서 빼는 길이(표적 자체 칸). 실물 과녁 폭 62~82 mm
     # 시선(공이 지나는 길)은 장애물 칸(costmap 100)만 막힘으로 본다. 차체용 팽창 비용(blocked_cost)으로 보면 라이다에 잡힌 표적의
     # 팽창(inflation_radius 0.45 m)이 시선 끝을 막아 후보가 하나도 안 남는다(2026-11-22 Webots)
     sight_blocked_cost: 100
-    target_freshness_s: 1.0
-    target_shift_limit_m: 0.25
+    target_freshness_s: 2.0
+    target_shift_limit_m: 0.6
     min_confidence: 0.5
     sensor_freshness_s: 0.5
     # 주행 모드(/limo_status) 신선도: 실물 LIMO 는 2 Hz(0.5 s 간격)로 내서 sensor_freshness_s 0.5 로 보면 시작이 늘 거절됐다(2026-11-23). 세 번 간격
     limo_status_freshness_s: 1.5
     costmap_freshness_s: 3.0
     tf_freshness_s: 0.5
-    max_base_tilt_deg: 5.0
+    max_base_tilt_deg: 15.0
     plan_timeout_s: 5.0
     navigation_timeout_s: 60.0
-    reacquire_timeout_s: 8.0
+    reacquire_timeout_s: 15.0
     stop_dwell_s: 0.5
     stop_linear_mps: 0.01
     stop_angular_rps: 0.02
@@ -88,8 +95,8 @@
     yaw_rate_gain: 1.2
     yaw_rate_min_rps: 0.05
     yaw_rate_max_rps: 0.25
-    yaw_rate_timeout_s: 8.0
-    yaw_rate_max_error_deg: 45.0
+    yaw_rate_timeout_s: 15.0
+    yaw_rate_max_error_deg: 60.0
     shot_timeout_s: 12.0            # 발사대 액션 결과까지 (다리 자체 기한 8 s 보다 길게)
     fire_topic: /fire/observations
     odom_topic: /odometry/filtered

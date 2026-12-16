@@ -1233,7 +1233,7 @@ impl App {
             }
         }
         let flags = format!(
-            "움직임 {} · 자동 발사 {} · 장착값 {} · 이동 한도 {:.2} m · 보정 {:+.1}°",
+            "움직임 {} · 자동 발사 {} · 장착값 {} · 이동 한도 {:.2} m · 보정 {:+.4}°",
             if m.motion_enabled { "켜짐" } else { "꺼짐" },
             if m.auto_fire_enabled { "켜짐" } else { "꺼짐" },
             if m.mount_calibrated { "확인" } else { "임시" },
@@ -1283,12 +1283,12 @@ impl App {
         let (mut edited, mut apply) = (false, false);
         ui.horizontal_wrapped(|ui| {
             ui.label(RichText::new("보정 각").font(font(12.0, true)));
-            if ui.add(egui::DragValue::new(&mut v).clamp_range(-10.0..=10.0).speed(0.05).fixed_decimals(1).suffix("°")).changed() {
+            if ui.add(egui::DragValue::new(&mut v).clamp_range(-10.0..=10.0).speed(0.005).fixed_decimals(4).suffix("°")).changed() {
                 edited = true;
             }
             if let Some(s) = suggest {
-                if small_btn(ui, &format!("추천 {s:+.1}° 넣기"), true).tap(ui) {
-                    v = (s * 10.0).round() / 10.0;
+                if small_btn(ui, &format!("추천 {s:+.4}° 넣기"), true).tap(ui) {
+                    v = (s * 10000.0).round() / 10000.0;
                     edited = true;
                 }
             }
@@ -1305,7 +1305,7 @@ impl App {
         }
         ui.label(
             RichText::new(match now {
-                Some(b) => format!("지금 조준 노드 {b:+.1}° · 적용은 다음 조준부터 · 적용한 값은 남아서 다시 켜도 씀 (~/.ros/limo_fire_aim_yaw_bias_deg, 지우면 설정 파일 값)"),
+                Some(b) => format!("지금 조준 노드 {b:+.4}° · 적용은 다음 조준부터 · 적용한 값은 남아서 다시 켜도 씀 (~/.ros/limo_fire_aim_yaw_bias_deg, 지우면 설정 파일 값)"),
                 None => "조준 노드 소식 없음 — 적용 못 함".into(),
             })
             .font(font(12.0, false))
@@ -1376,7 +1376,7 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(format!("다음 발: 보정 {nb:+.2}° · 거리 {nd:.3} m — {why}")).font(font(12.0, false)));
                             if small_btn(ui, "칸에 넣기", true).tap(ui) {
-                                self.bias_edit = Some((nb * 10.0).round() / 10.0);
+                                self.bias_edit = Some((nb * 10000.0).round() / 10000.0);
                                 self.dist_edit = Some((nd * 100.0).round() / 100.0);
                             }
                         });
@@ -1405,7 +1405,7 @@ impl App {
                         ui.horizontal_wrapped(|ui| {
                             ui.label(RichText::new(format!("다음 발: 보정 {nb:+.2}° · 거리 {nd:.3} m — {why}")).font(font(12.0, false)));
                             if small_btn(ui, "칸에 넣기", true).tap(ui) {
-                                self.bias_edit = Some((nb * 10.0).round() / 10.0);
+                                self.bias_edit = Some((nb * 10000.0).round() / 10000.0);
                                 self.dist_edit = Some((nd * 100.0).round() / 100.0);
                             }
                         });
@@ -1466,7 +1466,7 @@ impl App {
                 None => String::new(),
             };
             let st = if s.stage.is_empty() { String::new() } else { format!("[{}] ", s.stage) };
-            ui.label(RichText::new(format!("{st}{} {} · {geo} · 보정 {:+.1}° → {res}{rg}", s.n, s.clock, s.bias_deg)).font(font(12.0, false)));
+            ui.label(RichText::new(format!("{st}{} {} · {geo} · 보정 {:+.4}° → {res}{rg}", s.n, s.clock, s.bias_deg)).font(font(12.0, false)));
         }
         // 마지막 발에 결과가 없으면 넣기
         let last = l.shots.len() - 1;
@@ -1528,7 +1528,7 @@ impl App {
         match crate::shots::suggest(&l.shots) {
             Some((b, n, mean, sd)) => {
                 ui.label(
-                    RichText::new(format!("추천 aim_yaw_bias_deg {b:+.1}° ({n} 발: 남은 휨 평균 {mean:+.1} cm 왼쪽, 흩어짐 ±{sd:.1} cm)"))
+                    RichText::new(format!("추천 aim_yaw_bias_deg {b:+.4}° ({n} 발: 남은 휨 평균 {mean:+.1} cm 왼쪽, 흩어짐 ±{sd:.1} cm)"))
                         .font(font(12.0, true))
                         .color(theme::PATH),
                 );

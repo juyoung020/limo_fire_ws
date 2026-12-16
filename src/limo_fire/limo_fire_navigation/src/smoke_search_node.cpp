@@ -57,6 +57,7 @@ class SmokeSearch : public rclcpp::Node {
   SmokeSearch() : Node("smoke_search"), tf_(get_clock()), tfl_(tf_) {
     auto_start_ = declare_parameter<bool>("auto_start", false);
     explore_ = declare_parameter<bool>("explore", true);
+    pose_always_ = declare_parameter<bool>("pose_always", true);
     SearchParams sp;
     sp.clearance = declare_parameter<double>("clearance", sp.clearance);
     sp.spacing = declare_parameter<double>("spacing", sp.spacing);
@@ -78,6 +79,10 @@ class SmokeSearch : public rclcpp::Node {
     body_px_ = declare_parameter<int>("body_px", 0);
     confirm_ = declare_parameter<int>("confirm_frames", 4);
     dwell_s_ = declare_parameter<double>("dwell", 3.0);
+    stop_on_fire_ = declare_parameter<bool>("stop_on_fire", false);
+    look_max_ = declare_parameter<int>("look.max", 5);
+    look_area_ = declare_parameter<double>("look.min_area", 0.15);
+    if (look_max_ < 1 || look_area_ <= 0.0) throw std::invalid_argument("smoke_search: look.max 는 1 이상, look.min_area 는 0 보다 커야 함");
     total_s_ = declare_parameter<double>("timeout", 600.0);
     goal_s_ = declare_parameter<double>("goal_timeout", 60.0);
     max_sigma_ = declare_parameter<double>("max_sigma", 0.6);
@@ -88,6 +93,9 @@ class SmokeSearch : public rclcpp::Node {
     stamp_off_ = declare_parameter<double>("hough.stamp_offset", 0.09);
     imu_scale_ = declare_parameter<double>("hough.imu_scale", 0.9968);
     use_prior_ = declare_parameter<bool>("hough.use_prior", false);
+    start_pose_ = declare_parameter<std::string>("hough.start_pose", "basic_xy_hough_yaw");
+    if (start_pose_ != "basic" && start_pose_ != "hough" && start_pose_ != "basic_xy_hough_yaw")
+      throw std::invalid_argument("smoke_search: hough.start_pose 는 basic · hough · basic_xy_hough_yaw");
     min_ratio_ = declare_parameter<double>("hough.min_ratio", 1.3);
     max_cost_ = declare_parameter<double>("hough.max_cost", 0.010);
     refine_ = declare_parameter<bool>("hough.refine.enabled", true);
@@ -123,7 +131,17 @@ class SmokeSearch : public rclcpp::Node {
     pose_pub_ = create_publisher<geometry_msgs::msg::PoseWithCovarianceStamped>("initialpose", 1);
     active_sub_ = create_subscription<std_msgs::msg::Bool>("smoke_mode/active", latched, [this](std_msgs::msg::Bool::SharedPtr m) { on_active(m->data); });
     // smoke_mode 가 한 바퀴를 도는 동안(/cmd_vel 을 직접 냄)은 Nav2 목표를 안 보낸다
-    smoke_status_sub_ = create_subscription<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched, [this](limo_fire_msgs::msg::SmokeStatus::SharedPtr m) { localizing_ = m->localizing; });
+    smoke_status_sub_ = create_subscription<limo_fire_msgs::msg::SmokeStatus>("smoke_mode/status", latched, [this](limo_fire_msgs::msg::SmokeStatus::SharedPtr m) {
+      localizing_ = m->localizing;
+      // smoke_mode 자체 한 바퀴(기본 한 바퀴)가 이번 돌기에서 돌았고 자세를 고쳤는지 — keep_basic_xy 가 위치를 거기서 가져온다
+      if (m->localizing) {
+        basic_spun_ = true, basic_ok_ = false;
+        basic_done_.reset();
+      } else if (basic_spun_ && !basic_done_) {
+        basic_ok_ = m->entry_note.find("시작 자세 고침") != std::string::npos;
+        basic_done_ = now();
+      }
+    });
     map_sub_ = create_subscription<nav_msgs::msg::OccupancyGrid>("smoke_mode/map", latched, [this](nav_msgs::msg::OccupancyGrid::SharedPtr m) { on_map(*m); });
     sigma_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>("smoke_mode/pose", 10, [this](geometry_msgs::msg::PoseWithCovarianceStamped::SharedPtr m) {
       sigma_ = std::sqrt(std::max(m->pose.covariance[0], m->pose.covariance[7]));
@@ -149,7 +167,8 @@ class SmokeSearch : public rclcpp::Node {
         }
         r->success = true;
       } else if (phase_ != Phase::kIdle) {
-        r->message = "이미 하는 중";
+        if (!search_ && explore_) search_ = true, r->message = "위치를 잡는 중 — 끝나면 이어서 수색";
+        else r->message = "이미 하는 중";
         r->success = true;
       } else if (!rc_auto_) {
         r->message = "리모컨이 수동임 (SWB 위로)";
@@ -175,7 +194,7 @@ class SmokeSearch : public rclcpp::Node {
   }
 
  private:
-  enum class Phase { kIdle, kSpin, kSettle, kPick, kDrive, kDwell };
+  enum class Phase { kIdle, kSpin, kWaitBasic, kSettle, kPick, kDrive, kDwell };
   struct Hot {   // 열화상
     bool fire;
     double x, y, temp;
@@ -229,8 +248,13 @@ class SmokeSearch : public rclcpp::Node {
     if (!on) return finish("연기 모드가 꺼짐");
     const bool go = auto_start_ || armed_;
     armed_ = false;
-    if (!go || first) return;
-    if (!rc_auto_) return refuse("리모컨이 수동이라 시작하지 않음 (SWB 위로)");
+    // 예약 없이 켜면(화면 단추) 시작 자세만 잡고 안 움직인다 (pose_always) — smoke_mode 의 한 바퀴만으로는 방향이 자주 틀린다
+    if ((!go && !pose_always_) || first) return;
+    if (!rc_auto_) {
+      if (go) refuse("리모컨이 수동이라 시작하지 않음 (SWB 위로)");
+      return;
+    }
+    search_ = explore_ && go;
     const auto mo = look("map", "odom"), ob = look("odom", "base_link");
     if (!ob) return refuse("바퀴 · IMU 자세(odom)가 없어 시작하지 않음");
     if (!mo && use_prior_) return refuse("지도 위 위치를 몰라 시작하지 않음");
@@ -245,6 +269,10 @@ class SmokeSearch : public rclcpp::Node {
     conv_turn_ = 0.0;
     still_since_.reset();
     turning_ = false;
+    basic_spun_ = localizing_;
+    basic_ok_ = false;
+    pending_.reset();
+    basic_done_.reset();
     phase_ = Phase::kSpin;
     phase_t_ = now();
     say("한 바퀴 돌며 초음파 모으는 중");
@@ -290,6 +318,7 @@ class SmokeSearch : public rclcpp::Node {
     const auto ob = look("odom", "base_link");
     if (!ob || phase_ == Phase::kIdle) return;
     if (phase_ == Phase::kSpin) return spin_tick(*ob);
+    if (phase_ == Phase::kWaitBasic) return wait_basic(*ob);
     if (sigma_ > max_sigma_) return finish("위치를 믿기 어려움 (불확실성 큼)");
     if (since(start_) > total_s_) return finish("시간 초과");
     const auto rp = look("map", "base_link"), eye = look("map", "radar_link");
@@ -304,7 +333,7 @@ class SmokeSearch : public rclcpp::Node {
       fail_goal("너무 오래 걸림");
     } else if (phase_ == Phase::kDwell) {
       if (looking() && (radar_.ok() || thermal_ok())) board_.mark(*eye);   // 아무 센서도 안 들어오면 본 것이 아님
-      if (since(phase_t_) > dwell_s_ && !holding()) phase_ = Phase::kPick;   // announce.stop 이면 방송하는 동안 멈춰 있음
+      if (since(phase_t_) > dwell_s_ && !holding() && !look_more(*rp)) phase_ = Phase::kPick;   // announce.stop 이면 방송하는 동안 멈춰 있음
     } else if (phase_ == Phase::kPick && !holding()) {   // 방송이 끝나야 출발
       pick(*rp);
     }
@@ -402,6 +431,39 @@ class SmokeSearch : public rclcpp::Node {
         found = {c.x + cs * x - sn * y + dx, c.y + sn * x + cs * y + dy, std::remainder(found.yaw + dyaw, 2 * M_PI)};
       }
     }
+    // 기본 한 바퀴(smoke_mode)가 고친 위치를 두고 방향만 이 답으로 (12-14 실물 녹화 5 개: 위치 평균 기본 6.5 cm · 허프+빔 12.7 cm,
+    //   방향 평균 기본 8.3° · 허프+빔 2.0°) — hough.start_pose 로 고름. 기본 답이 아직이면 기다리고, 못 고쳤으면 이 답을 통째로 쓴다 (wait_basic)
+    if (start_pose_ != "hough" && !use_prior_) {
+      pending_ = compose(found, inverse(ob));   // 이 답의 map → odom — 기다리는 동안 몸이 움직여도 같은 틀로
+      pending_note_ = note;
+      phase_ = Phase::kWaitBasic;
+      phase_t_ = now();
+      return wait_basic(ob);
+    }
+    send_start(found, note);
+  }
+
+  // 기본 한 바퀴 답을 기다렸다가 위치는 그것, 방향은 허프+빔으로 시작 자세를 보낸다
+  void wait_basic(const Pose2& ob) {
+    if (!pending_) return;
+    // 기본 답이 아직 계산 중이면 기다림(상한 30 s). 돌지 않았으면(spin_localize 꺼짐) 상태가 늦게 올 수 있어 3 s 만.
+    // 답이 나온 뒤 0.3 s 는 smoke_mode 의 map → odom TF(20 Hz)가 새 값으로 바뀌길 기다림
+    const double waited = since(phase_t_);
+    if (waited < 30.0 && (localizing_ || (!basic_spun_ && waited < 3.0) || (basic_done_ && since(*basic_done_) < 0.3))) return;
+    const Pose2 mine = compose(*pending_, ob);
+    pending_.reset();
+    const auto rp = look("map", "base_link");
+    if (basic_ok_ && rp) {
+      char b[200];
+      const bool both = start_pose_ == "basic_xy_hough_yaw";
+      std::snprintf(b, sizeof(b), " · 시작 자세 [%s] — 기본과 허프+빔 차 %.2f m %+.1f°", both ? "위치 기본 · 방향 허프+빔" : "기본 한 바퀴",
+                    std::hypot(mine.x - rp->x, mine.y - rp->y), std::remainder(mine.yaw - rp->yaw, 2 * M_PI) * 180 / M_PI);
+      return send_start({rp->x, rp->y, both ? mine.yaw : rp->yaw}, pending_note_ + b);
+    }
+    send_start(mine, pending_note_ + (basic_spun_ ? " · 기본 한 바퀴가 못 고쳐 허프+빔 그대로" : " · 기본 한 바퀴 없음 — 허프+빔 그대로"));
+  }
+
+  void send_start(const Pose2& found, const std::string& note) {
     geometry_msgs::msg::PoseWithCovarianceStamped m;
     m.header.frame_id = "map";
     m.header.stamp = now();
@@ -411,7 +473,7 @@ class SmokeSearch : public rclcpp::Node {
     pose_pub_->publish(m);
     RCLCPP_INFO(get_logger(), "%s · 자세 (%.3f, %.3f, %.1f°)", note.c_str(), found.x, found.y, found.yaw * 180 / M_PI);
     say(note);
-    if (!explore_) {
+    if (!search_) {
       phase_ = Phase::kIdle;
       set_state("idle");
       return;
@@ -420,6 +482,7 @@ class SmokeSearch : public rclcpp::Node {
   }
 
   void begin_search() {
+    search_ = true;
     start_ = phase_t_ = now();
     phase_ = Phase::kSettle;
     sigma_ = 0.0;
@@ -454,6 +517,29 @@ class SmokeSearch : public rclcpp::Node {
       return;
     }
     goal_.yaw = board_.look(goal_.x, goal_.y);
+    looks_.clear();
+    char b[120];
+    std::snprintf(b, sizeof(b), "%zu/%zu 번째 경유지로 (%.2f, %.2f) %.0f°", next_, route_.stops.size(), goal_.x, goal_.y, goal_.yaw * 180 / M_PI);
+    send_goal(b);
+  }
+
+  // 한 경유지에서 다른 쪽도 볼지: 지금 자리에서 돌면 아직 안 본 바닥이 look.min_area 넘게 새로 보일 때만 제자리에서 돌아 또 멈춰 본다.
+  //   위치는 지금 자리 그대로라 Nav2 는 방향만 맞춘다. 이미 본 쪽(20° 안)은 다시 안 본다 — 위치가 조금 흔들려도 끝없이 돌지 않게
+  bool look_more(const Pose2& rp) {
+    looks_.push_back(goal_.yaw);
+    if (static_cast<int>(looks_.size()) >= look_max_ || !(radar_.ok() || thermal_ok())) return false;
+    const double yaw = board_.look(rp.x, rp.y), area = board_.gain(rp.x, rp.y, yaw);
+    if (area < look_area_) return false;
+    for (const double a : looks_)
+      if (std::fabs(std::remainder(yaw - a, 2 * M_PI)) < 20 * M_PI / 180) return false;
+    goal_ = {rp.x, rp.y, yaw};
+    char b[120];
+    std::snprintf(b, sizeof(b), "%zu 번째 경유지에서 %zu 번째 방향 %.0f° 로 도는 중 (새로 볼 바닥 %.1f m²)", next_, looks_.size() + 1, yaw * 180 / M_PI, area);
+    send_goal(b);
+    return true;
+  }
+
+  void send_goal(const char* text) {
     Nav::Goal goal;
     goal.pose.header.frame_id = "map";
     goal.pose.header.stamp = now();
@@ -473,7 +559,7 @@ class SmokeSearch : public rclcpp::Node {
       handle_.reset();
       if (r.code != rclcpp_action::ResultCode::SUCCEEDED) return fail_goal("못 감");
       fails_ = 0;
-      ++visits_;
+      if (looks_.empty()) ++visits_;   // 같은 경유지에서 방향만 바꾼 것은 안 셈
       phase_ = Phase::kDwell;
       phase_t_ = now();
       dwell_again_ = false;
@@ -484,9 +570,7 @@ class SmokeSearch : public rclcpp::Node {
     phase_ = Phase::kDrive;
     phase_t_ = now();
     nav_->async_send_goal(goal, o);
-    char b[120];
-    std::snprintf(b, sizeof(b), "%zu/%zu 번째 경유지로 (%.2f, %.2f) %.0f°", next_, route_.stops.size(), goal_.x, goal_.y, goal_.yaw * 180 / M_PI);
-    say(progress(b));
+    say(progress(text));
   }
 
   void fail_goal(const char* why) {
@@ -686,7 +770,14 @@ class SmokeSearch : public rclcpp::Node {
         if (!radar_.ok()) ++h.alone;
         if (h.hits == confirm_) RCLCPP_WARN(get_logger(), "%s 찾음: (%.2f, %.2f) 최고 %.1f °C", fire ? "불" : "사람 후보 (열화상)", h.x, h.y, h.temp);
         if (!radar_.ok() && !fire && h.alone == confirm_) publish_people();
-        if (fire && h.hits == confirm_) announce_fire();
+        if (fire && h.hits == confirm_) {
+          announce_fire();
+          if (stop_on_fire_) {
+            char b[120];
+            std::snprintf(b, sizeof(b), "불을 찾음 (%.2f, %.2f) 최고 %.0f °C", h.x, h.y, h.temp);
+            finish(b, true);
+          }
+        }
         return;
       }
     hots_.push_back({fire, x, y, temp, 1, ray, radar_.ok() ? 0 : 1});
@@ -782,11 +873,21 @@ class SmokeSearch : public rclcpp::Node {
   RadarWatch radar_;
   AnnounceTimer announce_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr speaker_;
-  bool use_prior_;
+  bool use_prior_, basic_spun_ = false, basic_ok_ = false;
+  std::string start_pose_;
+  std::optional<Pose2> pending_;   // start_pose: 허프+빔 답의 map → odom
+  std::string pending_note_;
+  std::optional<rclcpp::Time> basic_done_;   // 기본 한 바퀴 답이 나온 때
+  bool search_ = false;   // 시작 자세를 잡은 뒤 수색까지 하나 (false: 자세만)
+  bool pose_always_ = true;
   bool auto_start_, explore_, mirror_, turning_ = false, smoke_ = false, heard_active_ = false, rc_auto_ = false, rc_required_ = true, armed_ = false, localizing_ = false;
   double fov_, view_, fire_c_, person_c_, person_over_, dwell_s_, total_s_, goal_s_, max_sigma_, max_shift_, max_turn_, min_ratio_, max_cost_, echo_max_, stamp_off_, imu_scale_, free_margin_;
   double radar_fov_, radar_view_, radar_settle_, radar_merge_, radar_margin_, thermal_seen_;
   int radar_frames_;
+  bool stop_on_fire_ = false;
+  int look_max_ = 5;
+  double look_area_ = 0.15;
+  std::vector<double> looks_;   // 이 경유지에서 이미 본 방향 (map, rad)
   int blob_px_, body_px_, confirm_, auto_button_, auto_value_, fails_ = 0, visits_ = 0, goal_id_ = 0;
   double sigma_ = 0.0, last_yaw_ = 0.0, turned_ = 0.0, conv_yaw_ = 0.0, conv_turn_ = 0.0;
   Phase phase_ = Phase::kIdle;

@@ -69,6 +69,7 @@ class Esp32Bridge : public rclcpp::Node {
     if (why.empty()) why = check_temp(temp_c_, module_offset_c_, thermal_stale_s_);
     if (!why.empty()) throw std::invalid_argument("esp32_bridge: " + why);
     thermal_frame_ = declare_parameter<std::string>("thermal.frame_id", "thermal_link");
+    thermal_rotate_ = declare_parameter<bool>("thermal.rotate_180", false);
     radar_frame_ = declare_parameter<std::string>("radar.frame_id", "radar_link");
     launcher_on_ = declare_parameter<bool>("launcher.enabled", true);
     LauncherConfig lc;
@@ -401,6 +402,10 @@ class Esp32Bridge : public rclcpp::Node {
     m.step = kThermalCols * sizeof(float);
     m.data.resize(kThermalPoints * sizeof(float));
     std::memcpy(m.data.data(), t->c.data(), m.data.size());
+    if (thermal_rotate_) {
+      auto* v = reinterpret_cast<float*>(m.data.data());
+      std::reverse(v, v + kThermalPoints);
+    }
     thermal_pub_->publish(m);
     thermal_ta_c_ = t->ambient_c;   // 모듈 자체 온도 — 초음파 기온(temperature_source thermal_module) 용
     thermal_ta_at_ = mono();
@@ -647,6 +652,7 @@ class Esp32Bridge : public rclcpp::Node {
   std::vector<double> sonar_seen_, sonar_echo_;   // 초음파마다 마지막 줄·마지막 메아리 시각 (mono, 0 = 아직 없음)
   std::vector<std::string> names_, frames_;
   std::string thermal_frame_, radar_frame_;
+  bool thermal_rotate_ = false;
   bool launcher_on_ = true;
   diagnostic_updater::Updater diag_;
   rclcpp::Publisher<sensor_msgs::msg::Image>::SharedPtr thermal_pub_;

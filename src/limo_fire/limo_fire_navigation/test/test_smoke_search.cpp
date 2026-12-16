@@ -183,3 +183,27 @@ TEST(SmokeSearch, SeenFloorFollowsSensorView) {
   EXPECT_NEAR(seen(55.0, 1.2), 0.5 * 55 * M_PI / 180 * 1.2 * 1.2, 0.12);
   EXPECT_GT(seen(120.0, 3.0), 4 * seen(55.0, 1.2));
 }
+// 한 경유지에서 여러 방향: 본 곳을 표시하며 돌면 새로 볼 넓이가 줄고, 둘레를 다 보면 멈춘다
+TEST(SmokeSearch, LookAroundUntilNothingNew) {
+  Grid g;
+  g.width = g.height = 80, g.resolution = 0.05;
+  g.data.assign(80 * 80, 0);
+  SearchBoard b;
+  b.set_map(g);
+  b.update_reach(2.0, 2.0);
+  b.set_view(55.0 * M_PI / 180, 1.2);
+  int looks = 0;
+  double last = 1e9;
+  for (; looks < 20; ++looks) {
+    const double yaw = b.look(2.0, 2.0), area = b.gain(2.0, 2.0, yaw);
+    EXPECT_LE(area, last + 1e-9);
+    if (area < 0.15) break;
+    last = area;
+    const double before = b.seen_area();
+    b.mark({2.0, 2.0, yaw});
+    EXPECT_NEAR(b.seen_area() - before, area, 1e-6);   // gain 이 말한 만큼 실제로 는다
+  }
+  EXPECT_GE(looks, 5);   // 360 / 55 = 6.5
+  EXPECT_LE(looks, 8);
+  EXPECT_GT(b.seen_area(), 0.85 * M_PI * 1.2 * 1.2);
+}

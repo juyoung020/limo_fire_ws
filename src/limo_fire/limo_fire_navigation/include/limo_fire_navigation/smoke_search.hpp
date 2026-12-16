@@ -173,6 +173,18 @@ class SearchBoard {
     return best;
   }
 
+  // (x, y) 에서 yaw 로 서면 새로 보게 되는 바닥 넓이 (m²) — 한 경유지에서 더 돌아볼 값이 있나
+  double gain(double x, double y, double yaw) const {
+    std::vector<char> hit(g_.data.size(), 0);
+    size_t n = 0;
+    visit({x, y, yaw}, [&](long i) {
+      if (hit[i] || !floor_[i] || seen_[i]) return;
+      hit[i] = 1;
+      ++n;
+    });
+    return n * g_.resolution * g_.resolution;
+  }
+
   // 표적 자리가 수색할 바닥 안인가 (벽에서 margin 만큼은 봐줌 — 자세 오차). 벽 밖 사람 · 벽 너머 방을 거른다
   bool on_floor(double x, double y, double margin) const {
     const int r = static_cast<int>(std::ceil(margin / g_.resolution));

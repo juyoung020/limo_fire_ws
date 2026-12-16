@@ -216,7 +216,11 @@
     <Sequence>
       <Script name="ResetCycleResult" code="failed_mode:='NONE'; fail_reason:=''; launcher_skip:=''; hazard_recheck_s:=300.0"/>
       <Fallback name="SameOrNewIncident">
-        <IsSameIncident incident="{incident_id}" location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0"/>
+        <Sequence name="SameIncident">
+          <IsSameIncident incident="{incident_id}" location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0"/>
+          <!-- 같은 불이 다시 보이고 공이 아직 있으면(조준만 실패) 발사대를 다시 쓴다 -->
+          <Script code="launcher_failed := launcher_loaded ? false : launcher_failed"/>
+        </Sequence>
         <Sequence name="NewIncident">
           <CreateIncident incident="{incident_id}" location="{fire_location}"/>
           <Script name="ResetIncidentFlags"
@@ -345,11 +349,10 @@
         <Script code="launcher_skip:=''; active_mode:='LAUNCHER'"/>
       </Sequence>
       <!-- 우선순위 3: 미지 영역 / 요구조자 탐색. 카메라(person) 만으로도 가능 -->
+      <!-- 불을 본 뒤 저절로 탐사하지 않는다: 수색을 요청했을 때만 (2026-12-14 사용자 결정 — 발사대가 실패하거나 건너뛰면 로봇이 혼자
+           돌아다녔다. 전에는 근처에 HasUnexploredFrontier 가 있어도 탐사) → 아니면 베이직 복귀 -->
       <Sequence name="FrontierEntry">
-        <Fallback>
-          <HasUnexploredFrontier near="{fire_location}" map_topic="/map"/>
-          <IsSurvivorSearchRequested/>
-        </Fallback>
+        <IsSurvivorSearchRequested/>
         <IsLocalizationStable pose_topic="/amcl_pose" max_xy_std_m="0.3" max_yaw_std_rad="0.2"/>
         <ScriptCondition code="frontier_failed == false"/>
         <Script code="active_mode:='FRONTIER'"/>
@@ -382,24 +385,44 @@
                 <Script code="launcher_loaded:=true"/>
               </Sequence>
             </Fallback>
+            <!-- 조준이 실패하면 2 s 쉬고 다시: 켠 직후엔 지도·표적이 덜 차서 바로 되풀이하면 1 초 만에 세 번 다 실패했다(2026-12-14 실물) -->
+            <!-- 리모컨 SWB 가 아래(수동)면 올릴 때까지 기다린다 — 전에는 거절 세 번으로 기회를 다 썼다(2026-12-14 실물) -->
+            <RetryUntilSuccessful num_attempts="-1">
+              <Fallback name="WaitForAuto">
+                <IsAutoMode rc_topic="/rc_state"/>
+                <Sequence>
+                  <Sleep msec="500"/>
+                  <AlwaysFailure/>
+                </Sequence>
+              </Fallback>
+            </RetryUntilSuccessful>
             <!-- 조준 노드는 선 채로 방금 본 불이 있어야 시작을 받는다 -->
             <ForceSuccess>
               <LookAtHazard location="{fire_location}" detections_topic="/perception/detections" cmd_vel_topic="/cmd_vel" scan_topic="/scan"/>
             </ForceSuccess>
-            <ApproachAimAndShoot aim_node="/launcher/approach_aim" timeout_s="180" ball_loaded="{launcher_loaded}"
-                                 result="{aim_result}" reason="{aim_reason}"
-                                 _onFailure="fail_reason:='AIM_' .. aim_result"/>
+            <Fallback name="AimOrPause">
+              <ApproachAimAndShoot aim_node="/launcher/approach_aim" timeout_s="180" ball_loaded="{launcher_loaded}"
+                                   result="{aim_result}" reason="{aim_reason}"
+                                   _onFailure="fail_reason:='AIM_' .. aim_result"/>
+              <Sequence>
+                <Sleep msec="2000"/>
+                <AlwaysFailure/>
+              </Sequence>
+            </Fallback>
             <!-- 과녁이 넘어지는 시간 + IsFireGone 의 hold_s -->
             <Sleep msec="6000"/>
             <IsFireGone detections_topic="/perception/detections" target="{fire_location}"
                         min_score="0.35" hold_s="5.0" _onFailure="fail_reason:='FIRE_NOT_SUPPRESSED'"/>
           </Sequence>
         </RetryUntilSuccessful>
+        <Script code="hazard_recheck_s:=300.0"/>
         <ForceSuccess>
           <NotifyAdmin event="FIRE_SUPPRESSED" incident="{incident_id}" location="{fire_location}"/>
         </ForceSuccess>
       </Sequence>
       <Sequence name="LauncherMode_OnFailure">
+        <!-- 공이 남아 있으면(조준만 실패) 300 s 대신 20 s 뒤 같은 불을 다시 본다 -->
+        <Script code="hazard_recheck_s := launcher_loaded ? 20.0 : 300.0"/>
         <Script code="launcher_failed:=true; failed_mode:='LAUNCHER'; fail_history:=fail_history .. 'LAUNCHER:' .. fail_reason .. ' '"/>
         <AlwaysFailure/>
       </Sequence>

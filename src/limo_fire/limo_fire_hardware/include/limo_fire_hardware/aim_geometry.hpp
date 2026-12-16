@@ -211,13 +211,13 @@ inline const char* block_name(Block b) {
 }
 
 inline ClearCheck candidate_check(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
-                                  double target_margin, int sight_blocked_cost = -1) {
+                                  double target_margin, int sight_blocked_cost = -1, bool allow_unknown = false) {
   const double step = g.resolution * 0.5;
   if (!std::isfinite(step) || step <= 0) return {Block::kBadGrid, -1, cand.base_x, cand.base_y};
   if (sight_blocked_cost < 0) sight_blocked_cost = blocked_cost;
   auto check = [&](double x, double y, int limit, Block unknown, Block cost) -> ClearCheck {
     const auto v = grid_cell(g, x, y);
-    if (!v || *v < 0) return {unknown, -1, x, y};
+    if (!v || *v < 0) return allow_unknown ? ClearCheck{} : ClearCheck{unknown, -1, x, y};
     if (*v >= limit) return {cost, *v, x, y};
     return {};
   };
@@ -240,8 +240,8 @@ inline ClearCheck candidate_check(const GridView& g, const Candidate& cand, cons
 }
 
 inline bool candidate_clear(const GridView& g, const Candidate& cand, const Vec3& target, double radius, int blocked_cost,
-                            double target_margin, int sight_blocked_cost = -1) {
-  return candidate_check(g, cand, target, radius, blocked_cost, target_margin, sight_blocked_cost).ok();
+                            double target_margin, int sight_blocked_cost = -1, bool allow_unknown = false) {
+  return candidate_check(g, cand, target, radius, blocked_cost, target_margin, sight_blocked_cost, allow_unknown).ok();
 }
 
 // 경로(점 차례) 길이 — 조준 접근이 한 번에 움직이는 거리 한도(max_travel_m)를 보려고
