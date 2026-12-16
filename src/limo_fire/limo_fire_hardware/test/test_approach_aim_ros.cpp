@@ -111,6 +111,7 @@ class FakeRobot : public rclcpp::Node {
   bool unknown_behind = false;    // x < start_x - 0.1 은 모르는 칸 (막 켠 지도)
   bool wall_behind = false;       // 로봇 뒤 0.35 m 에 벽
   bool fake_launcher = false;
+  std::atomic<bool> live_fire{true};   // false 면 카메라에 안 보임: 불은 지도(/fire/mapped, 30 s 전에 본 것)에만
   std::atomic<int> nav_goals{0}, nav_cancels{0}, launch_goals{0}, nonzero_yaw{0}, nonzero_linear{0};
 
   FakeRobot() : Node("fake_approach_aim_robot") {
@@ -125,6 +126,7 @@ class FakeRobot : public rclcpp::Node {
     const auto latched = rclcpp::QoS(1).transient_local().reliable();
     grid_pub_ = create_publisher<nav_msgs::msg::OccupancyGrid>("/global_costmap/costmap", latched);
     fire_pub_ = create_publisher<limo_fire_msgs::msg::FireObservation>("/fire/observations", 10);
+    mapped_pub_ = create_publisher<limo_fire_msgs::msg::FireObservation>("/fire/mapped", 10);
     odom_pub_ = create_publisher<nav_msgs::msg::Odometry>("/odometry/filtered", 10);
     base_pub_ = create_publisher<limo_msgs::msg::LimoStatus>("/limo_status", 10);
     yaw_sub_ = create_subscription<geometry_msgs::msg::Twist>("/cmd_vel", 10, [this](geometry_msgs::msg::Twist::SharedPtr t) {
@@ -277,7 +279,12 @@ class FakeRobot : public rclcpp::Node {
     f.position.z = 0.4;
     f.position_valid = true;
     f.confidence = 0.9;
-    fire_pub_->publish(f);
+    if (live_fire) {
+      fire_pub_->publish(f);
+    } else {
+      f.header.stamp = t - rclcpp::Duration::from_seconds(30.0);
+      mapped_pub_->publish(f);
+    }
     nav_msgs::msg::Odometry o;
     o.header.frame_id = "odom";
     o.header.stamp = t;
@@ -299,7 +306,7 @@ class FakeRobot : public rclcpp::Node {
   std::shared_ptr<tf2_ros::StaticTransformBroadcaster> static_tf_;
   std::shared_ptr<tf2_ros::TransformBroadcaster> tf_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_pub_;
-  rclcpp::Publisher<limo_fire_msgs::msg::FireObservation>::SharedPtr fire_pub_;
+  rclcpp::Publisher<limo_fire_msgs::msg::FireObservation>::SharedPtr fire_pub_, mapped_pub_;
   rclcpp::Publisher<nav_msgs::msg::Odometry>::SharedPtr odom_pub_;
   rclcpp::Publisher<limo_msgs::msg::LimoStatus>::SharedPtr base_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr state_pub_;
@@ -481,6 +488,19 @@ TEST_F(AimRos, PreviewHasNoActuatorCommands) {
   EXPECT_TRUE(wait_state("preview_ready", 5s)) << state() << "\n" << slurp(dir_ + "/aim.log");
   EXPECT_EQ(robot_->nav_goals.load(), 0);
   EXPECT_EQ(robot_->nonzero_yaw.load(), 0);
+}
+
+// 카메라에 불이 안 보여도 지도에 올라간 불로 시작해 다가가고, 도착해서 카메라로 다시 본 뒤 조준을 마친다 (2026-12-16 사용자 결정)
+TEST_F(AimRos, MappedFireStartsWithoutCameraThenAims) {
+  aim_params = {"motion_enabled:=true", "yaw_alignment_mode:=nav2"};
+  start_fixture();
+  robot_->live_fire = false;
+  std::this_thread::sleep_for(2500ms);   // 카메라 관측(target_freshness_s 2 s)이 오래되게
+  const auto r = call(start_);
+  ASSERT_TRUE(r.success) << r.message;
+  EXPECT_TRUE(wait_state("approaching", 5s)) << state() << "\n" << slurp(dir_ + "/aim.log");
+  robot_->live_fire = true;   // 불 앞에 오면 카메라가 본다
+  EXPECT_TRUE(wait_state("aim_ready", 15s)) << state() << "\n" << slurp(dir_ + "/aim.log");
 }
 
 TEST_F(AimRos, Nav2ApproachAndAlignEndsAimedWithoutFiring) {

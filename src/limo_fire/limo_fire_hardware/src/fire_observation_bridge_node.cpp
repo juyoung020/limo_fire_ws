@@ -1,6 +1,7 @@
 // 물체 지도(/perception/objects, vision_msgs/Detection3DArray, map 틀) → 조준 입력 /fire/observations (limo_fire_msgs/FireObservation).
 // 최근 max_seen_age_s 안에 카메라로 다시 본 'fire' 하나만 넘긴다. 저장된 물체를 다시 낸 것은 새 관측이 아니다(aim_geometry.hpp select_live_fire).
 // 관측 시각 = 물체 지도 메시지 시각 − 마지막으로 본 뒤 지난 초. 불이 여럿이면 target_id 로 고르게 하고 넘기지 않는다.
+// 지도에 올라간 불은 본 지 얼마나 됐든 모두 mapped_topic(/fire/mapped)으로도 낸다 — 조준 시작은 카메라에 지금 안 보여도 이것으로 (2026-12-16 사용자 결정).
 #include <cmath>
 #include <string>
 
@@ -24,6 +25,8 @@ class FireObservationBridge : public rclcpp::Node {
       throw std::invalid_argument("fire_observation_bridge: min_confidence·max_seen_age_s·max_message_delay_s 확인");
     pub_ = create_publisher<limo_fire_msgs::msg::FireObservation>(
         declare_parameter<std::string>("fire_topic", "/fire/observations"), 10);
+    mapped_pub_ = create_publisher<limo_fire_msgs::msg::FireObservation>(
+        declare_parameter<std::string>("mapped_topic", "/fire/mapped"), 10);
     sub_ = create_subscription<vision_msgs::msg::Detection3DArray>(
         declare_parameter<std::string>("objects_topic", "/perception/objects"), 10,
         [this](vision_msgs::msg::Detection3DArray::SharedPtr m) { on_objects(*m); });
@@ -48,12 +51,18 @@ class FireObservationBridge : public rclcpp::Node {
       o.position = {d.bbox.center.position.x, d.bbox.center.position.y, d.bbox.center.position.z};
       objs.push_back(o);
     }
+    for (size_t i = 0; i < objs.size(); ++i)
+      if (map_fire_ok(objs[i], target_id_, min_conf_, fire_class_) && std::isfinite(objs[i].seen_age_s) && objs[i].seen_age_s >= 0)
+        mapped_pub_->publish(to_fire(msg.detections[i], stamp - rclcpp::Duration::from_seconds(objs[i].seen_age_s)));
     const auto pick = select_live_fire(objs, target_id_, min_conf_, max_age_, fire_class_);
     if (pick.index < 0) return warn_once(pick.reason);
-    const auto& d = msg.detections[pick.index];
+    pub_->publish(to_fire(msg.detections[pick.index], stamp - rclcpp::Duration::from_seconds(pick.age_s)));
+    last_issue_.clear();
+  }
+  limo_fire_msgs::msg::FireObservation to_fire(const vision_msgs::msg::Detection3D& d, const rclcpp::Time& seen) const {
     limo_fire_msgs::msg::FireObservation o;
     o.header.frame_id = map_frame_;
-    o.header.stamp = stamp - rclcpp::Duration::from_seconds(pick.age_s);
+    o.header.stamp = seen;
     o.id = d.id;
     o.position = d.bbox.center.position;
     o.position_valid = true;
@@ -64,8 +73,7 @@ class FireObservationBridge : public rclcpp::Node {
     const auto& cov = d.results[0].pose.covariance;
     o.facing_valid = cov[30] > 0.5 && std::isfinite(cov[31]);
     o.facing_yaw = o.facing_valid ? cov[31] : 0.0;
-    pub_->publish(o);
-    last_issue_.clear();
+    return o;
   }
   void warn_once(const std::string& m) {
     if (m != last_issue_) RCLCPP_WARN(get_logger(), "%s", m.c_str());
@@ -74,7 +82,7 @@ class FireObservationBridge : public rclcpp::Node {
 
   std::string target_id_, map_frame_, fire_class_, last_issue_;
   double min_conf_, max_age_, max_delay_;
-  rclcpp::Publisher<limo_fire_msgs::msg::FireObservation>::SharedPtr pub_;
+  rclcpp::Publisher<limo_fire_msgs::msg::FireObservation>::SharedPtr pub_, mapped_pub_;
   rclcpp::Subscription<vision_msgs::msg::Detection3DArray>::SharedPtr sub_;
 };
 

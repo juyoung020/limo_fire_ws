@@ -265,6 +265,13 @@ struct FireChoice {
   double age_s = 0;
   std::string reason;
 };
+// 조준에 쓸 수 있는 지도 위 불인가 (본 지 얼마나 됐는지는 안 봄): 이름·클래스·신뢰도·정확한 좌표
+inline bool map_fire_ok(const MapObject& o, const std::string& target_id, double min_conf,
+                        const std::string& fire_class = "fire") {
+  return !o.id.empty() && (target_id.empty() || o.id == target_id) && o.class_id == fire_class && !o.rough &&
+         std::isfinite(o.score) && o.score >= min_conf && std::isfinite(o.position.x) && std::isfinite(o.position.y) &&
+         std::isfinite(o.position.z);
+}
 
 inline FireChoice select_live_fire(const std::vector<MapObject>& objs, const std::string& target_id, double min_conf,
                                    double max_age_s, const std::string& fire_class = "fire") {
@@ -272,10 +279,8 @@ inline FireChoice select_live_fire(const std::vector<MapObject>& objs, const std
   int count = 0;
   for (size_t i = 0; i < objs.size(); ++i) {
     const auto& o = objs[i];
-    if (o.id.empty() || (!target_id.empty() && o.id != target_id) || o.class_id != fire_class || o.rough) continue;
-    if (!std::isfinite(o.score) || o.score < min_conf || !std::isfinite(o.seen_age_s) || o.seen_age_s < 0 ||
-        o.seen_age_s > max_age_s || !std::isfinite(o.position.x) || !std::isfinite(o.position.y) ||
-        !std::isfinite(o.position.z))
+    if (!map_fire_ok(o, target_id, min_conf, fire_class) || !std::isfinite(o.seen_age_s) || o.seen_age_s < 0 ||
+        o.seen_age_s > max_age_s)
       continue;
     ++count;
     out.index = static_cast<int>(i);

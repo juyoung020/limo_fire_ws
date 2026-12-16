@@ -78,6 +78,7 @@ class ApproachAim : public rclcpp::Node {
     sight_margin_ = p<double>("sight_target_margin_m", 0.15);
     sight_blocked_cost_ = static_cast<int>(p<int64_t>("sight_blocked_cost", 100));
     target_fresh_ = p<double>("target_freshness_s", 1.0);
+    mapped_fresh_ = p<double>("mapped_fire_freshness_s", 1.0);
     shift_limit_ = p<double>("target_shift_limit_m", 0.25);
     min_conf_ = p<double>("min_confidence", 0.5);
     sensor_fresh_ = p<double>("sensor_freshness_s", 0.5);
@@ -173,6 +174,12 @@ class ApproachAim : public rclcpp::Node {
     cand_pub_ = create_publisher<visualization_msgs::msg::MarkerArray>("~/candidates", rclcpp::QoS(1).transient_local().reliable());
     fire_sub_ = create_subscription<Fire>(p<std::string>("fire_topic", "/fire/observations"), 10,
                                           [this](Fire::SharedPtr m) { on_fire(m); });
+    // 물체 지도에 올라간 불 (본 지 얼마나 됐든): 카메라에 지금 안 보여도 이것으로 시작해 그 자리로 간다 (2026-12-16 사용자 결정)
+    mapped_sub_ = create_subscription<Fire>(p<std::string>("mapped_fire_topic", "/fire/mapped"), 10, [this](Fire::SharedPtr m) {
+      if (m->position_valid && m->header.frame_id == map_frame_ && std::isfinite(m->confidence) && m->confidence >= min_conf_ &&
+          std::isfinite(m->position.x) && std::isfinite(m->position.y) && std::isfinite(m->position.z))
+        mapped_[m->id] = {m, mono()};
+    });
     odom_sub_ = create_subscription<nav_msgs::msg::Odometry>(
         p<std::string>("odom_topic", "/odometry/filtered"), rclcpp::SensorDataQoS(),
         [this](nav_msgs::msg::Odometry::SharedPtr m) { odom_ = m; odom_at_ = mono(); });
@@ -267,7 +274,7 @@ class ApproachAim : public rclcpp::Node {
     };
     need(!launcher_frame_.empty() && launcher_frame_ != base_frame_, "launcher_frame 은 base_frame 과 다른 이름");
     need(!map_frame_.empty() && !base_frame_.empty() && map_frame_ != base_frame_, "map_frame·base_frame 확인");
-    for (double v : {distance_, distance_tol_, radius_, target_fresh_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_,
+    for (double v : {distance_, distance_tol_, radius_, target_fresh_, mapped_fresh_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_,
                      plan_timeout_, nav_timeout_, reacquire_timeout_, stop_dwell_, shift_limit_, yaw_tol_,
                      max_base_tilt_, max_launcher_tilt_, shot_timeout_, yaw_gain_, yaw_min_, yaw_max_, yaw_timeout_,
                      yaw_max_err_})
@@ -430,10 +437,12 @@ class ApproachAim : public rclcpp::Node {
       return;
     }
     try {
-      if (!latest_fire_ || !stamp_fresh(latest_fire_->header.stamp, target_fresh_))
-        throw AimError("지도 좌표가 있는 최근 불 관측이 필요");
+      if (!live_fire() && mapped_.empty()) throw AimError("물체 지도에 올라간 불이 없음");
       if (clearance_ && !grid_fresh()) throw AimError("최근 global costmap 이 필요");
       const Pose now_pose = pose();
+      // 카메라로 방금 본 불이 있으면 그것, 없으면 지도의 가장 가까운 불 (도착해서 정렬할 때는 카메라로 다시 봐야 함)
+      Fire::SharedPtr pick = live_fire() ? latest_fire_ : nearest_mapped(&now_pose);
+      if (!pick) throw AimError("물체 지도에 올라간 불이 없음");
       read_mount();
       if (!stopped()) throw AimError("시작 전 정지한 최근 오도메트리가 필요");
       if (!planner_->action_server_is_ready()) throw AimError("Nav2 ComputePathToPose 가 없음");
@@ -451,7 +460,8 @@ class ApproachAim : public rclcpp::Node {
             throw AimError("발사대 상태가 '" + launcher_state_ + "' — ready 또는 off 여야 함(장전·고장이면 먼저 확인)");
         }
       }
-      target_ = latest_fire_;
+      from_map_ = pick != latest_fire_;
+      target_ = pick;
       initial_ = xyz(*target_);
       std::vector<double> offs = offsets_;
       front_note_.clear();
@@ -640,7 +650,7 @@ class ApproachAim : public rclcpp::Node {
                                          num(launcher_pitch_deg_, 1) + "° 고정" +
                                          (mount_calibrated_ ? "" : " · mount_calibrated=false(임시 장착값)"));
     }
-    if (!stamp_fresh(target_->header.stamp, target_fresh_)) return fail("경로 계획 중 표적 관측이 오래됨");
+    if (!from_map_ && !stamp_fresh(target_->header.stamp, target_fresh_)) return fail("경로 계획 중 표적 관측이 오래됨");
     if (!clear(cand_)) return fail("경로 계획 중 후보 자리 costmap 이 바뀜");
     navigate(goal_pose(cand_.base_x, cand_.base_y, cand_.base_yaw), "approaching");
   }
@@ -662,6 +672,23 @@ class ApproachAim : public rclcpp::Node {
     t.linear.x = linear;
     t.angular.z = angular;
     cmd_pub_->publish(t);
+  }
+  bool live_fire() { return latest_fire_ && stamp_fresh(latest_fire_->header.stamp, target_fresh_); }
+  // 지도 불 중 최근(mapped_fire_freshness_s)에 받은 것만 — 지도에서 지워진 불은 다리가 더 내지 않아 빠진다. 자리를 알면 가장 가까운 것
+  Fire::SharedPtr nearest_mapped(const Pose* at) {
+    Fire::SharedPtr best;
+    double best_d = 1e18;
+    for (auto it = mapped_.begin(); it != mapped_.end();) {
+      if (mono() - it->second.at > mapped_fresh_) {
+        it = mapped_.erase(it);
+        continue;
+      }
+      const auto& f = it->second.fire;
+      const double d = at ? std::hypot(f->position.x - at->x, f->position.y - at->y) : 0.0;
+      if (!best || d < best_d) best = f, best_d = d;
+      ++it;
+    }
+    return best;
   }
   bool target_ready() {
     return target_ && stamp_fresh(target_->header.stamp, target_fresh_) &&
@@ -724,19 +751,19 @@ class ApproachAim : public rclcpp::Node {
     m.header.frame_id = map_frame_;
     m.header.stamp = now();
     m.state = phase_;
-    const auto f = latest_fire_;
-    m.target_ok = f && stamp_fresh(f->header.stamp, target_fresh_);
-    if (f) {
-      m.target_id = f->id;
-      m.target_confidence = f->confidence;
-      m.target_age_s = (now() - rclcpp::Time(f->header.stamp, get_clock()->get_clock_type())).seconds();
-    }
     Pose ps;
     bool have_pose = false;
     try {
       ps = pose();
       have_pose = true;
     } catch (const std::exception&) {
+    }
+    const auto f = live_fire() ? latest_fire_ : nearest_mapped(have_pose ? &ps : nullptr);
+    m.target_ok = f != nullptr;
+    if (f) {
+      m.target_id = f->id;
+      m.target_confidence = f->confidence;
+      m.target_age_s = (now() - rclcpp::Time(f->header.stamp, get_clock()->get_clock_type())).seconds();
     }
     bool mount_ok = false;
     try {
@@ -991,7 +1018,7 @@ class ApproachAim : public rclcpp::Node {
   bool motion_, mount_calibrated_, yaw_drive_verified_, auto_fire_;
   std::string map_frame_, base_frame_, launcher_frame_, yaw_mode_, planner_id_;
   double max_launcher_tilt_, launcher_pitch_deg_, distance_, distance_tol_, radius_, sight_margin_, target_fresh_,
-      shift_limit_, min_conf_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_, max_base_tilt_, plan_timeout_, nav_timeout_,
+      mapped_fresh_, shift_limit_, min_conf_, sensor_fresh_, status_fresh_, costmap_fresh_, tf_fresh_, max_base_tilt_, plan_timeout_, nav_timeout_,
       reacquire_timeout_, stop_dwell_, stop_lin_, stop_ang_, yaw_tol_, yaw_stop_, aim_bias_, yaw_gain_, yaw_min_, yaw_max_, yaw_timeout_,
       yaw_max_err_, shot_timeout_;
   bool trim_enabled_;
@@ -1015,7 +1042,7 @@ class ApproachAim : public rclcpp::Node {
   rclcpp::Publisher<geometry_msgs::msg::Twist>::SharedPtr cmd_pub_;
   rclcpp::Publisher<limo_fire_msgs::msg::AimMetrics>::SharedPtr metrics_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr cand_pub_;
-  rclcpp::Subscription<Fire>::SharedPtr fire_sub_;
+  rclcpp::Subscription<Fire>::SharedPtr fire_sub_, mapped_sub_;
   rclcpp::Subscription<nav_msgs::msg::Odometry>::SharedPtr odom_sub_;
   rclcpp::Subscription<limo_msgs::msg::LimoStatus>::SharedPtr base_sub_;
   rclcpp::Subscription<nav_msgs::msg::OccupancyGrid>::SharedPtr grid_sub_;
@@ -1036,6 +1063,12 @@ class ApproachAim : public rclcpp::Node {
   double phase_at_ = 0, odom_at_ = -1e9, base_at_ = -1e9, grid_at_ = -1e9;
   std::optional<double> stop_since_;
   Fire::SharedPtr latest_fire_, target_;
+  struct Mapped {
+    Fire::SharedPtr fire;
+    double at;   // 받은 때 (mono)
+  };
+  std::map<std::string, Mapped> mapped_;
+  bool from_map_ = false;   // 표적을 카메라가 아니라 지도에서 골랐음
   Vec3 initial_, mount_;
   double mount_yaw_ = 0, aim_yaw_ = 0, yaw_start_err_ = 0;
   std::vector<Candidate> candidates_;

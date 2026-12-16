@@ -15,7 +15,7 @@
 
 | 실행 파일 (노드) | 하는 일 |
 |---|---|
-| `fire_observation_bridge` (`/fire_observation_bridge`) | 물체 지도 `/perception/objects` 에서 **최근 0.5 s 안에 다시 본** `fire` 하나만 `/fire/observations`(`limo_fire_msgs/FireObservation`)로. 저장된 물체를 다시 낸 것은 새 관측으로 치지 않는다(칸 `covariance[35]` = 마지막으로 본 뒤 지난 초). 불이 여럿이면 `target_id` 로 하나를 고르게 하고 넘기지 않는다 |
+| `fire_observation_bridge` (`/fire_observation_bridge`) | 물체 지도 `/perception/objects` 에서 **최근 0.5 s 안에 다시 본** `fire` 하나만 `/fire/observations`(`limo_fire_msgs/FireObservation`)로. 저장된 물체를 다시 낸 것은 새 관측으로 치지 않는다(칸 `covariance[35]` = 마지막으로 본 뒤 지난 초). 불이 여럿이면 `target_id` 로 하나를 고르게 하고 넘기지 않는다. 지도에 올라간 불은 본 지 얼마나 됐든 모두 `/fire/mapped` 로도 낸다(조준 시작용) |
 | `approach_aim` (`/launcher/approach_aim`) | 요청 한 번에 한 바퀴: 접근·좌우 정렬·(auto_fire) 발사 액션 한 번 |
 | `launcher_terminal` | 사람이 따로 연 창에서 `a` `r` `c` `f` `s` `x` `?` `q` |
 
@@ -32,7 +32,7 @@
 | 토픽(냄) | `/cmd_vel` | `geometry_msgs/Twist` | 제자리 회전 `angular.z`(`yaw_rate` 모드), 거리 맞춤 직진 `linear.x`(둘을 같이 내지 않음) |
 | 액션(씀) | `/compute_path_to_pose` · `/navigate_to_pose` | Nav2 | 후보 경로 계획·접근·(nav2 모드) 좌우 정렬 |
 | 액션(씀) | `/launcher/launch` | `limo_fire_msgs/action/Launch` | `auto_fire_enabled` 일 때 `SHOT` 한 번 |
-| 토픽(받음) | `/fire/observations` `/odometry/filtered` `/global_costmap/costmap` `/limo_status` `/launcher/state` · TF `map→base_link` `base_link→launcher_pivot` | | 표적·정지·costmap·주행 모드·발사대 상태·위치·장착 |
+| 토픽(받음) | `/fire/observations` `/fire/mapped` `/odometry/filtered` `/global_costmap/costmap` `/limo_status` `/launcher/state` · TF `map→base_link` `base_link→launcher_pivot` | | 표적(카메라로 방금 본 불, 없으면 지도의 가장 가까운 불로 시작 — 도착해 정렬할 때는 카메라로 다시 봐야 함)·정지·costmap·주행 모드·발사대 상태·위치·장착 |
 
 `shot_done` 은 펌웨어가 장전·발사를 마쳤다는 응답이다. 공의 비행·명중은 재지 않는다.
 

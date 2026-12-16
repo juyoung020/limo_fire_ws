@@ -62,6 +62,8 @@
     # 팽창(inflation_radius 0.45 m)이 시선 끝을 막아 후보가 하나도 안 남는다(2026-11-22 Webots)
     sight_blocked_cost: 100
     target_freshness_s: 2.0
+    # 지도 불(/fire/mapped, 다리가 10 Hz 로 냄)을 이 안에 받은 것만 — 지도에서 지워진 불은 빠짐. 카메라에 지금 안 보여도 이것으로 시작
+    mapped_fire_freshness_s: 1.0
     target_shift_limit_m: 0.6
     min_confidence: 0.5
     sensor_freshness_s: 0.5
@@ -99,6 +101,7 @@
     yaw_rate_max_error_deg: 60.0
     shot_timeout_s: 12.0            # 발사대 액션 결과까지 (다리 자체 기한 8 s 보다 길게)
     fire_topic: /fire/observations
+    mapped_fire_topic: /fire/mapped
     odom_topic: /odometry/filtered
     costmap_topic: /global_costmap/costmap
     limo_status_topic: /limo_status
@@ -113,6 +116,7 @@ fire_observation_bridge:
   ros__parameters:
     objects_topic: /perception/objects
     fire_topic: /fire/observations
+    mapped_topic: /fire/mapped          # 지도에 올라간 불 모두 (본 지 얼마나 됐든)
     target_id: ""                     # 불이 여럿이면 fire-1 처럼 하나
     min_confidence: 0.5
     max_seen_age_s: 0.5               # 이 안에 카메라로 다시 본 것만

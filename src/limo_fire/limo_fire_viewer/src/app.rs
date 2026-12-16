@@ -1207,14 +1207,14 @@ impl App {
             return;
         }
         let tgt = if m.target_id.is_empty() {
-            "표적: 최근 불 관측 없음".to_string()
+            "표적: 지도에 불 없음".to_string()
         } else {
             format!("표적 {} · 신뢰 {:.2} · {:.1} s 전", m.target_id, m.target_confidence, m.target_age_s)
         };
         let cm = if m.control_mode < 0 { "못 받음".to_string() } else { m.control_mode.to_string() };
         // (통과, 글, 안 될 때 할 일)
         let rows: Vec<(bool, String, &str)> = vec![
-            (m.target_ok, tgt, "카메라에 불이 보이게 — YOLO·물체 지도 확인"),
+            (m.target_ok, tgt, "물체 지도에 불이 올라가게 — 한 번 카메라로 보면 됨"),
             (m.remote_auto_ok, format!("리모컨 오토 (control_mode {cm})"), "리모컨 SWB 를 위로"),
             (m.drive_mode_ok, "주행 모드 (제자리 회전)".into(), "/limo_status 차동·메카넘 + yaw_rate_drive_mode_verified"),
             (m.pose_ok, "지도 위치 (map → base_link)".into(), "지도·위치 추정이 늦음 — 로봇 부하 확인"),
