@@ -83,7 +83,7 @@ public:
 };
 
 // 불·연기 감지. 탐지가 hit_window_s 안에 min_hits 장 이상이면 SUCCESS, 위치·크기를 낸다.
-// 위치: use_depth 면 물체 지도(/perception/objects)에서 로봇에 가장 가까운 같은 종류,
+// 위치: use_depth 면 물체 지도(/perception/objects)에서 로봇에 가장 가까운 같은 종류 (거리를 대략으로만 잰 자리면 measured = false),
 //       아니거나 지도에 아직 없으면 카메라 방향으로 approx_distance_m 앞 (대략)
 class IsHazardDetected : public RosCondition
 {
@@ -121,10 +121,10 @@ public:
       double best = 1e9;
       for (const auto & o : ctx_->objects(need<std::string>(*this, "objects_topic"), cls_, 0.0)) {
         const double d = robot ? std::hypot(o.p.x - robot->x, o.p.y - robot->y) : 0.0;
-        if (d < best) {best = d; where = o.p; size = o.size;}
+        if (d < best) {best = d; where = o.p; size = o.size; measured = !o.rough;}
       }
     }
-    if (!where) {
+    if (!where || !measured) {   // 지도 자리가 대략뿐이면 이 장의 깊이로 재 본다
       // 마지막으로 찍힌 장에서 가장 확실한 상자 → 깊이로 잰 지도 위치 (깊이가 없으면 고정 거리로 대략)
       const vision_msgs::msg::BoundingBox2D * box = nullptr;
       double best = -1;
@@ -137,14 +137,16 @@ public:
         }
       }
       const auto fix = box ? ctx_->locate_box(*box) : std::nullopt;
-      if (!fix) {return NodeStatus::FAILURE;}   // 카메라 정보·TF 가 없으면 위치를 낼 수 없다
-      if (!fix->measured) {
+      if (!where && !fix) {return NodeStatus::FAILURE;}   // 카메라 정보·TF 가 없으면 위치를 낼 수 없다
+      if (!where && !fix->measured) {
         RCLCPP_WARN_THROTTLE(ctx_->logger(), *ctx_->node()->get_clock(), 10000,
           "%s 거리를 깊이로 못 잼 — 카메라 앞 %.1f m 로 대략", cls_.c_str(), ctx_->param<double>("approx_distance_m"));
       }
-      where = fix->p;
-      measured = fix->measured;
-      if (size <= 0) {size = fix->width_m;}
+      if (!where || (fix && fix->measured)) {
+        where = fix->p;
+        measured = fix->measured;
+        if (size <= 0) {size = fix->width_m;}
+      }
     }
     setOutput("location", *where);
     setOutput("measured", measured);

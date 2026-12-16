@@ -67,7 +67,7 @@ panels:
     depth: /perception/detection_depth   # 거리를 잰 탐지만 (object_map)
     class: fire
     min_score: 0.5
-    min_hits: 5             # window_s 동안 이만큼 보여야 불로 침
+    min_hits: 3             # window_s 동안 이만큼 보여야 불로 침
     window_s: 1.0
     stale_s: 2.0            # 탐지가 이만큼 안 오면 꺼진 것
   launcher:                 # 발사 모드 (limo_fire_esp32_bridge /launcher/* · limo_fire_hardware approach_aim)

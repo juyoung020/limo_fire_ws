@@ -228,6 +228,26 @@ inline double flame_depth(double mask_z, double valid_frac, double min_valid, st
   return std::numeric_limits<double>::quiet_NaN();
 }
 
+// 대략 거리 (rough_classes — 멀리 있는 작은 불): 제 방법으로 못 잰 장을 버리지 않고 지도에 "대략" 으로 올리려고
+//   ① 물체 픽셀 깊이 몇 개라도(min_px) → ② 바로 아래 띠 → ③ 상자 둘레에서 가까운 쪽 30 % → ④ 바닥 광선. 다 없으면 NaN. 벡터는 순서가 바뀜
+inline double rough_depth(std::vector<float> & mask_px, std::vector<float> & band, std::vector<float> & around, bool floor_ok, double floor_z,
+  size_t min_px = 3, size_t min_band_px = 10)
+{
+  if (mask_px.size() >= min_px) {return percentile_of(mask_px, 0.5);}
+  if (band.size() >= min_band_px) {return percentile_of(band, 0.5);}
+  if (around.size() >= min_band_px) {return percentile_of(around, 0.3);}
+  return floor_ok && std::isfinite(floor_z) ? floor_z : std::numeric_limits<double>::quiet_NaN();
+}
+
+// 카메라(cx, cy)에서 본 두 자리가 같은 물체일 수 있나: 방향 차가 bearing 안이고 거리 차가 range 안 (대략 잰 거리는 앞뒤로만 크게 틀림)
+inline bool same_sight(double cx, double cy, double ax, double ay, double bx, double by, double bearing, double range)
+{
+  const double da = std::hypot(ax - cx, ay - cy), db = std::hypot(bx - cx, by - cy);
+  if (da < 1e-3 || db < 1e-3) {return true;}
+  const double turn = std::remainder(std::atan2(ay - cy, ax - cx) - std::atan2(by - cy, bx - cx), 2 * M_PI);
+  return std::fabs(turn) <= bearing && std::fabs(da - db) <= range;
+}
+
 }  // namespace limo_fire_perception
 
 #endif  // LIMO_FIRE_PERCEPTION__OBJECT_DEPTH_HPP_

@@ -134,7 +134,7 @@ PY
 
 탐지 상자 + 컬러에 정렬된 깊이 영상 + TF(`map ← camera_color_optical_frame`) → 물체의 지도 좌표 → `/perception/markers` (MarkerArray, 클래스별 색 기둥 + 이름).
 분할 모델이면 같은 시각의 `/perception/mask` 에서 그 물체 픽셀만 골라, 픽셀 무게중심 방향 + 그 픽셀 깊이의 가운데 값으로 위치를 잰다(배경·뒤 벽이 안 섞임). 불은 마스크 픽셀 수로 앞면 넓이(m²)도 재서 현황판에 보인다.
-마스크가 없으면(탐지 전용 엔진) 상자 가운데 50 % 깊이의 하위 30 % 값을 거리로 쓴다(얇은 소화기 뒤 벽 무시). 같은 클래스가 0.8 m 안이면 같은 물체로 합치며, 5 번 이상 본 것만 올린다. 값은 `config/yolo_fire.yaml`.
+마스크가 없으면(탐지 전용 엔진) 상자 가운데 50 % 깊이의 하위 30 % 값을 거리로 쓴다(얇은 소화기 뒤 벽 무시). 같은 클래스가 0.8 m 안이면 같은 물체로 합치며, 5 번(불은 3 번) 이상 본 것만 올린다. 값은 `config/yolo_fire.yaml`.
 `map` 프레임이 있어야 하므로 SLAM(Cartographer) 또는 AMCL 과 같이 돌린다.
 다른 노드가 읽는 물체 목록은 `/perception/objects` (`vision_msgs/Detection3DArray`, map frame, 지도에 올라간 것만): `id` 는 `fire-1` 꼴, 결과 클래스·최고 점수, 위치, `bbox.size.y` = 앞면 넓이의 제곱근(m, 모르면 0). 임무 BT([limo_fire_bt](../limo_fire_bt/README.md))가 불 위치·크기·사람 수를 여기서 읽는다. 마커는 표시용이라 읽지 않는다.
 
@@ -143,6 +143,11 @@ PY
 - 지도: `/perception/objects` 로 물체 표지(불꽃·소화기·비상구·사람·문·계단)와 이름표, 불 위험 원. 오른쪽 **찾은 물체** 칸에서 보기·가기
 - 마커 `/perception/markers`(아이콘 배지 `icons/` + 번호 라벨)·현황판 `/perception/summary` 는 노드가 그대로 내고, 뷰어에서는 `viewer.yaml` 로 켜야 보임
 - 지도 물체 모두 지우기: `ros2 service call /perception/clear_objects std_srvs/srv/Trigger`
+- 연기 모드가 켜지는 순간(`/smoke_mode/active` 꺼짐 → 켜짐) 저장된 물체를 스스로 비운다(`clear_on_smoke`). 지도와 `objects_file` 은 그대로이고, 그 뒤 새로 본 것은 다시 올라간다.
+- **멀리 있는 작은 불**: 물체 픽셀에 깊이가 10 개도 안 잡혀 거리를 못 잰 장도 버리지 않고 대략 거리로 올린다(`rough_classes`, 지금은 fire). 물체 픽셀 몇 개 → 바로 아래 띠 → 상자 둘레 → 바닥 광선 순.
+  불은 3 장이면 올린다(`class_min_hits`, 이어서일 필요 없음). 대략 자리는 `/perception/objects` `results[0].pose.covariance[34]` = 1 — 방향은 맞고 앞뒤로 틀릴 수 있어 **조준은 쓰지 않고**(fire_observation_bridge), 임무 BT 는 못 잰 것으로 보고 다가가 다시 잰다.
+  제대로 재면 같은 번호 그대로 그 자리로 옮겨진다. 물체 지도 파일에는 저장하지 않는다.
+  근거: 2026-12-16 16:35 실물 녹화에서 약 1.9 m 앞 불(폭 17 ~ 20 px)이 점수 0.5 넘게 7 장 보였는데 거리를 잰 것은 3 장이라 5 장을 못 채워 안 올랐다. 고친 뒤는 PC 합성 장면으로만 확인, 실물 시험 전.
 
 ```bash
 # Webots: 로봇 + 저장 지도 + Nav2 + 인식 + 운용 화면 한 번에
@@ -211,7 +216,7 @@ ros2 launch limo_fire_bringup sim.launch.xml world:=limo_fire_maze perception:=t
 불꽃처럼 깊이 카메라가 비거나 틀리는 물체를 위해, 마스크 밑동(맨 아래 5 % 줄의 가운데 열) 픽셀을 지나는 카메라 광선이 바닥면(base_link 높이 − 0.145 m, `limo_pro_base.xacro`)과 만나는 거리를 잰다.
 `prefer_floor_classes`(기본 fire · smoke)는 마스크 깊이와 `fuse_tol_m + fuse_tol_frac × 거리` 넘게 다르면 바닥 광선 거리를, 다른 클래스는 마스크 깊이를 쓰고, 마스크 깊이가 없으면 바닥 광선 거리를 쓴다.
 `mask_only_classes`(yolo_fire.yaml 은 fire — 발사대 과녁은 깊이가 잘 잡힘, 2026-11-26)는 이 둘보다 앞선다: 분할 마스크 픽셀 깊이(가운데 값)로만 재고,
-마스크나 깊이 픽셀(10 개)이 모자란 장은 버린다(상자 · 바닥 광선으로 메우지 않음). 진짜 불꽃처럼 깊이가 비는 물체면 목록에서 빼야 지도에 오른다.
+마스크나 깊이 픽셀(10 개)이 모자란 장은 조준에 안 쓴다(상자 · 바닥 광선으로 메우지 않음). 물체 지도에는 `rough_classes` 면 대략 자리로 올린다. 진짜 불꽃처럼 깊이가 비는 물체면 목록에서 빼야 지도에 오른다.
 장마다 이 클래스(불)만 마스크 깊이로 잰 탐지를 `~/detection_depth`(vision_msgs/Detection2DArray, 탐지 상자·클래스·점수 그대로 + `results[0].pose.pose.position` = 카메라 좌표, z = 거리 m)로 내고(다른 클래스는 안 냄), 운용 화면이 카메라 영상 상자 아래에 "불 2.13 m" 처럼 그린다.
 바닥면은 지금 고정(로봇 높이) — 깊이로 바닥면을 맞추는 일(바닥 위 낮은 물체 작업)이 끝나면 그 면으로 바꿀 자리.
 

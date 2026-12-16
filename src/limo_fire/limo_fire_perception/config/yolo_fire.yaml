@@ -70,6 +70,16 @@
     icon_size: 0.6       # m, 지도 아이콘 지름
     view_angle: 0.0      # rad, 화면 위에서 보기 각도(limo_fire_viewer viewer.yaml view.angle)와 같게. 아이콘·라벨을 화면 위쪽에 맞춘다
     robot_frame: base_link
-    min_hits: 5          # 이만큼 본 것만 지도에 올림 (잘못 탐지 한두 번은 무시)
+    min_hits: 5          # 이만큼 본 것만 지도에 올림 (잘못 탐지 한두 번은 무시). 이어서일 필요 없이 같은 자리에서 본 장을 다 셈
+    class_min_hits: ["fire=3"]   # 클래스별 "이름=장". 불은 멀리서 스치듯 보여도 올림 (2026-12-16 16:35 녹화: 1.9 m 앞 불이 7 장 보였는데 거리를 잰 3 장만 세어 안 올랐음)
+    # 거리를 못 잰 장도 "대략" 으로 올리는 클래스 (멀리 있는 작은 불은 마스크에 깊이 픽셀이 10 개가 안 됨). 물체 픽셀 몇 개 → 아래 띠 → 상자 둘레 → 바닥 광선 순.
+    #   대략 자리는 /perception/objects covariance[34] = 1: 조준은 안 쓰고 임무 BT 는 다가가 다시 잼. 제대로 재면 그 자리로 옮겨지고, 파일에는 저장 안 함
+    rough_classes: ["fire"]
+    rough_max_depth: 8.0     # m, 상자 둘레 깊이를 이만큼까지 씀 (max_depth 보다 멀리, 잠정)
+    rough_bearing_deg: 10.0  # 이 각도 · rough_range_m 안이면 같은 불로 침 (대략 거리는 앞뒤로 크게 틀림, 잠정)
+    rough_range_m: 2.0
+    rough_neg_depth: 1.5     # m, 대략 자리는 이 안까지 다가갔는데도 안 보일 때만 지움 (잠정)
     class_names: [fire, smoke, fire_extinguisher, exit_sign, person, door, stairs]
+    clear_on_smoke: true  # 연기 모드가 켜지는 순간 저장된 물체를 비움 (지도 · objects_file 은 그대로, 그 뒤 새로 본 것은 다시 올라감)
+    smoke_topic: /smoke_mode/active   # std_msgs/Bool
     objects_file: ""      # 물체 지도 파일. 있으면 켤 때 읽음 (navigation.launch.xml 이 저장 지도 옆 <이름>_objects.txt 를 줌)

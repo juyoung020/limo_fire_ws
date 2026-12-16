@@ -32,6 +32,7 @@
 #include <rviz_2d_overlay_msgs/msg/overlay_text.hpp>
 #include <sensor_msgs/msg/camera_info.hpp>
 #include <sensor_msgs/msg/image.hpp>
+#include <std_msgs/msg/bool.hpp>
 #include <std_msgs/msg/string.hpp>
 #include <std_srvs/srv/trigger.hpp>
 #include <tf2_geometry_msgs/tf2_geometry_msgs.hpp>
@@ -221,16 +222,24 @@ public:
     // 지도에 올린 물체를 모두 지운다: ros2 service call /perception/clear_objects std_srvs/srv/Trigger
     clear_srv_ = create_service<std_srvs::srv::Trigger>("clear_objects",
         [this](std_srvs::srv::Trigger::Request::SharedPtr, std_srvs::srv::Trigger::Response::SharedPtr res) {
-          landmarks_.clear();
-          std::fill(counters_.begin(), counters_.end(), 0);
-          visualization_msgs::msg::MarkerArray arr;
-          arr.markers.emplace_back().action = Marker::DELETEALL;
-          marker_pub_->publish(arr);
+          clear_objects();
           res->success = true;
           res->message = "지도 물체를 모두 지웠음";
         });
 
     // 물체 지도 저장: ~/save (objects_file 에) · ~/save_to (std_msgs/String 경로 — save_map.launch.xml 이 지도 옆에) · ~/load
+    // 연기 모드를 켜는 순간 저장된 물체를 비운다 (지도 · 저장 파일은 그대로): 연기 속에서는 옛 물체가 아직 거기 있는지 카메라로 확인할 수 없음
+    if (declare_parameter<bool>("clear_on_smoke", true)) {
+      smoke_sub_ = create_subscription<std_msgs::msg::Bool>(declare_parameter<std::string>("smoke_topic", "/smoke_mode/active"),
+          rclcpp::QoS(1).transient_local().reliable(), [this](std_msgs::msg::Bool::ConstSharedPtr m) {
+            if (m->data && smoke_ == 0) {
+              const size_t n = std::count_if(landmarks_.begin(), landmarks_.end(), [](const Landmark & l) {return l.number > 0 && !l.gone;});
+              clear_objects();
+              RCLCPP_INFO(get_logger(), "연기 모드 켜짐 — 지도 위 물체 %zu 개를 비움 (지도는 그대로)", n);
+            }
+            smoke_ = m->data ? 1 : 0;
+          });
+    }
     save_srv_ = create_service<std_srvs::srv::Trigger>("save_objects",
         [this](std_srvs::srv::Trigger::Request::SharedPtr, std_srvs::srv::Trigger::Response::SharedPtr res) {
           res->success = !objects_file_.empty() && save(objects_file_);
@@ -299,6 +308,24 @@ public:
         RCLCPP_WARN(get_logger(), "class_min_scores '%s' 의 점수를 못 읽음 — 무시", e.c_str());
       }
     }
+    // 클래스별 지도에 올리는 장 수 "이름=장" (안 적은 클래스는 min_hits)
+    need_.assign(class_names_.size(), min_hits_);
+    for (const auto & e : declare_parameter<std::vector<std::string>>("class_min_hits", std::vector<std::string>{})) {
+      const auto eq = e.find('=');
+      const int c = eq == std::string::npos ? -1 : class_index(e.substr(0, eq));
+      const int n = eq == std::string::npos ? 0 : std::atoi(e.c_str() + eq + 1);
+      if (c < 0 || n < 1) {
+        if (!e.empty()) {RCLCPP_WARN(get_logger(), "class_min_hits '%s' 를 모름 (클래스=장 수) — 무시", e.c_str());}
+        continue;
+      }
+      need_[static_cast<size_t>(c)] = n;
+    }
+    // 거리를 제 방법으로 못 잰 장도 대략 거리로 지도에 올리는 클래스 (object_depth.hpp rough_depth). 제대로 재면 그 자리로 옮긴다
+    rough_ = declare_parameter<std::vector<std::string>>("rough_classes", std::vector<std::string>{});
+    rough_max_depth_ = declare_parameter<double>("rough_max_depth", 8.0);
+    rough_bearing_ = declare_parameter<double>("rough_bearing_deg", 10.0) * M_PI / 180.0;
+    rough_range_ = declare_parameter<double>("rough_range_m", 2.0);
+    rough_neg_depth_ = declare_parameter<double>("rough_neg_depth", 1.5);
     // 클래스별 거리 재는 법 "이름=방법" (object_depth.hpp: default · floor_or_frame · plane · flame). 안 적은 클래스는 default (지금까지 방법)
     depth_modes_.assign(class_names_.size(), DepthMode::kDefault);
     for (const auto & e : declare_parameter<std::vector<std::string>>("class_depth_modes", std::vector<std::string>{})) {
@@ -413,6 +440,7 @@ private:
     bool gone = false;       // 없어짐 (못 본 수 neg_misses 번 · 움직이는 클래스는 dynamic_ttl 초) — 표시·목록·저장에서 뺌, 같은 자리 탐지는 새 물체로
     bool deleted = false;    // 없어진 물체 마커를 지웠음
     FacingSamples facing = {};    // 정면 찾기: 본 방향별 겉보기 폭 (facing_classes 만)
+    bool rough = false;      // 거리를 대략으로만 잼 (rough_classes) — 방향은 맞고 앞뒤로 틀릴 수 있음. 제대로 재면 풀림
   };
 
   // 탐지 하나를 지도에 올릴 값: 영상 좌표 (u, v), 거리 z, 앞면 넓이
@@ -710,7 +738,18 @@ private:
       bool from_mask = mask_ok && mode == DepthMode::kDefault;   // 최종 거리가 마스크 픽셀 깊이인가 (detection_depth 에 냄)
       FlameSource flame_src = FlameSource::kNone;   // flame 방법이면 거리 출처 (detection_depth 에 냄)
       if (mode == DepthMode::kDefault && mask_only) {
-        if (!mask_ok) {continue;}   // 분할 픽셀 깊이가 없으면 이 장은 안 씀
+        if (!mask_ok) {   // 분할 픽셀 깊이가 모자람: 대략 거리로 지도에만 올림(조준이 쓰는 detection_depth 에는 안 냄). 그 클래스가 아니면 이 장은 안 씀
+          if (std::find(rough_.begin(), rough_.end(), class_names_[cls]) != rough_.end()) {
+            if (scanned && sc.n > 0) {m.u = sc.su / sc.n; m.v = sc.sv / sc.n;}
+            if (scanned) {band_pixels(*depth, *mask, sc, sx, sy);} else {band_.clear();}
+            auto own = vals_;
+            if (!scanned) {own.clear();}
+            around_pixels(*depth, d.bbox, sx, sy);
+            add_rough(cls, m.u, m.v, rough_depth(own, band_, around_, base_ok, b.z), tf, fx, fy, cx, cy, d.results[0].hypothesis.score, d.bbox.size_x,
+              seen_now);
+          }
+          continue;
+        }
       } else if (mode == DepthMode::kDefault) {
         if (!mask_ok) {
           m.z = box_depth(*depth, m.u * sx, m.v * sy, d.bbox.size_x * sx, d.bbox.size_y * sy);
@@ -760,6 +799,7 @@ private:
       tf2::doTransform(p_cam, p_map, tf);
       const double view_yaw = std::atan2(p_map.point.y - tf.transform.translation.y,
           p_map.point.x - tf.transform.translation.x);
+      settle_rough(cls, p_map.point.x, p_map.point.y, p_map.point.z, tf.transform.translation.x, tf.transform.translation.y);
       const size_t idx = add_seen(seen_now, cls, p_map.point.x, p_map.point.y, p_map.point.z, view_yaw,
           d.results[0].hypothesis.score, m.area, d.bbox.size_x * m.z / fx);
       if (facing_cls_[static_cast<size_t>(cls)]) {
@@ -772,6 +812,15 @@ private:
     }
     negative_evidence(*depth, info, tf, sx, sy, fx, fy, cx, cy, seen_now);
     depth_pub_->publish(std::move(depth_out));
+  }
+
+  void clear_objects()
+  {
+    landmarks_.clear();
+    std::fill(counters_.begin(), counters_.end(), 0);
+    visualization_msgs::msg::MarkerArray arr;
+    arr.markers.emplace_back().action = Marker::DELETEALL;
+    marker_pub_->publish(arr);
   }
 
   // 물체 목록에 넣고 그 물체의 번호(landmarks_ 안 위치)를 돌려준다
@@ -850,13 +899,94 @@ private:
     best->last_seen = t_now;
     best->hits++;
     best->best_score = std::max(best->best_score, score);
-    const int need = min_hits_;
-    if (best->hits >= need && best->number == 0) {
-      best->number = ++counters_[cls];
-      RCLCPP_INFO(get_logger(), "지도에 추가: %s %d (%.2f, %.2f)", style_of(class_names_[cls]).tag, best->number,
-        best->x, best->y);
-    }
+    promote(*best);
     return static_cast<size_t>(best - landmarks_.data());
+  }
+
+  // 넉넉히 본 물체에 번호를 매겨 지도에 올림
+  void promote(Landmark & l)
+  {
+    const size_t c = static_cast<size_t>(l.cls);
+    if (l.number > 0 || l.hits < (c < need_.size() ? need_[c] : min_hits_)) {return;}
+    l.number = ++counters_[c];
+    RCLCPP_INFO(get_logger(), "지도에 추가: %s %d (%.2f, %.2f)%s", style_of(class_names_[c]).tag, l.number, l.x, l.y, l.rough ? " — 거리는 대략" : "");
+  }
+
+  // 상자를 두 배로 넓힌 곳의 깊이 (rough_max_depth 까지) → around_
+  void around_pixels(const sensor_msgs::msg::Image & depth, const vision_msgs::msg::BoundingBox2D & box, double sx, double sy)
+  {
+    around_.clear();
+    const bool u16 = depth.encoding == "16UC1";
+    const int x0 = std::max(0, static_cast<int>((box.center.position.x - box.size_x) * sx));
+    const int x1 = std::min(static_cast<int>(depth.width) - 1, static_cast<int>((box.center.position.x + box.size_x) * sx));
+    const int y0 = std::max(0, static_cast<int>((box.center.position.y - box.size_y) * sy));
+    const int y1 = std::min(static_cast<int>(depth.height) - 1, static_cast<int>((box.center.position.y + box.size_y) * sy));
+    for (int y = y0; y <= y1; ++y) {
+      const uint8_t * row = depth.data.data() + static_cast<size_t>(y) * depth.step;
+      for (int x = x0; x <= x1; ++x) {
+        const float d = depth_px(row, x, u16);
+        if (std::isfinite(d) && d >= min_depth_ && d <= rough_max_depth_) {around_.push_back(d);}
+      }
+    }
+  }
+
+  // 거리를 대략으로만 잰 장: 같은 방향에 이미 아는 물체가 있으면 본 것으로만 세고(제대로 잰 자리는 안 건드림), 없으면 대략 자리로 새로 둔다
+  void add_rough(int cls, double u, double v, double z, const geometry_msgs::msg::TransformStamped & tf, double fx, double fy, double cx, double cy,
+    double score, double width_px, std::vector<size_t> & seen)
+  {
+    if (!std::isfinite(z)) {return;}
+    geometry_msgs::msg::PointStamped c, p;
+    c.point.x = (u - cx) * z / fx;
+    c.point.y = (v - cy) * z / fy;
+    c.point.z = z;
+    tf2::doTransform(c, p, tf);
+    const double ox = tf.transform.translation.x, oy = tf.transform.translation.y;
+    Landmark * best = nullptr;
+    double best_d = 1e9;
+    for (auto & l : landmarks_) {
+      if (l.cls != cls || l.gone) {continue;}
+      const double d = std::hypot(l.x - p.point.x, l.y - p.point.y);
+      if (d < best_d && (d < merge_radii_[cls] || same_sight(ox, oy, l.x, l.y, p.point.x, p.point.y, rough_bearing_, rough_range_))) {best = &l; best_d = d;}
+    }
+    if (!best) {
+      landmarks_.push_back({cls, 0, p.point.x, p.point.y, p.point.z, std::atan2(p.point.y - oy, p.point.x - ox), 0, score, 0.0, width_px * z / fx, t_obs_, {}});
+      best = &landmarks_.back();
+      best->rough = true;
+    }
+    ++best->hits;
+    if (best->rough) {
+      const double a = 1.0 / std::min(best->hits, 20);
+      best->x += a * (p.point.x - best->x);
+      best->y += a * (p.point.y - best->y);
+      best->z += a * (p.point.z - best->z);
+    }
+    best->last_seen = t_obs_;
+    best->best_score = std::max(best->best_score, score);
+    best->misses = 0;
+    promote(*best);
+    seen.push_back(static_cast<size_t>(best - landmarks_.data()));
+  }
+
+  // 제대로 잰 자리가 나왔을 때: 같은 방향의 대략 물체를 그 자리로 옮겨 제대로 잰 것으로 바꾼다. 그 자리에 이미 잰 물체가 있으면 대략 쪽을 없앤다(같은 것이 둘로 안 남게)
+  void settle_rough(int cls, double x, double y, double z, double ox, double oy)
+  {
+    const auto near = [&](const Landmark & l) {return std::hypot(l.x - x, l.y - y) < merge_radii_[cls];};
+    const bool known = std::any_of(landmarks_.begin(), landmarks_.end(),
+        [&](const Landmark & l) {return l.cls == cls && !l.gone && !l.rough && near(l);});
+    bool moved = false;
+    for (auto & l : landmarks_) {
+      if (l.cls != cls || l.gone || !l.rough || !(near(l) || same_sight(ox, oy, l.x, l.y, x, y, rough_bearing_, rough_range_))) {continue;}
+      if (known || moved) {l.gone = true; continue;}
+      if (l.number > 0) {
+        RCLCPP_INFO(get_logger(), "거리를 제대로 잼: %s-%d (%.2f, %.2f) → (%.2f, %.2f)", class_names_[cls].c_str(), l.number, l.x, l.y, x, y);
+      }
+      l.x = x;
+      l.y = y;
+      l.z = z;
+      l.rough = false;
+      l.hits = std::min(l.hits, 3);   // 자리 평균은 새로 쌓이게 (번호는 그대로)
+      moved = true;
+    }
   }
 
   struct Base
@@ -983,7 +1113,8 @@ private:
       }
       if (std::find(seen.begin(), seen.end(), i) != seen.end()) {continue;}
       const tf2::Vector3 pc = inv * tf2::Vector3(l.x, l.y, l.z);
-      if (pc.z() < min_depth_ || pc.z() > neg_max_depth_) {continue;}
+      // 대략 잰 것은 멀어서 띄엄띄엄 잡히므로 가까이 갔을 때만 "없어짐" 을 따진다
+      if (pc.z() < min_depth_ || pc.z() > (l.rough ? std::min(rough_neg_depth_, neg_max_depth_) : neg_max_depth_)) {continue;}
       const double u = fx * pc.x() / pc.z() + cx, v = fy * pc.y() / pc.z() + cy;
       const double mu = neg_margin_ * info.width, mv = neg_margin_ * info.height;
       if (u < mu || v < mv || u >= info.width - mu || v >= info.height - mv) {continue;}
@@ -1018,7 +1149,7 @@ private:
     f << "# limo_fire object map v1 (frame " << map_frame_ << ", cell " << cell_size_ << " m): class number x y z yaw hits best_score area ext last_seen n_cells gx,gy,count ...\n";
     int n = 0;
     for (const auto & l : landmarks_) {
-      if (l.number == 0 || l.gone) {continue;}
+      if (l.number == 0 || l.gone || l.rough) {continue;}   // 대략 자리는 저장하지 않음
       char buf[256];
       std::snprintf(buf, sizeof(buf), "%s %d %.3f %.3f %.3f %.3f %d %.3f %.4f %.3f %.1f %zu", class_names_[l.cls].c_str(), l.number,
         l.x, l.y, l.z, l.yaw, l.hits, l.best_score, l.area, l.ext, l.last_seen, l.cells.size());
@@ -1253,6 +1384,7 @@ private:
       h.pose.pose.position.z = l.base_n > 0 ? l.bz : l.z;
       h.pose.pose.orientation.w = 1.0;
       h.pose.covariance[35] = std::max(0.0, now().seconds() - l.last_seen);   // 마지막으로 본 뒤 지난 초 (공분산 칸을 빌려 씀 — explorer 물체 후보 seen_s)
+      h.pose.covariance[34] = l.rough ? 1.0 : 0.0;   // 1 = 거리는 대략 (방향만 맞음) — 조준은 안 쓰고, 임무는 다가가서 다시 잰다
       if (facing_cls_[static_cast<size_t>(l.cls)]) {
         const auto f = l.facing.estimate(facing_cfg_);
         h.pose.covariance[30] = f.valid ? 1.0 : 0.0;
@@ -1349,6 +1481,10 @@ private:
   std::vector<double> label_offset_;
   double icon_size_, view_angle_;
   int min_hits_;
+  std::vector<int> need_;            // 클래스별 지도에 올리는 장 수 (class_min_hits)
+  std::vector<std::string> rough_;   // 대략 거리로도 올리는 클래스
+  std::vector<float> around_;        // 상자 둘레 깊이 (around_pixels)
+  double rough_max_depth_ = 8.0, rough_bearing_ = 0.17, rough_range_ = 2.0, rough_neg_depth_ = 1.5;
   std::vector<std::string> class_names_;
   std::vector<Landmark> landmarks_;
   std::vector<int> counters_;
@@ -1409,6 +1545,8 @@ private:
   rclcpp::Publisher<vision_msgs::msg::Detection3DArray>::SharedPtr objects_pub_;
   rclcpp::Publisher<vision_msgs::msg::Detection2DArray>::SharedPtr depth_pub_;
   rclcpp::Service<std_srvs::srv::Trigger>::SharedPtr clear_srv_;
+  rclcpp::Subscription<std_msgs::msg::Bool>::SharedPtr smoke_sub_;
+  int smoke_ = -1;   // 연기 모드: -1 아직 모름 · 0 꺼짐 · 1 켜짐 (꺼짐 → 켜짐일 때만 비움)
   rclcpp::TimerBase::SharedPtr timer_, proc_timer_;
 };
 

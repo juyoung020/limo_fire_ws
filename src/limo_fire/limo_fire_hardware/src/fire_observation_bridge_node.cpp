@@ -43,6 +43,7 @@ class FireObservationBridge : public rclcpp::Node {
         o.class_id = d.results[0].hypothesis.class_id;
         o.score = d.results[0].hypothesis.score;
         o.seen_age_s = d.results[0].pose.covariance[35];
+        o.rough = d.results[0].pose.covariance[34] > 0.5;
       }
       o.position = {d.bbox.center.position.x, d.bbox.center.position.y, d.bbox.center.position.z};
       objs.push_back(o);

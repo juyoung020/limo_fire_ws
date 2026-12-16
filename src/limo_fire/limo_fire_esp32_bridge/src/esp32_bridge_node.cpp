@@ -3,7 +3,7 @@
 //         레이더 → geometry_msgs/PoseArray. 토픽·프레임은 시뮬(Webots LimoFire)과 같다.
 //   발사대: 액션 /launcher/launch (limo_fire_msgs/action/Launch: 장전·발사·장전+발사, 취소 = x), 서비스 /launcher/enable (std_srvs/SetBool),
 //         상태 /launcher/state(짧은 영문, TRANSIENT_LOCAL) · /launcher/status(한글 한 줄, TRANSIENT_LOCAL). 레버 명령 각은 /diagnostics 에만.
-//   스피커: 서비스 speaker.service (기본 /speaker/evacuation, std_srvs/SetBool — 연기 속 수색이 사람을 찾으면 대피 안내) · 상태 /speaker/state (TRANSIENT_LOCAL).
+//   스피커: 서비스 speaker.service (기본 /speaker/evacuation, std_srvs/SetBool — 불을 찾으면 대피 안내: 임무 BT · 연기 속 수색) · 상태 /speaker/state (TRANSIENT_LOCAL).
 //         켜면 펌웨어가 안내 소리를 끌 때까지 되풀이한다. 규칙은 speaker_logic.hpp.
 //   초음파 보정(sonar_calib.hpp): 온도 음속 · 센서마다 scale·offset_m · 가운데값 필터 — 돌리는 중에 ros2 param set 으로 바꿀 수 있다.
 //   건강: /diagnostics (diagnostic_updater) — 포트·살아 있음·줄 종류별 빈도·깨진 줄·펌웨어 재시작·발사대 고장.

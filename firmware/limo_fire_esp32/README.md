@@ -81,7 +81,7 @@ ROS 쪽은 [limo_fire_esp32_bridge](../../src/limo_fire/limo_fire_esp32_bridge/R
 I2S 앰프 MAX98357A(BCLK GPIO 12 · LRC 13 · DIN 14, 전원 5 V 강압 줄 — [docs/wiring.md](../../docs/wiring.md) "스피커")로 3 W 8 Ω 스피커를 울린다.
 안내 소리 `include/evacuation_clip.h`(사이렌 2.1 s + 한국어 안내, 모두 7.1 s, 16 kHz 16 비트 모노, 플래시 222 KB)를 끝까지 틀고 1.5 s 쉰 뒤 되풀이 — 끌 때까지.
 발사대와 같은 포트·같은 글자 한 줄 명령이고, `p` 로 시작하는 줄만 스피커로 간다(발사대가 움직이는 중에도 바로 듣는다).
-ROS 쪽은 다리의 서비스 `/speaker/evacuation`(`std_srvs/SetBool`) — 연기 속 수색(`smoke_search`)이 사람을 찾으면 부른다.
+ROS 쪽은 다리의 서비스 `/speaker/evacuation`(`std_srvs/SetBool`) — 불을 찾으면 임무 BT 와 연기 속 수색(`smoke_search`)이 부른다.
 
 | 명령 | 하는 일 | 응답 (`$SP,…`) |
 |---|---|---|

@@ -58,6 +58,7 @@ struct MapObject
   std::string id;
   double score = 0;
   MapPoint p;
+  bool rough = false;   // 거리를 대략으로만 잰 자리 (object_map covariance[34])
   double size = 0;   // 폭 (m): 앞면 넓이의 제곱근, 마스크로 못 잰 물체는 상자 너비. 모르면 0
 };
 

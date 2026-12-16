@@ -267,6 +267,13 @@ TEST(FireSelection, TwoFiresNeedExplicitTarget) {
   EXPECT_EQ(select_live_fire(pair, "", 0.5, 0.5).index, -1);
   EXPECT_EQ(select_live_fire(pair, "fire-2", 0.5, 0.5).index, 1);
 }
+// 거리를 대략으로만 잰 불에는 조준하지 않는다
+TEST(FireSelection, RoughDistanceIsNotAimedAt) {
+  auto far = fire("fire-2");
+  far.rough = true;
+  EXPECT_EQ(select_live_fire({far}, "", 0.5, 0.5).index, -1);
+  EXPECT_EQ(select_live_fire({far, fire("fire-1")}, "", 0.5, 0.5).index, 1);
+}
 TEST(FireSelection, FreshFireIsSelected) {
   const auto p = select_live_fire({fire()}, "", 0.5, 0.5);
   EXPECT_EQ(p.index, 0);

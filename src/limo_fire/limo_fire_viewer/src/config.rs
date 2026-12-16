@@ -203,7 +203,7 @@ impl Default for FirePanelCfg {
             depth: "/perception/detection_depth".into(),
             class: "fire".into(),
             min_score: 0.5,
-            min_hits: 5,
+            min_hits: 3,
             window_s: 1.0,
             stale_s: 2.0,
         }

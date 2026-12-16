@@ -94,28 +94,28 @@ TEST(SmokeSearch, BodySizeTellsNearFromFar) {
   EXPECT_TRUE(hot_blobs(std::vector<float>(32 * 24, 19.5f), 32, 24, 27.0, 4.0).empty());
   EXPECT_TRUE(hot_blobs({}, 32, 24, 27.0, 4.0).empty());
 }
-// 사람을 찾으면 hold 동안 한 번 방송, 같은 자리 둘레에서는 다시 안 틀고, 떨어진 곳에서 새로 찾으면 다시 튼다
+// 불을 찾으면 hold 동안 한 번 방송, 같은 자리 둘레에서는 다시 안 틀고, 떨어진 곳에서 새로 찾으면 다시 튼다
 TEST(SmokeSearch, AnnounceOncePerPlace) {
   AnnounceTimer a(10.0, 1.5);
-  EXPECT_FALSE(a.people(0, 0.0, 0, 0));
-  EXPECT_TRUE(a.people(1, 1.0, 0, 0));      // 첫 사람: 켬
+  EXPECT_FALSE(a.found(0, 0.0, 0, 0));
+  EXPECT_TRUE(a.found(1, 1.0, 0, 0));      // 첫 불: 켬
   EXPECT_TRUE(a.active(5.0));
-  EXPECT_FALSE(a.people(2, 8.0, 0, 0));     // 방송 중 또 찾음: 늘리지 않음 (걷는 사람 때문에 끝없이 서 있지 않게)
+  EXPECT_FALSE(a.found(2, 8.0, 0, 0));     // 방송 중 또 찾음: 늘리지 않음
   EXPECT_FALSE(a.due_off(10.9));
   EXPECT_TRUE(a.due_off(11.0));
   EXPECT_FALSE(a.due_off(11.1));            // 한 번만
-  EXPECT_FALSE(a.people(3, 12.0, 1.0, 0));  // 방송한 자리에서 1 m: 이미 들었음
-  EXPECT_FALSE(a.people(3, 13.0, 3.0, 0));  // 멀어졌지만 새로 찾은 사람 없음
-  EXPECT_TRUE(a.people(4, 14.0, 3.0, 0));   // 떨어진 곳에서 새 사람: 켬
+  EXPECT_FALSE(a.found(3, 12.0, 1.0, 0));  // 방송한 자리에서 1 m: 이미 들었음
+  EXPECT_FALSE(a.found(3, 13.0, 3.0, 0));  // 멀어졌지만 새로 찾은 불 없음
+  EXPECT_TRUE(a.found(4, 14.0, 3.0, 0));   // 떨어진 곳에서 새 불: 켬
   EXPECT_TRUE(a.stop());
   EXPECT_FALSE(a.active(14.5));
   EXPECT_FALSE(a.stop());
   a.reset();
-  EXPECT_TRUE(a.people(1, 20.0, 0, 0));     // 새 수색
+  EXPECT_TRUE(a.found(1, 20.0, 0, 0));     // 새 수색
   a.failed();                               // 스피커 없음: 안 기다리고, 같은 자리에서도 다시 해 봄
   EXPECT_FALSE(a.active(20.1));
   EXPECT_FALSE(a.due_off(50.0));
-  EXPECT_TRUE(a.people(2, 21.0, 0, 0));
+  EXPECT_TRUE(a.found(2, 21.0, 0, 0));
 }
 // 레이더가 끊기면 열화상으로, 이어서 들어올 때만 레이더로 돌아간다
 TEST(SmokeSearch, RadarLostFallsBackToThermal) {

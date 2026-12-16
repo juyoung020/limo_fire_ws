@@ -374,18 +374,18 @@ class RadarWatch {
   std::optional<double> last_, checked_;
 };
 
-// 사람을 찾으면 대피 안내 방송을 hold 초 동안. 서비스 부르기와 로봇 세우기는 노드가 한다(announce.stop 이면 active 인 동안 멈춰 있음).
-// 이미 방송한 자리에서 near 안이면 다시 틀지 않는다: 그 둘레 사람은 이미 들었고, 열화상은 거리를 몰라 지나가며 본 같은 사람을 새 사람으로 또 세기 때문
+// 불을 찾으면 대피 안내 방송을 hold 초 동안. 서비스 부르기와 로봇 세우기는 노드가 한다(announce.stop 이면 active 인 동안 멈춰 있음).
+// 이미 방송한 자리에서 near 안이면 다시 틀지 않는다: 그 둘레는 이미 들었고, 열화상은 거리를 몰라 지나가며 본 같은 불을 새 불로 또 세기 때문
 class AnnounceTimer {
  public:
   explicit AnnounceTimer(double hold_s = 17.5, double near_m = 1.5) : hold_(hold_s), near_(near_m) {}
-  // 새 수색: 사람 수와 방송한 자리를 잊는다 (켜진 방송은 그대로)
+  // 새 수색: 불 수와 방송한 자리를 잊는다 (켜진 방송은 그대로)
   void reset() {
     seen_ = 0;
     places_.clear();
   }
-  // 지금 찾은 사람 수와 로봇 자리(map). 켜야 하면 true
-  bool people(size_t n, double now, double x, double y) {
+  // 지금까지 찾은 불 수와 로봇 자리(map). 켜야 하면 true
+  bool found(size_t n, double now, double x, double y) {
     const bool more = n > seen_;
     seen_ = n;
     if (!more || on_) return false;

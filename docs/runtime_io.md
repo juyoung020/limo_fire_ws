@@ -360,7 +360,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 
 타이머: 작업 줄 처리 `process_period` 0.02 s(노드 시계, `tf_wait` 0.2 s 넘으면 그 장 버림, `max_pending` 10 넘으면 가장 오래된 장 버림), 표시 0.1 s(벽시계).
 
-**`/perception/objects` — 지도에 올라간 물체 하나 = `Detection3D`** (`publish_objects`, `min_hits` 3 번 넘게 보고 아직 안 빠진 것만)
+**`/perception/objects` — 지도에 올라간 물체 하나 = `Detection3D`** (`publish_objects`, `min_hits`(실물 5, 불은 `class_min_hits` 3) 번 보고 아직 안 빠진 것만)
 
 | 칸 | 뜻 |
 |---|---|
@@ -372,6 +372,7 @@ YOLO(`object_detector`)는 이 PC 에 TensorRT 엔진이 없어 못 잼 — 로�
 | `bbox.size.z` | 안 씀 (0) |
 | `results[0].pose.pose.position` | 밑점 — 마스크 3D 점 가운데 가장 낮은 10 % 의 평균 (map). 마스크로 못 잰 물체는 `bbox.center` 와 같음 |
 | `results[0].pose.covariance[35]` | **마지막으로 본 뒤 지난 초** (공분산 칸을 빌려 씀, 발행 순간 기준). `explorer` 가 오래 안 본 물체(`obj_stale_s`)를 물체 고르기에서 뺄 때 씀 |
+| `results[0].pose.covariance[34]` | 1 = 거리를 대략으로만 잼(멀리 있는 작은 불 — 방향은 맞고 앞뒤로 틀릴 수 있음). 조준은 안 쓰고 임무 BT 는 다가가 다시 잼. 0 = 제대로 잼 |
 | `header.stamp` | 발행 시각 (`now()`) — 물체를 본 시각이 아님 |
 
 ### 탐사 — `/explore/explorer` 합친 탐사 노드 (`limo_fire_explore/src/explorer_node.cpp`, 설정 `config/explorer.yaml` + 시뮬 설정 `env_yaml` = `train/explore/sim/config/env.yaml`)

@@ -258,6 +258,7 @@ struct MapObject {
   std::string id, class_id;
   double score = 0, seen_age_s = 0;
   Vec3 position;
+  bool rough = false;   // 거리를 대략으로만 잰 자리 (covariance[34]) — 조준에 안 씀
 };
 struct FireChoice {
   int index = -1;   // -1 = 없음
@@ -271,7 +272,7 @@ inline FireChoice select_live_fire(const std::vector<MapObject>& objs, const std
   int count = 0;
   for (size_t i = 0; i < objs.size(); ++i) {
     const auto& o = objs[i];
-    if (o.id.empty() || (!target_id.empty() && o.id != target_id) || o.class_id != fire_class) continue;
+    if (o.id.empty() || (!target_id.empty() && o.id != target_id) || o.class_id != fire_class || o.rough) continue;
     if (!std::isfinite(o.score) || o.score < min_conf || !std::isfinite(o.seen_age_s) || o.seen_age_s < 0 ||
         o.seen_age_s > max_age_s || !std::isfinite(o.position.x) || !std::isfinite(o.position.y) ||
         !std::isfinite(o.position.z))

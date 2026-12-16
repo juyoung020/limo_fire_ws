@@ -224,6 +224,7 @@ std::vector<MapObject> RosContext::objects(const std::string & topic, const std:
     o.p = {d.bbox.center.position.x, d.bbox.center.position.y, d.bbox.center.position.z};
     // 폭 (m): 물체 지도가 마스크로 잰 앞면 넓이의 √ (size.y), 마스크가 없던 물체는 상자 너비 (size.x). 둘 다 모르면 0
     o.size = d.bbox.size.y > 0 ? d.bbox.size.y : d.bbox.size.x;
+    o.rough = d.results.front().pose.covariance[34] > 0.5;
     out.push_back(o);
   }
   return out;

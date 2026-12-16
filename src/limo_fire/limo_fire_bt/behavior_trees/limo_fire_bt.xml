@@ -41,7 +41,7 @@
   <BehaviorTree ID="MainTree">
     <Sequence name="Boot">
       <Script name="InitBlackboard"
-              code="hazard_recheck_s:=300.0; monitor_ms:=60000; quick_rechecks:=0; closer_steps:=0; incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
+              code="fire_seen:=false; hazard_recheck_s:=300.0; monitor_ms:=60000; quick_rechecks:=0; closer_steps:=0; incident_id:=0; active_mode:='BASIC'; failed_mode:='NONE'; fail_reason:=''; fail_history:=''; reported_119:=false; fire_announced:=false; launcher_failed:=false; launcher_loaded:=true; aim_result:=''; aim_reason:=''; launcher_skip:=''; smoke_failed:=false; frontier_failed:=false; depth_aligned:=false; map_closed:=false; location_measured:=true"/>
       <!-- 순찰점 파일은 mission 노드 설정 patrol_file (블랙보드 patrol_file) -->
       <LoadPatrolRoute file="{patrol_file}" route="{patrol_route}"/>
       <SubTree ID="CheckDepthAlignment" _autoremap="true"/>
@@ -194,12 +194,13 @@
   <BehaviorTree ID="DetectHazard">
     <Sequence>
       <Fallback name="IsHazardDetected">
-        <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
+        <!-- 불은 3 장: 탐사하며 스치듯 본 먼 불도 놓치지 않게 (2026-12-16, 전엔 5). 발사대로 쏠 때는 아래에서 다시 5 장 -->
+        <IsFireDetected detections_topic="/perception/detections" min_score="0.5" min_hits="3"
                         objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                        location="{fire_location}" measured="{location_measured}" size="{fire_size}"/>
+                        location="{fire_location}" measured="{location_measured}" size="{fire_size}" _onSuccess="fire_seen:=true"/>
         <IsSmokeDetected detections_topic="/perception/detections" min_score="0.5" min_hits="5"
                          objects_topic="/perception/objects" use_depth="{depth_aligned}"
-                         location="{fire_location}" measured="{location_measured}"/>
+                         location="{fire_location}" measured="{location_measured}" _onSuccess="fire_seen:=false"/>
       </Fallback>
       <Inverter>
         <IsKnownHazard location="{fire_location}" measured="{location_measured}" radius_m="3.0" approx_radius_m="4.0" recheck_s="{hazard_recheck_s}"/>
@@ -219,7 +220,7 @@
         <Sequence name="NewIncident">
           <CreateIncident incident="{incident_id}" location="{fire_location}"/>
           <Script name="ResetIncidentFlags"
-                  code="quick_rechecks:=0; fail_history:=''; reported_119:=false; launcher_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
+                  code="quick_rechecks:=0; fail_history:=''; reported_119:=false; fire_announced:=false; launcher_failed:=false; smoke_failed:=false; frontier_failed:=false"/>
         </Sequence>
       </Fallback>
       <MarkIncidentHandled incident="{incident_id}"/>
@@ -231,6 +232,14 @@
   <!-- ================================================================ -->
   <BehaviorTree ID="BasicEmergencyReport">
     <Sequence>
+      <!-- 불을 보면 사건당 한 번 대피 안내 방송. 연기만 본 사건은 나중에 불이 보일 때. 기다리지 않고 바로 다음으로 (2026-12-16) -->
+      <ForceSuccess>
+        <Sequence name="AnnounceFireOnce">
+          <ScriptCondition code="fire_seen == true &amp;&amp; fire_announced == false"/>
+          <AnnounceEvacuation service="/speaker/evacuation" hold_s="17.5"/>
+          <Script code="fire_announced:=true"/>
+        </Sequence>
+      </ForceSuccess>
       <ForceSuccess>
         <Fallback name="ReportOncePerIncident">
           <ScriptCondition code="reported_119 == true"/>
@@ -401,7 +410,7 @@
   <!-- 연기 속에서는 라이다·카메라가 끊기는 것이 전제라(smoke_mode_plan.md) /scan 생존은 검사하지 않는다. -->
   <!-- 주행은 limo_fire_navigation smoke_search 가 한다: 예약 → 연기 모드 켬 → 제자리 한 바퀴 → 지도에서 뽑은 경유지를 Nav2 로 돎 -->
   <!-- 사람 수: 그 노드가 경유지마다 멈춰 레이더로 센 것 (레이더가 안 들어오면 열화상으로) -->
-  <!-- 대피 안내 방송도 그 노드가 가까이 있는 사람을 찾았을 때 달리면서 튼다 (스피커가 없으면 경고만 — 실패 조건이 아님, 2026-12-15) -->
+  <!-- 연기 속에서 열화상으로 불을 새로 찾으면 그 노드가 대피 안내 방송을 달리면서 튼다 (스피커가 없으면 경고만 — 실패 조건이 아님) -->
   <!-- ================================================================ -->
   <BehaviorTree ID="SmokeMode">
     <Fallback name="SmokeMode_OrFail">
@@ -510,6 +519,10 @@
 
   <!-- ================================================================ -->
   <TreeNodesModel>
+    <Action ID="AnnounceEvacuation">
+      <input_port name="hold_s" type="double" default="17.500000">방송하는 시간 = 안내 두 번</input_port>
+      <input_port name="service" type="std::string" default="/speaker/evacuation">std_srvs/SetBool</input_port>
+    </Action>
     <Action ID="Call119">
       <input_port name="location" type="limo_fire_bt::MapPoint"/>
       <input_port name="incident" type="int"/>

@@ -16,6 +16,8 @@ using limo_fire_perception::frame_depth;
 using limo_fire_perception::parse_depth_mode;
 using limo_fire_perception::percentile_of;
 using limo_fire_perception::plane_depth;
+using limo_fire_perception::rough_depth;
+using limo_fire_perception::same_sight;
 
 namespace
 {
@@ -296,4 +298,24 @@ TEST(ObjectDepth, DoorOccludedBand)
   const double z = frame_depth(px, s.x0, s.x1, (s.x0 + s.x1) / 2.0, kFrame, work);
   report("닫힌 문 왼쪽 기둥 가림 (다리 2.7 m)", wall, old_z, z);
   EXPECT_NEAR(z, wall, 0.01);
+}
+
+// 대략 거리: 멀리 있는 작은 불처럼 깊이 픽셀이 모자랄 때 차례로 메운다
+TEST(ObjectDepth, RoughDepthFallsBackInOrder)
+{
+  std::vector<float> few{1.9f, 1.8f, 2.0f}, one{1.9f}, none, band(12, 2.2f), around(40, 3.0f), thin(4, 2.2f);
+  EXPECT_NEAR(rough_depth(few, band, around, true, 4.0), 1.9, 1e-5);
+  EXPECT_NEAR(rough_depth(one, band, around, true, 4.0), 2.2, 1e-5);
+  EXPECT_NEAR(rough_depth(none, thin, around, true, 4.0), 3.0, 1e-5);
+  EXPECT_NEAR(rough_depth(none, none, none, true, 4.0), 4.0, 1e-9);
+  EXPECT_TRUE(std::isnan(rough_depth(none, none, none, false, 4.0)));
+}
+
+TEST(ObjectDepth, SameSightIsAboutBearing)
+{
+  const double b = 10.0 * M_PI / 180.0;
+  EXPECT_TRUE(same_sight(0, 0, 2.0, 0.1, 3.5, 0.1, b, 2.0));     // 같은 방향, 거리만 다름
+  EXPECT_FALSE(same_sight(0, 0, 2.0, 0.0, 2.0, 0.8, b, 2.0));    // 22 도 옆: 다른 불
+  EXPECT_FALSE(same_sight(0, 0, 1.0, 0.0, 4.0, 0.0, b, 2.0));    // 같은 방향이지만 3 m 뒤: 다른 불
+  EXPECT_TRUE(same_sight(0, 0, -2.0, 0.05, -2.5, -0.05, b, 2.0));  // ±180 도 넘김
 }
