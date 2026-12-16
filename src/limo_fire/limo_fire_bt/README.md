@@ -48,7 +48,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 119 신고 | 로그와 `/mission/events` 에만 남김 | 중계 없음 |
 | 스피커 | BT 는 직접 안 씀 — 연기 속 수색(`smoke_search`)이 사람을 찾으면 `/speaker/evacuation`(esp32_bridge)으로 달리면서 방송 | 있음 |
 | 펌프·열화상 | `/pump/set`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |
-| 사람 수 | 연기 모드에서 `smoke_search` 가 열화상으로 센 가까운 사람 수(`/smoke_search/people`). `radar.enabled` 를 켜면 경유지마다 멈춰 `/radar/targets` 로 | 실물 시험 전 |
+| 사람 수 | 연기 모드에서 `smoke_search` 가 경유지마다 멈춰 레이더(`/radar/targets`)로 센 사람 수(`/smoke_search/people`). 레이더가 안 들어오면 열화상으로 센 가까운 사람 | 실물 시험 전 |
 
 부품이 없으면 그 고급 모드는 진입 조건에서 걸러진다. 연기 모드는 스피커가 없어도 끝나지 않는다 — 수색 노드가 경고만 하고 방송 없이 수색한다(2026-12-15, 전엔 수색 내내 방송하고 스피커가 없으면 `SPEAKER_FAULT`).
 

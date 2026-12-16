@@ -635,7 +635,22 @@ impl App {
                 let why = esp32_hint(&self.scene.lock().unwrap().launcher.lever_state, "초음파·레이더");
                 ui.label(RichText::new(why).font(font(12.0, false)).color(theme::MUTED));
             }
+            if let Some((t, true)) = self.people_sensor() {
+                ui.add_space(4.0);
+                ui.label(RichText::new(t).font(font(14.0, true)).color(theme::WARN));
+            }
         });
+    }
+
+    /// 연기 속 수색이 사람을 무엇으로 찾는지 한 줄과, 눈에 띄게 알릴 일인지. 수색 노드 소식이 없으면 None
+    fn people_sensor(&self) -> Option<(&'static str, bool)> {
+        let pc = &self.cfg.panels.smoke;
+        let sc = self.scene.lock().unwrap();
+        let (t, s) = sc.smoke.people_sensor.as_ref()?;
+        if t.elapsed().as_secs_f64() > pc.people_sensor_stale_s {
+            return None;
+        }
+        people_sensor_ko(s)
     }
 
     /// 초음파·레이더 값 (1 s 끊김, 0.6 m 보다 가까우면 주황 — config sensors)
@@ -672,6 +687,17 @@ fn esp32_hint(lever_state: &str, what: &str) -> String {
         "" => "ESP32 다리 노드 소식 없음 (실물은 real.launch.xml 이 띄움 — esp32:=false 였거나 다리가 죽음, 로그 확인)".into(),
         "disconnected" => "ESP32 와 연결 안 됨 — USB·포트(/dev/esp32 udev)·펌웨어 확인 (다리는 떠서 1 초마다 다시 엶)".into(),
         _ => format!("ESP32 는 연결됨, {what} 줄이 안 옴 — 그 센서 배선 확인 (/diagnostics esp32_bridge)"),
+    }
+}
+
+/// 연기 속 수색의 사람 찾는 센서(/smoke_search/people_sensor) → 안내 글, 눈에 띄게 알릴지 (limo_fire_navigation README "연기 속 수색")
+fn people_sensor_ko(s: &str) -> Option<(&'static str, bool)> {
+    match s {
+        "radar" => Some(("사람 찾기: 레이더", false)),
+        "thermal" => Some(("레이더가 안 들어옴 — 레이더 대신 열화상으로 사람을 찾습니다", true)),
+        "thermal_only" => Some(("사람 찾기: 열화상 (레이더는 설정에서 끔)", false)),
+        "none" => Some(("레이더·열화상이 둘 다 안 들어옴 — 사람을 못 찾습니다", true)),
+        _ => None,
     }
 }
 
@@ -1255,6 +1281,9 @@ impl App {
             if !s.reason.is_empty() {
                 ui.label(RichText::new(&s.reason).font(font(12.0, false)).color(theme::MUTED));
             }
+        }
+        if let Some((t, warn)) = self.people_sensor() {
+            ui.label(RichText::new(t).color(if warn { theme::WARN } else { theme::INK }));
         }
         if !s.error.is_empty() {
             ui.label(RichText::new(&s.error).color(theme::WARN));

@@ -117,3 +117,69 @@ TEST(SmokeSearch, AnnounceOncePerPlace) {
   EXPECT_FALSE(a.due_off(50.0));
   EXPECT_TRUE(a.people(2, 21.0, 0, 0));
 }
+// 레이더가 끊기면 열화상으로, 이어서 들어올 때만 레이더로 돌아간다
+TEST(SmokeSearch, RadarLostFallsBackToThermal) {
+  RadarWatch w(true, 1.0, 3.0);
+  double t = 0.0;
+  const auto run = [&](double until, bool radar) {   // 0.1 s 마다. 센서가 바뀐 횟수
+    int n = 0;
+    for (; t < until - 1e-6; t += 0.1) {
+      if (radar) w.heard(t);
+      n += w.update(t);
+    }
+    return n;
+  };
+  EXPECT_EQ(run(2.0, false), 0);
+  EXPECT_FALSE(w.ok());            // 한 번도 안 옴: 열화상
+  EXPECT_EQ(run(4.5, true), 0);    // 2.5 s 째: 아직
+  EXPECT_EQ(run(6.0, true), 1);
+  EXPECT_TRUE(w.ok());
+  EXPECT_EQ(run(6.8, false), 0);   // 0.8 s 끊김: 그대로
+  EXPECT_TRUE(w.ok());
+  EXPECT_EQ(run(8.0, true), 0);
+  EXPECT_EQ(run(9.5, false), 1);   // 1.5 s 끊김: 열화상
+  EXPECT_FALSE(w.ok());
+  for (int i = 0; i < 4; ++i) {    // 헐거운 선: 2 s 붙었다 1.5 s 떨어졌다 — 열화상에 머묾
+    EXPECT_EQ(run(t + 2.0, true), 0);
+    EXPECT_EQ(run(t + 1.5, false), 0);
+  }
+  EXPECT_FALSE(w.ok());
+  EXPECT_EQ(run(t + 4.0, true), 1);
+  EXPECT_TRUE(w.ok());
+}
+// 노드가 계산하느라 5 s 멈췄다 깨어나면 밀린 레이더를 읽기 전에 끊긴 것으로 보지 않는다
+TEST(SmokeSearch, BusyNodeIsNotRadarLoss) {
+  RadarWatch w(true, 1.0, 3.0);
+  double t = 0.0;
+  for (; t < 4.0; t += 0.1) w.heard(t), w.update(t);
+  ASSERT_TRUE(w.ok());
+  t += 5.0;
+  EXPECT_FALSE(w.update(t));
+  EXPECT_TRUE(w.ok());
+  for (int i = 0; i < 12; ++i) w.update(t += 0.1);   // 그 뒤로도 안 오면 끊김
+  EXPECT_FALSE(w.ok());
+}
+TEST(SmokeSearch, RadarDisabledStaysThermal) {
+  RadarWatch w(false, 1.0, 3.0);
+  for (double t = 0.0; t < 10.0; t += 0.1) {
+    w.heard(t);
+    EXPECT_FALSE(w.update(t));
+  }
+  EXPECT_FALSE(w.ok());
+}
+// 센서가 바뀌면 본 바닥도 그 센서 시야만큼만 는다
+TEST(SmokeSearch, SeenFloorFollowsSensorView) {
+  Grid g;
+  g.width = g.height = 80, g.resolution = 0.05;
+  g.data.assign(80 * 80, 0);
+  const auto seen = [&](double fov_deg, double view) {
+    SearchBoard b;
+    b.set_map(g);
+    b.update_reach(2.0, 2.0);
+    b.set_view(fov_deg * M_PI / 180, view);
+    b.mark({2.0, 2.0, 0.0});
+    return b.seen_area();
+  };
+  EXPECT_NEAR(seen(55.0, 1.2), 0.5 * 55 * M_PI / 180 * 1.2 * 1.2, 0.12);
+  EXPECT_GT(seen(120.0, 3.0), 4 * seen(55.0, 1.2));
+}

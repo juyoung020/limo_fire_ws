@@ -1,6 +1,6 @@
-// 연기 속 사람 수색의 판 — 지도에서 경유지를 뽑아 도는 순서를 정하고, 경유지마다 레이더가 아직 안 본 쪽을 고른다. ROS 의존 없음.
+// 연기 속 사람 수색의 판 — 지도에서 경유지를 뽑아 도는 순서를 정하고, 경유지마다 지금 쓰는 센서(레이더, 끊기면 열화상)가 아직 안 본 쪽을 고른다. ROS 의존 없음.
 //   경유지 = 설 수 있는 칸이 모두 어느 경유지에서 길 거리 spacing 안에 들게. 순서 = 가까운 곳부터 이은 뒤 총 거리가 줄게 다듬음(2-opt · 옮겨 끼우기).
-//   본 곳 = 레이더 시야각 안 · view 거리 안 · 사이에 벽이 없는 바닥 칸 (얇은 벽 너머가 잡혀도 본 것으로 안 침).
+//   본 곳 = 그 센서 시야각 안 · view 거리 안 · 사이에 벽이 없는 바닥 칸 (얇은 벽 너머가 잡혀도 본 것으로 안 침).
 #pragma once
 
 #include <algorithm>
@@ -20,7 +20,7 @@ namespace limo_fire_navigation {
 struct SearchParams {
   double clearance = 0.28;              // m, 설 자리 · 길은 벽 · 모르는 칸에서 이만큼 떨어진 곳
   double spacing = 1.0;                 // m, 경유지 간격 (길 거리)
-  double fov = 120.0 * M_PI / 180;      // rad, 레이더 가로 시야각
+  double fov = 120.0 * M_PI / 180;      // rad, 지금 쓰는 센서의 가로 시야각
   double view = 3.0;                    // m, 이 안만 본 것으로 침
   int headings = 24;                    // 볼 방향 후보 수
 };
@@ -44,6 +44,8 @@ class SearchBoard {
     for (size_t i = 0; i < n; ++i) block[i] = g.data[i] < 0 || g.data[i] >= g.occupied_threshold;
     clear_ = detail::chamfer(block, g.width, g.height, g.resolution);
   }
+  // 사람을 찾는 센서가 바뀜: 이제부터 볼 방향과 본 곳을 이 시야로 (이미 본 곳은 그대로)
+  void set_view(double fov, double view) { p_.fov = fov, p_.view = view; }
   bool ready() const { return !g_.data.empty(); }
   const Grid& grid() const { return g_; }
   void reset_seen() { std::fill(seen_.begin(), seen_.end(), 0); }
@@ -88,7 +90,7 @@ class SearchBoard {
     }
   }
 
-  // 레이더 자세 (지도) 에서 보이는 칸을 본 것으로
+  // 센서 자세 (지도) 에서 보이는 칸을 본 것으로
   void mark(const Pose2& cam) {
     visit(cam, [&](long i) { seen_[i] = 1; });
   }
@@ -344,6 +346,33 @@ inline std::vector<HotBlob> hot_blobs(const std::vector<float>& t, int w, int h,
   });
   return out;
 }
+
+// 사람을 레이더로 찾을지 열화상으로 찾을지. 레이더 다리는 표적이 없어도 빈 목록을 약 11 Hz 로 내므로 "안 옴" = 선 빠짐·고장.
+// timeout 넘게 끊기면 열화상으로, 다시 back 초 동안 끊기지 않고 오면 레이더로 (선이 헐거워 붙었다 떨어졌다 할 때 왔다 갔다 하지 않게)
+class RadarWatch {
+ public:
+  explicit RadarWatch(bool enabled = true, double timeout_s = 1.0, double back_s = 3.0) : on_(enabled), timeout_(timeout_s), back_(back_s) {}
+  void heard(double now) {
+    if (!last_ || now - *last_ > timeout_) since_ = now;
+    last_ = now;
+  }
+  // 자주(0.1 s) 부른다. 쓰는 센서가 바뀌었으면 true
+  bool update(double now) {
+    // 이 노드가 계산하느라 멈춰 있던 동안은 레이더가 끊긴 것으로 안 침 (밀린 메시지를 아직 못 읽었을 뿐)
+    if (checked_ && last_ && now - *checked_ > 0.5) *last_ += now - *checked_;
+    checked_ = now;
+    const bool was = ok_;
+    const bool alive = on_ && last_ && now - *last_ <= timeout_;
+    ok_ = alive && (ok_ || now - since_ >= back_);
+    return ok_ != was;
+  }
+  bool ok() const { return ok_; }   // true 면 레이더, false 면 열화상
+
+ private:
+  bool on_, ok_ = false;
+  double timeout_, back_, since_ = 0.0;
+  std::optional<double> last_, checked_;
+};
 
 // 사람을 찾으면 대피 안내 방송을 hold 초 동안. 서비스 부르기와 로봇 세우기는 노드가 한다(announce.stop 이면 active 인 동안 멈춰 있음).
 // 이미 방송한 자리에서 near 안이면 다시 틀지 않는다: 그 둘레 사람은 이미 들었고, 열화상은 거리를 몰라 지나가며 본 같은 사람을 새 사람으로 또 세기 때문

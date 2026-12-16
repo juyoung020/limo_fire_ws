@@ -286,6 +286,8 @@ pub struct SmokeState {
     pub message: String,
     pub error: String,
     pub saved: String,
+    /// 연기 속 수색이 사람을 찾는 센서 (/smoke_search/people_sensor) 와 받은 때
+    pub people_sensor: Option<(Instant, String)>,
     /// 지도 저장 서비스(map_saver)가 떠 있음 — 없으면 저장 단추를 숨김
     pub saver_ready: bool,
 }

@@ -100,6 +100,7 @@ ESP32 다리 → /ultrasonic/front_left·right · /thermal/image · /radar/targe
 | `/smoke_search/state` · `status` | std_msgs/String | smoke_search → 임무 BT · smoke_slam_handover(state) | 사람 수색 단계(idle·armed·spin·search·done·failed) · 사람이 읽는 글 |
 | `/smoke_search/markers` | MarkerArray | smoke_search → 뷰어 | 본 바닥 · 경유지와 길 · 지금 목표 · 찾은 사람·불 |
 | `/smoke_search/people` | PoseArray | smoke_search → 임무 BT | 이번 수색에서 찾은 사람 자리 (map) |
+| `/smoke_search/people_sensor` | std_msgs/String | smoke_search → 뷰어 | 사람을 찾는 센서: radar · thermal(레이더가 안 들어와 대신) · thermal_only(설정으로 레이더 끔) · none(둘 다 안 들어옴) |
 | `/smoke_slam_handover/map` · `slam_pose` | OccupancyGrid · PoseWithCovarianceStamped | smoke_slam_handover → smoke_mode | SLAM 지도·자세를 연기 모드로 넘김 |
 | `/tracked_pose` | PoseStamped | Cartographer → smoke_slam_handover | SLAM 자세 |
 

@@ -75,7 +75,7 @@
   </node>
 
   <!-- 연기 속 사람 수색 (limo_fire_navigation README "연기 속 수색"): 멈춘 채 떠 있다가 /smoke_search/set true 로 예약하고 연기 모드를 켜면
-       한 바퀴 → 시작 자세 확인 → 지도에서 뽑은 경유지를 돌며 레이더로 사람을 찾는다. 예약은 임무 BT(SearchSmokeZone)가 한다 -->
+       한 바퀴 → 시작 자세 확인 → 지도에서 뽑은 경유지를 돌며 레이더(안 들어오면 열화상)로 사람을 찾는다. 예약은 임무 BT(SearchSmokeZone)가 한다 -->
   <node pkg="limo_fire_navigation" exec="smoke_search" name="smoke_search" output="screen">
     <param from="$(find-pkg-share limo_fire_navigation)/config/smoke_search.yaml"/>
     <param name="rc.required" value="$(not $(var use_sim_time))"/>

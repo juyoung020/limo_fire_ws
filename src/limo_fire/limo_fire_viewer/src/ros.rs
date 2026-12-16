@@ -568,6 +568,7 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         sc.smoke.reason = m.reason;
         sc.smoke.added_cells = m.added_cells;
     });
+    sub!(RString, pc.smoke.people_sensor, latched(), |sc, m| { sc.smoke.people_sensor = Some((Instant::now(), m.data)); });
     // 임무 BT 현황판: "단계" 줄만 꺼내 위 흐름 띠에 (임무 BT status_overlay.cpp 의 표 형식)
     if !pc.patrol.mission_overlay.is_empty() {
         sub!(r2r::rviz_2d_overlay_msgs::msg::OverlayText, pc.patrol.mission_overlay, latched(), |sc, m| {

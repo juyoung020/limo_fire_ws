@@ -150,6 +150,10 @@ pub struct SmokePanelCfg {
     pub status: String,
     pub pose: String,
     pub save_map: String,
+    /// std_msgs/String (latched, 1 s 마다) — 연기 속 수색이 사람을 찾는 센서: radar · thermal · thermal_only · none
+    pub people_sensor: String,
+    /// 이만큼(초) 안 오면 수색 노드가 없는 것으로 보고 안내를 안 보임
+    pub people_sensor_stale_s: f64,
     /// 연기 모드 노드가 저장할 때 부르는 지도 저장 서비스 — 떠 있을 때만 저장 단추를 보임
     pub map_saver: String,
 }

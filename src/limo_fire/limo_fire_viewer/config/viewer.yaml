@@ -47,6 +47,8 @@ panels:
     status: /smoke_mode/status
     pose: /smoke_mode/pose
     save_map: /smoke_mode/save_map
+    people_sensor: /smoke_search/people_sensor   # 연기 속 수색이 사람을 무엇으로 찾는지 (1 s 마다) — 레이더가 안 들어오면 "레이더 대신 열화상" 안내
+    people_sensor_stale_s: 3.0                   # 이만큼 안 오면 수색 노드가 없는 것 — 안내를 안 보임
     map_saver: /map_saver/save_map   # 연기 모드 노드가 저장 때 부르는 곳 (Nav2 map_saver) — 떠 있고 더한 칸이 있을 때만 저장 단추
   patrol:                   # 순찰 칸 (limo_fire_bt 임무 /mission · 찍어서 순찰 /click_patrol)
     set_patrol: /mission/set_patrol
