@@ -169,6 +169,13 @@ ros2 run limo_fire_navigation smoke_replay ~/limo_bags/1124_explore_spin3 \
   `--sonar-rcd m`(RCD 가운데 점) · `--sonar-lines`(Hough 벽 선) · `--sonar-calib`(센서별 장착 방향 · 거리 치우침) · `--sonar-lidar`(같은 구간 라이다 끝점을 청록으로 겹침) · `--sonar-profile 파일.png`(돈 방향 × 거리 그래프 — 초음파 vs 같은 원뿔 안 라이다) · `--spin-tries N`(첫 위치 시험을 앞 N 번만 — 찾은 자세만 빨리 볼 때) · `--spin-lidar`(라이다 · IMU · 스캔끼리 회전량, 정확히 360° 시각) · `--spin-rcd m`.
 - 제자리에서 정확히 한 바퀴: `ros2 run limo_fire_navigation spin_exact` — 돌기 전 · 돈 뒤 3 s 멈춰 섬(`pre_wait` · `post_wait`, 녹화에서 멈춘 채 라이다 정답을 늘 얻게). IMU 로 세다가 한 바퀴 가까이에서 라이다 첫 스캔과 바로 맞춰 멈춤(`scan_rotation.hpp`), 라이다를 못 믿으면 IMU × 0.9932. 리모컨 오토여야 돎.
 
+## 연기 모드에서 카메라·라이다 끄기
+
+실물(`real.launch.xml`)에서는 `smoke_sensor_switch` 가 `/smoke_mode/active` 를 보고 카메라(색·깊이)와 라이다를 장치째 끄고, 연기 모드를 끄면 다시 켠다
+(2026-12-16 사용자 결정). 드라이버 서비스 `/camera/toggle_color` · `/camera/toggle_depth` · `/stop_scan` · `/start_scan` 을 부르고, 답이 없거나 실패하면 3 s 마다 다시 부른다.
+12-16 실물에서 서비스를 손으로 불러 확인: 셋 다 0 Hz 로 멈추고, 켜면 약 3 s 만에 30 · 30 · 10 Hz 로 돌아옴.
+물체 지도(`object_map`)도 연기 모드 동안은 카메라로 본 물체를 안 올린다.
+
 ## 연기 속 수색
 
 연기 모드에서 사람을 찾으러 다니는 노드 `smoke_search`. 경유지를 손으로 정하지 않고 지금 지도(저장 지도나 얼린 SLAM 지도 + 초음파로 찾은 장애물)에서 뽑으므로 지도가 바뀌어도 그대로 쓴다. 지도에 없는 곳은 안 간다.

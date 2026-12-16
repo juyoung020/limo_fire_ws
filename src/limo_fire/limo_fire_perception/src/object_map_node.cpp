@@ -239,6 +239,7 @@ public:
             if (m->data && smoke_ == 0) {
               const size_t n = std::count_if(landmarks_.begin(), landmarks_.end(), [](const Landmark & l) {return l.number > 0 && !l.gone;});
               clear_objects();
+              jobs_.clear();   // 켜기 직전 영상이 뒤늦게 올라가지 않게
               RCLCPP_INFO(get_logger(), "연기 모드 켜짐 — 지도 위 물체 %zu 개를 비움 (지도는 그대로)", n);
             }
             smoke_ = m->data ? 1 : 0;
@@ -628,7 +629,7 @@ private:
     const vision_msgs::msg::Detection2DArray::ConstSharedPtr & dets,
     const sensor_msgs::msg::Image::ConstSharedPtr & depth)
   {
-    if (!info_) {return;}
+    if (!info_ || smoke_ == 1) {return;}   // 연기 모드에서는 카메라로 본 물체를 안 올림
     if (depth->encoding != "16UC1" && depth->encoding != "32FC1") {
       RCLCPP_WARN_THROTTLE(get_logger(), *get_clock(), 5000, "지원하지 않는 깊이 형식: %s", depth->encoding.c_str());
       return;

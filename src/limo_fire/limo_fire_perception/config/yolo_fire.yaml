@@ -80,6 +80,6 @@
     rough_range_m: 2.0
     rough_neg_depth: 1.5     # m, 대략 자리는 이 안까지 다가갔는데도 안 보일 때만 지움 (잠정)
     class_names: [fire, smoke, fire_extinguisher, exit_sign, person, door, stairs]
-    clear_on_smoke: true  # 연기 모드가 켜지는 순간 저장된 물체를 비움 (지도 · objects_file 은 그대로, 그 뒤 새로 본 것은 다시 올라감)
+    clear_on_smoke: true  # 연기 모드가 켜지는 순간 저장된 물체를 비움 (지도 · objects_file 은 그대로), 연기 모드 동안은 카메라로 본 것도 안 올림
     smoke_topic: /smoke_mode/active   # std_msgs/Bool
     objects_file: ""      # 물체 지도 파일. 있으면 켤 때 읽음 (navigation.launch.xml 이 저장 지도 옆 <이름>_objects.txt 를 줌)
