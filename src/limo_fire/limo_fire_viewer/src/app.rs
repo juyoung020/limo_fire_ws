@@ -717,57 +717,21 @@ impl App {
             }
         });
         ui.add_space(10.0);
-        // 2) 열화상 (작게, 동시에)
-        let th = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Image && d.colormap == "heat");
-        let tmax = self.display_of(DisplayKind::Temperature, "").and_then(|i| match &self.scene.lock().unwrap().data[i] {
-            Data::Value(v) => Some(*v),
-            _ => None,
-        });
-        theme::card().show(ui, |ui| {
-            let iw = cw;
-            ui.set_max_width(iw);
-            ui.set_width(iw);
-            ui.horizontal(|ui| {
-                ui.label(RichText::new("열화상").font(font(18.0, true)));
-                if let Some(t) = tmax {
-                    let c = if t > 60.0 { theme::FIRE } else { theme::INK };
-                    ui.label(RichText::new(format!("최고 {t:.1} °C")).font(font(18.0, true)).color(c));
-                }
+        // 2) 열화상 | 레이더 나란히 (굴리지 않아도 둘 다 보이게). 칸이 좁으면 위아래로
+        let full = ui.available_width();
+        if full >= 400.0 {
+            let tw = ((full - 10.0) * 0.42).floor();
+            ui.horizontal_top(|ui| {
+                ui.spacing_mut().item_spacing.x = 10.0;
+                ui.allocate_ui_with_layout(egui::vec2(tw, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| self.thermal_card(ui, tw - 24.0));
+                let rw = full - 10.0 - tw;
+                ui.allocate_ui_with_layout(egui::vec2(rw, 0.0), egui::Layout::top_down(egui::Align::Min), |ui| self.radar_card(ui, rw - 24.0));
             });
-            let Some(i) = th else { return };
-            let img = {
-                let sc = self.scene.lock().unwrap();
-                match &sc.data[i] {
-                    Data::Image(Some(img)) => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, img.hot)),
-                    _ => None,
-                }
-            };
-            let (mn, mx) = (self.cfg.displays[i].min_value, self.cfg.displays[i].max_value);
-            if let Some((iw, ih, ver, rgba, ow, oh, hot)) = img {
-                let id = self.texture(ui.ctx(), "thermal", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot, recv: Instant::now() });
-                let avail = (ui.available_width() * 0.75).min(260.0);
-                let resp = ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
-                if let Some([hx, hy, hv]) = hot {
-                    let r = resp.rect;
-                    let p = Pos2::new(r.left() + (hx + 0.5) * r.width() / ow as f32, r.top() + (hy + 0.5) * r.height() / oh as f32);
-                    ui.painter().circle_stroke(p, 7.0, Stroke::new(2.0, Color32::WHITE));
-                    ui.painter().circle_stroke(p, 9.0, Stroke::new(1.0, theme::INK));
-                    // 오른쪽 끝이면 글을 왼쪽에 (영상 밖으로 안 나가게)
-                    let (off, al) = if p.x > r.right() - 40.0 { (egui::vec2(-11.0, -11.0), egui::Align2::RIGHT_BOTTOM) } else { (egui::vec2(11.0, -11.0), egui::Align2::LEFT_BOTTOM) };
-                    ui.painter().text(p + off, al, format!("{hv:.0}°"), font(12.0, true), Color32::WHITE);
-                }
-                let (bar, _) = ui.allocate_exact_size(egui::vec2(avail, 8.0), Sense::hover());
-                theme::heat_bar(ui.painter(), bar);
-                ui.horizontal(|ui| {
-                    ui.label(RichText::new(format!("{mn:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
-                    ui.add_space(avail - 70.0);
-                    ui.label(RichText::new(format!("{mx:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
-                });
-            } else {
-                let why = esp32_hint(&self.scene.lock().unwrap().launcher.lever_state, "열화상");
-                ui.label(RichText::new(format!("열화상이 안 옴 — {why}")).color(theme::MUTED));
-            }
-        });
+        } else {
+            self.radar_card(ui, cw);
+            ui.add_space(10.0);
+            self.thermal_card(ui, cw);
+        }
         ui.add_space(10.0);
         // 3) 센서 값 (초음파 좌·우, 레이더) — 숫자는 여기 한 곳
         theme::card().show(ui, |ui| {
@@ -792,6 +756,97 @@ impl App {
                 ui.add_space(4.0);
                 ui.label(RichText::new(t).font(font(14.0, true)).color(theme::WARN));
             }
+        });
+    }
+
+    /// 열화상 칸 (cw = 칸 안 너비)
+    fn thermal_card(&mut self, ui: &mut egui::Ui, cw: f32) {
+        let th = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::Image && d.colormap == "heat");
+        let tmax = self.display_of(DisplayKind::Temperature, "").and_then(|i| match &self.scene.lock().unwrap().data[i] {
+            Data::Value(v) => Some(*v),
+            _ => None,
+        });
+        theme::card().show(ui, |ui| {
+            let iw = cw;
+            ui.set_max_width(iw);
+            ui.set_width(iw);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("열화상").font(font(18.0, true)));
+                if let Some(t) = tmax {
+                    let c = if t > 60.0 { theme::FIRE } else { theme::INK };
+                    ui.label(RichText::new(format!("최고 {t:.1} °C")).font(font(18.0, true)).color(c));
+                }
+            });
+            let Some(i) = th else { return };
+            let img = {
+                let sc = self.scene.lock().unwrap();
+                match &sc.data[i] {
+                    Data::Image(Some(img)) => Some((img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, img.hot)),
+                    _ => None,
+                }
+            };
+            let (mn, mx) = (self.cfg.displays[i].min_value, self.cfg.displays[i].max_value);
+            if let Some((iw, ih, ver, rgba, ow, oh, hot)) = img {
+                let id = self.texture(ui.ctx(), "thermal", &ImageData { w: iw, h: ih, rgba, version: ver, encoding: String::new(), orig_w: ow, orig_h: oh, hot, recv: Instant::now() });
+                let avail = cw.min(260.0);
+                let resp = ui.image((id, egui::vec2(avail, avail * ih as f32 / iw as f32)));
+                if let Some([hx, hy, hv]) = hot {
+                    let r = resp.rect;
+                    let p = Pos2::new(r.left() + (hx + 0.5) * r.width() / ow as f32, r.top() + (hy + 0.5) * r.height() / oh as f32);
+                    ui.painter().circle_stroke(p, 7.0, Stroke::new(2.0, Color32::WHITE));
+                    ui.painter().circle_stroke(p, 9.0, Stroke::new(1.0, theme::INK));
+                    // 오른쪽 끝이면 글을 왼쪽에 (영상 밖으로 안 나가게)
+                    let (off, al) = if p.x > r.right() - 40.0 { (egui::vec2(-11.0, -11.0), egui::Align2::RIGHT_BOTTOM) } else { (egui::vec2(11.0, -11.0), egui::Align2::LEFT_BOTTOM) };
+                    ui.painter().text(p + off, al, format!("{hv:.0}°"), font(12.0, true), Color32::WHITE);
+                }
+                let (bar, _) = ui.allocate_exact_size(egui::vec2(avail, 8.0), Sense::hover());
+                theme::heat_bar(ui.painter(), bar);
+                ui.horizontal(|ui| {
+                    ui.label(RichText::new(format!("{mn:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
+                    ui.add_space(avail - 70.0);
+                    ui.label(RichText::new(format!("{mx:.0} °C")).font(font(12.0, false)).color(theme::MUTED));
+                });
+            } else {
+                let why = esp32_hint(&self.scene.lock().unwrap().launcher.lever_state, "열화상");
+                ui.label(RichText::new(format!("열화상이 안 옴 — {why}")).color(theme::MUTED));
+            }
+        });
+    }
+
+    /// 레이더 화면: 로봇을 아래 가운데, 앞을 위로 둔 부채꼴(시야 fov_deg · view_m)에 표적을 점과 거리로. 안 오거나 끊기면 빈 부채꼴과 까닭
+    fn radar_card(&mut self, ui: &mut egui::Ui, cw: f32) {
+        let Some(i) = self.cfg.displays.iter().position(|d| d.kind == DisplayKind::PoseArray && d.fov_deg > 0.0) else { return };
+        let (half, view, rgb) = {
+            let d = &self.cfg.displays[i];
+            ((d.fov_deg as f64 / 2.0).to_radians(), d.view_m as f64, d.color.unwrap_or([130, 60, 190]))
+        };
+        // 표적 (앞, 왼쪽) m. None = 안 옴·끊김 (옛 점을 지금 사람처럼 남기지 않음)
+        let (age, targets, why) = {
+            let sc = self.scene.lock().unwrap();
+            let age = sc.status[i].last.map(|t| t.elapsed().as_secs_f64());
+            let live = age.is_some_and(|a| a <= self.cfg.panels.sensors.stale_s);
+            let targets = match &sc.data[i] {
+                Data::PoseArray(p) if live => Some(p.poses.iter().map(|q| [q.t[0], q.t[1]]).collect::<Vec<_>>()),
+                _ => None,
+            };
+            (age, targets, esp32_hint(&sc.launcher.lever_state, "레이더"))
+        };
+        theme::card().show(ui, |ui| {
+            ui.set_max_width(cw);
+            ui.set_width(cw);
+            ui.horizontal_wrapped(|ui| {
+                ui.label(RichText::new("레이더").font(font(18.0, true)));
+                let (t, c) = match (&targets, age) {
+                    (Some(v), _) if v.is_empty() => ("표적 없음".to_string(), theme::MUTED),
+                    (Some(v), _) => (format!("표적 {} 개", v.len()), theme::INK),
+                    (None, Some(_)) => ("끊김".to_string(), theme::FIRE),
+                    (None, None) => ("안 옴".to_string(), theme::MUTED),
+                };
+                ui.label(RichText::new(t).font(font(18.0, true)).color(c));
+            });
+            radar_view(ui, cw, half, view, Color32::from_rgb(rgb[0], rgb[1], rgb[2]), targets.as_deref());
+            let (t, c) = if targets.is_some() { (format!("위 = 로봇 앞 · 테두리 {view:.0} m"), theme::MUTED) } else { (why, theme::WARN) };
+            ui.label(RichText::new(t).font(font(12.0, false)).color(c));
         });
     }
 
@@ -835,6 +890,78 @@ impl App {
             out.push((d.label.clone(), txt, col));
         }
         out
+    }
+}
+
+/// 레이더 표적을 화면 자리로: 센서 = o, 앞(x) = 위, 왼쪽(y) = 왼쪽. 테두리(view) 밖이면 같은 방향 테두리에 두고 true
+pub(crate) fn radar_point(o: Pos2, k: f32, view: f64, p: [f64; 2]) -> (Pos2, bool) {
+    let d = p[0].hypot(p[1]);
+    let s = if d > view { view / d } else { 1.0 };
+    (Pos2::new(o.x - (p[1] * s) as f32 * k, o.y - (p[0] * s) as f32 * k), d > view)
+}
+
+/// 레이더 부채꼴 그림. targets None = 신호 없음 (회색 빈 부채꼴)
+fn radar_view(ui: &mut egui::Ui, w: f32, half: f64, view: f64, col: Color32, targets: Option<&[[f64; 2]]>) {
+    let pad = 12.0; // 테두리에 걸친 점이 안 잘리게
+    let k = (w - 2.0 * pad) / (2.0 * view * half.min(std::f64::consts::FRAC_PI_2).sin()) as f32;
+    let (r, _) = ui.allocate_exact_size(egui::vec2(w, view as f32 * k + 2.0 * pad), Sense::hover());
+    let p = ui.painter().with_clip_rect(r.intersect(ui.clip_rect()));
+    let o = Pos2::new(r.center().x, r.bottom() - pad);
+    let col = if targets.is_some() { col } else { theme::MUTED };
+    let arc = |d: f64| -> Vec<Pos2> {
+        (0..=32).map(|n| { let a = -half + 2.0 * half * n as f64 / 32.0; radar_point(o, k, f64::INFINITY, [d * a.cos(), d * a.sin()]).0 }).collect()
+    };
+    // 부채꼴은 전체 각이 180° 이하일 때만 볼록 — 조각 삼각형으로 채워 각에 상관없게
+    let rim = arc(view);
+    let mut mesh = egui::Mesh::default();
+    mesh.colored_vertex(o, col.gamma_multiply(0.12));
+    for q in &rim {
+        mesh.colored_vertex(*q, col.gamma_multiply(0.12));
+    }
+    for n in 1..rim.len() as u32 {
+        mesh.add_triangle(0, n, n + 1);
+    }
+    p.add(egui::Shape::mesh(mesh));
+    let mut edge = vec![o];
+    edge.extend(&rim);
+    edge.push(o);
+    p.add(egui::Shape::line(edge, Stroke::new(1.5, col.gamma_multiply(0.7))));
+    // 1 m 마다 눈금
+    let mut m = 1.0;
+    while m < view - 0.01 {
+        p.add(egui::Shape::line(arc(m), Stroke::new(1.0, col.gamma_multiply(0.35))));
+        p.text(Pos2::new(o.x + 3.0, o.y - m as f32 * k), egui::Align2::LEFT_BOTTOM, format!("{m:.0} m"), font(12.0, false), theme::MUTED);
+        m += 1.0;
+    }
+    // 로봇 (지도와 같은 노랑 화살)
+    p.add(egui::Shape::convex_polygon(
+        vec![o + egui::vec2(0.0, -10.0), o + egui::vec2(8.0, 8.0), o + egui::vec2(-8.0, 8.0)],
+        theme::ROBOT,
+        Stroke::new(1.5, theme::INK),
+    ));
+    let Some(ts) = targets else {
+        p.text(Pos2::new(o.x, o.y - view as f32 * k * 0.5), egui::Align2::CENTER_CENTER, "신호 없음", font(18.0, true), theme::MUTED);
+        return;
+    };
+    // 먼 것부터 — 가까운 표적의 이름표가 위에
+    let mut ts: Vec<[f64; 2]> = ts.to_vec();
+    ts.sort_by(|a, b| b[0].hypot(b[1]).total_cmp(&a[0].hypot(a[1])));
+    for t in ts {
+        let (at, out) = radar_point(o, k, view, t);
+        // 테두리 밖(수색이 안 세는 거리)은 속 빈 점
+        if out {
+            p.circle(at, 6.0, Color32::WHITE, Stroke::new(2.0, col.gamma_multiply(0.7)));
+        } else {
+            p.circle(at, 8.0, col, Stroke::new(2.0, Color32::WHITE));
+        }
+        let g = p.layout_no_wrap(format!("{:.1} m", t[0].hypot(t[1])), font(12.0, true), if out { col } else { Color32::WHITE });
+        let size = g.size() + egui::vec2(8.0, 2.0);
+        // 오른쪽에 자리가 없으면 왼쪽에, 위아래로도 그림 안에
+        let x = if at.x + 11.0 + size.x > r.right() { at.x - 11.0 - size.x } else { at.x + 11.0 };
+        let y = (at.y - 0.5 * size.y).clamp(r.top(), r.bottom() - size.y);
+        let lr = Rect::from_min_size(Pos2::new(x, y), size);
+        p.rect_filled(lr, 5.0, if out { Color32::WHITE } else { col });
+        p.galley(lr.min + egui::vec2(4.0, 1.0), g, Color32::WHITE);
     }
 }
 
@@ -2224,6 +2351,15 @@ mod tests {
         let sorted = ids(&["fire-1", "person-2", "fire_extinguisher-3"]);
         assert_eq!(keep_order(&prev, &sorted, true), ids(&["fire-1", "fire_extinguisher-3", "person-2"]));
         assert_eq!(keep_order(&prev, &sorted, false), sorted);
+    }
+
+    #[test]
+    fn radar_point_front_is_up_left_is_left_and_far_sits_on_rim() {
+        let o = Pos2::new(100.0, 200.0);
+        assert_eq!(radar_point(o, 40.0, 3.0, [2.0, 0.0]), (Pos2::new(100.0, 120.0), false));
+        assert_eq!(radar_point(o, 40.0, 3.0, [0.0, 1.0]), (Pos2::new(60.0, 200.0), false));
+        let (q, out) = radar_point(o, 40.0, 3.0, [0.0, -6.0]);
+        assert!(out && (q.x - 220.0).abs() < 1e-3 && (q.y - 200.0).abs() < 1e-3);
     }
 
     #[test]
