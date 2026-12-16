@@ -80,7 +80,11 @@ class SmokeSearch : public rclcpp::Node {
     confirm_ = declare_parameter<int>("confirm_frames", 4);
     dwell_s_ = declare_parameter<double>("dwell", 3.0);
     stop_on_fire_ = declare_parameter<bool>("stop_on_fire", false);
-    look_max_ = declare_parameter<int>("look.max", 5);
+    look_max_ = declare_parameter<int>("look.max", 7);
+    const auto look_for = declare_parameter<std::string>("look.target", "fire");
+    if (look_for != "fire" && look_for != "people") throw std::invalid_argument("smoke_search: look.target 은 fire 또는 people");
+    look_fire_ = look_for == "fire";
+    fire_seen_ = declare_parameter<double>("look.fire_view", 2.0);
     look_area_ = declare_parameter<double>("look.min_area", 0.15);
     if (look_max_ < 1 || look_area_ <= 0.0) throw std::invalid_argument("smoke_search: look.max 는 1 이상, look.min_area 는 0 보다 커야 함");
     total_s_ = declare_parameter<double>("timeout", 600.0);
@@ -333,7 +337,10 @@ class SmokeSearch : public rclcpp::Node {
       cancel_goal();
       fail_goal("너무 오래 걸림");
     } else if (phase_ == Phase::kDwell) {
-      if (looking() && (radar_.ok() || thermal_ok())) board_.mark(*eye);   // 아무 센서도 안 들어오면 본 것이 아님
+      if (looking() && can_look()) {   // 아무 센서도 안 들어오면 본 것이 아님
+        const auto hot = look_fire_ ? look("map", "thermal_link") : std::nullopt;
+        board_.mark(hot ? *hot : *eye);
+      }
       if (since(phase_t_) > dwell_s_ && !holding() && !look_more(*rp)) phase_ = Phase::kPick;   // announce.stop 이면 방송하는 동안 멈춰 있음
     } else if (phase_ == Phase::kPick && !holding()) {   // 방송이 끝나야 출발
       pick(*rp);
@@ -541,7 +548,7 @@ class SmokeSearch : public rclcpp::Node {
   //   위치는 지금 자리 그대로라 Nav2 는 방향만 맞춘다. 이미 본 쪽(20° 안)은 다시 안 본다 — 위치가 조금 흔들려도 끝없이 돌지 않게
   bool look_more(const Pose2& rp) {
     looks_.push_back(goal_.yaw);
-    if (static_cast<int>(looks_.size()) >= look_max_ || !(radar_.ok() || thermal_ok())) return false;
+    if (static_cast<int>(looks_.size()) >= look_max_ || !can_look()) return false;
     const double yaw = board_.look(rp.x, rp.y), area = board_.gain(rp.x, rp.y, yaw);
     if (area < look_area_) return false;
     for (const double a : looks_)
@@ -607,10 +614,12 @@ class SmokeSearch : public rclcpp::Node {
     set_state(done ? "done" : "failed");
   }
   bool thermal_ok() const { return thermal_at_ && since(*thermal_at_) <= 2.0; }
+  bool can_look() const { return thermal_ok() || (!look_fire_ && radar_.ok()); }
 
   // 쓰는 센서의 시야로 볼 방향과 본 곳을 정함
   void use_view() {
-    if (radar_.ok()) board_.set_view(radar_fov_, radar_view_);
+    if (look_fire_) board_.set_view(fov_, fire_seen_);   // 불은 열화상만 봄 — 레이더가 들어와도 열화상이 본 곳만 본 바닥
+    else if (radar_.ok()) board_.set_view(radar_fov_, radar_view_);
     else board_.set_view(fov_, thermal_seen_);
   }
   // 레이더 ↔ 열화상. 멈춰 보던 중이면 새 센서로 처음부터 다시 봄 (한 경유지에서 한 번만 — 선이 붙었다 떨어졌다 해도 끝없이 서 있지 않게)
@@ -900,7 +909,9 @@ class SmokeSearch : public rclcpp::Node {
   double radar_fov_, radar_view_, radar_settle_, radar_merge_, radar_margin_, thermal_seen_;
   int radar_frames_;
   bool stop_on_fire_ = false;
-  int look_max_ = 5;
+  int look_max_ = 7;
+  bool look_fire_ = true;      // 돌아볼 쪽과 본 바닥을 열화상(불) 시야로 정함
+  double fire_seen_ = 2.0;
   double look_area_ = 0.15;
   std::vector<double> looks_;   // 이 경유지에서 이미 본 방향 (map, rad)
   int blob_px_, body_px_, confirm_, auto_button_, auto_value_, fails_ = 0, visits_ = 0, goal_id_ = 0;
