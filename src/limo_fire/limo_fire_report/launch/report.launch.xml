@@ -1,0 +1,17 @@
+<!-- 소방관용 보고 앱: 이 노드 하나를 로봇에서 띄우면 같은 와이파이의 폰 브라우저에서 http://<로봇 IP>:8080 으로 연다 (주소와 PIN 은 켤 때 로그에).
+     ros2 launch limo_fire_report report.launch.xml [port:=8080] [pin:=1234]
+     pin 을 비우면 켤 때마다 새 4 자리를 만든다. 보기는 누구나, 조작은 PIN 을 넣은 폰만 -->
+<launch>
+  <arg name="port" default="0" description="웹 포트. 0 이면 config 값"/>
+  <arg name="pin" default="" description="조작 PIN. 비우면 켤 때마다 새로 만들어 로그에 보임"/>
+  <arg name="bind" default="0.0.0.0" description="어느 주소로 열지. 127.0.0.1 이면 로봇 안(또는 ssh -L)에서만 — 공용 와이파이에서 시험할 때"/>
+  <arg name="use_sim_time" default="false"/>
+  <arg name="config" default="$(find-pkg-share limo_fire_report)/config/report.yaml"/>
+  <node pkg="limo_fire_report" exec="limo_fire_report" name="limo_fire_report" output="screen">
+    <param name="config" value="$(var config)"/>
+    <param name="port" value="$(var port)"/>
+    <param name="pin" value="$(var pin)" type="str"/>
+    <param name="bind" value="$(var bind)" type="str"/>
+    <param name="use_sim_time" value="$(var use_sim_time)"/>
+  </node>
+</launch>

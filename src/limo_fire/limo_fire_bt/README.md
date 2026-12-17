@@ -44,7 +44,7 @@ Groot2 Monitor 는 `localhost:1667`(설정 `groot_port`). `btlog_dir:=<폴더>` 
 | 순찰점 | `patrol_file` yaml `patrol: [[x, y], ...]`. `robot_start` 가 있으면 세계 좌표(시뮬 월드 yaml)로 보고 지도로 옮김 | 시뮬만 |
 | 연기 모드·사람 수색 | `/smoke_mode/set`, `/smoke_search/set`·`state`·`status`·`people` (limo_fire_navigation "연기 속 수색"). 끝나면 `SMOKE_SEARCH_END` 알림. 시험 `test/test_smoke_search_node.cpp`(가짜 노드) | 있음 (실물 시험 전) |
 | 탐사 | `/explore/enable`·`/explore/state` (limo_fire_explore 합친 탐사) | 있음 |
-| 관리자 알림 | `/mission/events` 에 냄. 받는 웹 앱(limo_fire_report)은 아직 없음 | 내기만 |
+| 관리자 알림 | `/mission/events` 에 냄. 웹 앱(limo_fire_report)이 119 신고·화재 감지를 현장 기록에 보임 | 내기만 |
 | 119 신고 | 로그와 `/mission/events` 에만 남김 | 중계 없음 |
 | 스피커 | 카메라로 본 **불이 물체 지도에 올라가 있으면** 사건당 한 번 (지도에 없는 한두 장 오탐으로는 안 울림 — 아직 없으면 같은 불을 다시 볼 때) `AnnounceEvacuation` 이 `/speaker/evacuation`(esp32_bridge)을 켜고 16 s 뒤(안내 두 번 15.7 s) 끈다. 기다리지 않아 불 대응은 그대로 이어지고, 연기만 본 사건은 나중에 불이 보일 때 튼다. 연기 속에서는 `smoke_search` 가 열화상으로 불을 찾았을 때. 시험 `test/test_announce_fire.cpp`(가짜 스피커) | 있음 (실물 시험 전) |
 | 펌프·열화상 | `/pump/set`, `/thermal/image_raw` — 이름·타입 잠정 | 부품 대기 |

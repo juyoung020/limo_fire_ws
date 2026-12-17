@@ -1,0 +1,40 @@
+# limo_fire_report 보고 앱 설정. 토픽·서비스 이름은 운용 화면(limo_fire_viewer/config/viewer.yaml)과 같은 것을 쓴다
+port: 8080
+state_hz: 5.0               # 폰으로 상태를 보내는 주기
+max_clients: 48             # 동시에 열 수 있는 폰 수 (연결마다 스레드 하나)
+
+stop:                       # 비상정지 — 해제할 때까지 잠긴다
+  cmd_vel: /cmd_vel
+  zero_hz: 20.0             # 잠긴 동안 속도 0 을 내는 주기 (속도 명령을 내는 노드가 여럿이라 마지막 값이 늘 0 이게)
+  resend_s: 1.0             # 잠긴 동안 멈춤 요청을 되풀이하는 간격 (연기 모드를 끄면 넘겨받기 노드가 탐사를 다시 켜므로 한 번으로는 모자람)
+  # 제자리 한 바퀴(위치 찾기) 중에 멈추면 연기 모드를 꺼야 하고, 그러면 넘겨받기 노드가 지도 만들기를 되돌린 뒤 탐사를 다시 켠다.
+  # 그것까지 막고 나서야 해제를 받는다: smoke_slam_handover.yaml 의 step_timeout_s × 2 + resume_timeout_s (15 s) 보다 길게
+  smoke_off_s: 16.0
+  still_v: 0.02             # 바퀴가 이보다 느리면(m/s) 멈춘 것
+  still_w: 0.05             # rad/s
+  still_s: 0.3              # 이만큼 이어지면 "멈춤 확인"
+
+home:                       # 복귀 — Nav2 로 복귀 지점까지
+  nav_action: /navigate_to_pose
+  settle_s: 1.0             # 다른 주행을 멈춘 뒤 목표를 보내기까지
+  odom_stale_s: 1.0
+
+fire:                       # 수동 발사 — 로봇이 멈춰 있을 때만. 비상정지가 취소한다
+  action: /launcher/launch
+  timeout_s: 15.0           # 이 안에 결과가 안 오면 취소하고 모름으로 끝냄: esp32_bridge 의 켜기 3 s + 동작 8 s + 끄기 3 s 보다 길게
+
+speed:                      # 최고 속도 단추. 앱이 뜰 때는 아무것도 안 바꾸고, 누른 뒤로는 resend_s 마다 다시 보낸다 (노드가 다시 떠서 빠른 기본값으로 돌아가지 않게)
+  steps: [0.2, 0.4, 0.7]    # m/s, 느린 것부터 — 0.7 은 Nav2·연기 모드의 기본값(탐사 기본은 1.0 이라 탐사는 이것도 느려짐). 0.2·0.4 는 잠정(실물 전)
+  resend_s: 5.0
+  targets:                  # 바퀴를 모는 노드마다 최고 속도 파라미터. 조준(다가가 맞추기)과 제자리 돌기는 따로 정한 느린 속도라 안 바꿈
+    - {name: 탐사, node: /explore/explorer, param: max_speed}
+    - {name: 주행, node: /controller_server, param: FollowPath.desired_linear_vel}
+    - {name: 연기 모드, node: /smoke_mode, param: speed_limit}
+
+rc: {topic: /rc_state, button: 1, auto_value: 2, timeout_s: 0.5}   # 리모컨 SWB — viewer.yaml panels.objects 와 같게
+people_merge_m: 0.6         # 이 안에서 잡힌 사람은 한 명으로 (smoke_search radar.merge 와 같게)
+fire_merge_m: 0.8
+camera:
+  topics: [/perception/detection_image/compressed, /camera/color/image_raw/compressed]   # 앞의 것이 안 오면 뒤의 것. 폰에서 카메라를 볼 때만 구독
+  idle_s: 8.0               # 이만큼 아무도 안 보면 구독을 끊음
+  stale_s: 2.0

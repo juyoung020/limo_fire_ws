@@ -25,7 +25,7 @@ limo_fire_ws/                  워크스페이스 루트 (여기서 colcon build
 │       ├── limo_fire_explore/       탐사 노드: 합친 탐사(규칙 위층 + A*) 하나 (2026-11-18 전 이름 limo_fire_rl)
 │       ├── limo_fire_viewer/        운용 화면 하나(Rust: r2r + egui) — 지도·센서·영상과 순찰·탐사·발사·연기 단추를 창 하나로, PC 에서 원격으로도 (2026-11-24 RViz 화면을 대신함)
 │       ├── limo_fire_recorder/      녹화 노드(C++) — 운용 화면 단추로 정해 둔 토픽 묶음을 ~/limo_bags 에 녹화 시작·멈춤, 상태(구독 수·크기·남은 디스크)
-│       └── limo_fire_report/        웹 앱(rosbridge)·음성 안내
+│       └── limo_fire_report/        소방관용 보고 앱(Rust: r2r + 웹) — 폰 브라우저로 지도·사람·불·센서·상태를 보고 비상정지·복귀·수동 발사
 ├── sim/                       Isaac Sim 확장·USD, Webots 월드, maps/, 독립 MuJoCo 데모  [COLCON_IGNORE]
 ├── train/                     학습 (C++/CUDA/Rust, ROS 아님)  [COLCON_IGNORE]
 │   ├── maps/                  맵 변환기 — 탐사·조준 공용

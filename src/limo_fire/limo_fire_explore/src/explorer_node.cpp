@@ -24,6 +24,7 @@
 // debug:=false 면 RViz 용 표시 토픽(candidates · candidates_text · goal_marker)과 cmd_debug(dry run 이 아닐 때)를 안 만든다.
 // 위층: 규칙 (Ctl::decide → 후보 scripts/cand_view.h · Ctl::cand_pick — 후보 0 번 = 점수 1 등, 지금 목표 붙듦). candidates 에 후보 그림 (결정마다).
 //   fuel · slot0 기준선 위층은 시뮬 도구(low_explore_check · combine_run)에만 남음 (2026-11-18 노드에서 뺌).
+#include <atomic>
 #include <chrono>
 #include <array>
 #include <deque>
@@ -189,6 +190,16 @@ class ExplorerNode : public rclcpp::Node {
     env_ = std::make_unique<RobotEnv>(hc_);   // 아래층 + 합친 탐사 모드
     const sim::EnvCfg& c = env_->cfg();
     if (!(max_speed_ > 0.0)) max_speed_ = c.act_v_fwd;   // 기본 = 시뮬 한도 (자르지 않음)
+    param_cb_ = add_on_set_parameters_callback([this](const std::vector<rclcpp::Parameter>& ps) {   // max_speed 만 도는 중에 바꿈 (보고 앱 속도 단추)
+      rcl_interfaces::msg::SetParametersResult r;
+      r.successful = true;
+      for (const auto& p : ps) {
+        if (p.get_name() != "max_speed") continue;
+        if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE && p.as_double() > 0.0) max_speed_ = p.as_double();
+        else r.successful = false, r.reason = "max_speed 는 0 보다 큰 실수 (m/s)";
+      }
+      return r;
+    });
     lp_ = lxc::Params::from_cfg(c);
     lp_.use_cand = true;    // 위층 후보 scripts/cand_view.h (규칙은 그 0 번) — low_explore_check --upper cand
     lp_.use_fuel = false;
@@ -201,7 +212,7 @@ class ExplorerNode : public rclcpp::Node {
                 "아래층 규칙 추종기 (A* + path_step) · 위층 규칙 (후보 0 번) · 결정 %d 걸음 · 피하기 %.2f m %.0f s · 닿음 마스크 %d "
                 "멈춤 %d 걸음 가속 %.1f m/s² · 최고 속도 %.2f m/s%s — %s",
                 lp_.decide_steps,
-                lp_.bl_r, lp_.bl_steps * dt(), c.con_mask, c.con_stall, c.con_acc, max_speed_, max_speed_ < c.act_v_fwd ? " (시뮬 한도보다 낮춤)" : "",
+                lp_.bl_r, lp_.bl_steps * dt(), c.con_mask, c.con_stall, c.con_acc, max_speed_.load(), max_speed_ < c.act_v_fwd ? " (시뮬 한도보다 낮춤)" : "",
                 dry_run_ ? "dry run: /cmd_vel 안 냄, /explore/cmd_debug 에만" : "실제 주행: /cmd_vel 냄");
     if (!record_.empty()) rec_ = std::make_unique<lowrec::Writer>(record_, hc_);
 
@@ -1800,7 +1811,10 @@ class ExplorerNode : public rclcpp::Node {
       rec_->act(v, w, gx, gy);
     }
     if (!running() || stale_) { v = 0.f; w = 0.f; }
-    if (std::fabs(v) > max_speed_) v = v > 0.f ? (float)max_speed_ : -(float)max_speed_;   // max_speed (기본 = 시뮬 한도라 안 자름)
+    if (const float top = (float)max_speed_.load(); std::fabs(v) > top) {   // max_speed (기본 = 시뮬 한도라 안 자름). 회전도 같은 비율로 — 같은 길을 느리게
+      w *= top / std::fabs(v);
+      v = std::copysign(top, v);
+    }
     geometry_msgs::msg::Twist t;
     t.linear.x = v;
     t.angular.z = w;
@@ -2024,7 +2038,9 @@ class ExplorerNode : public rclcpp::Node {
   double rerun_idle_max_s_ = 3.0;
   double rerun_keep_margin_ = 2.0;
   bool dry_run_ = true, enabled_ = false, started_ = false, finished_ = false, stale_ = false, require_rc_ = true, rc_auto_ok_ = false;
-  double tf_timeout_ = 0.2, depth_timeout_ = 0.5, input_timeout_ = 0.3, rc_timeout_ = 0.5, contact_resume_s_ = 0.0, max_speed_ = -1.0, contact_t_ = -1.0;
+  double tf_timeout_ = 0.2, depth_timeout_ = 0.5, input_timeout_ = 0.3, rc_timeout_ = 0.5, contact_resume_s_ = 0.0, contact_t_ = -1.0;
+  std::atomic<double> max_speed_{-1.0};   // 파라미터 콜백이 다른 스레드에서 바꿀 수 있음
+  rclcpp::node_interfaces::OnSetParametersCallbackHandle::SharedPtr param_cb_;
   double stuck_drop_s_ = 1.0;   // 바퀴 막힘이 이만큼 이어지면 목표 버림
   int stuck_n_ = 0;             // 멈춤 신호가 이어진 걸음
   int sig_seen_ = 0;            // 지난 상태 줄 뒤 본 닿음 신호 (비트 합)

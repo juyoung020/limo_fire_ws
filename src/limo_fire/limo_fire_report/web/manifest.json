@@ -1,0 +1,2 @@
+{"name": "LIMO Fire 현장 앱", "short_name": "LIMO Fire", "start_url": "/", "display": "standalone", "background_color": "#ffffff", "theme_color": "#ffffff",
+ "icons": [{"src": "/icon.png", "sizes": "192x192", "type": "image/png"}]}

@@ -297,6 +297,11 @@ class SmokeModeNode : public rclcpp::Node {
       rcl_interfaces::msg::SetParametersResult r;
       r.successful = true;
       for (const auto& p : ps) {
+        if (p.get_name() == "speed_limit") {   // 도는 중에도 바꿈 (보고 앱 속도 단추). 앞이 가까울 때의 slow 감속은 그대로 걸린다. 다음 1 Hz 에 Nav2 로
+          if (p.get_type() == rclcpp::ParameterType::PARAMETER_DOUBLE && p.as_double() > 0.0) speed_limit_ = p.as_double();
+          else r.successful = false, r.reason = "speed_limit 는 0 보다 큰 실수 (m/s)";
+          continue;
+        }
         if (p.get_name() != "smoke_localization") continue;
         const std::string v = p.get_type() == rclcpp::ParameterType::PARAMETER_STRING ? p.as_string() : "";
         if (smoke_) { r.successful = false; r.reason = "연기 모드 중에는 바꿀 수 없음"; }

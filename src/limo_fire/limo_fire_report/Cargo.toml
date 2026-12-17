@@ -1,0 +1,22 @@
+[package]
+name = "limo_fire_report"
+version = "0.1.0"
+edition = "2021"
+# 로봇(Jetson apt rustc 1.75)에서 그대로 빌드되게 — 의존성은 limo_fire_viewer 가 이미 쓰는 것만, 같은 판 (새로 받을 것 없음)
+rust-version = "1.75"
+description = "소방관용 보고 앱 — 로봇 상태를 폰 브라우저로 보내고 비상정지·복귀를 받는 작은 웹 서버 (r2r)"
+license = "Apache-2.0"
+
+[dependencies]
+r2r = "=0.9.7"
+futures = "0.3"
+serde = { version = "1", features = ["derive"] }
+serde_yaml = "0.9"
+serde_json = "1"
+
+[profile.release]
+opt-level = 3
+debug = false
+
+[profile.colcon]
+inherits = "release"

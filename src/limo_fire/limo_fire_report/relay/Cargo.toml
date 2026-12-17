@@ -1,0 +1,8 @@
+[package]
+name = "report_relay"
+version = "0.1.0"
+edition = "2021"
+description = "보고 앱의 보기 전용 중계 — 로봇 값을 한 번만 받아 여러 폰에 나눠 줌 (ROS·외부 크레이트 없음)"
+license = "Apache-2.0"
+
+[workspace]

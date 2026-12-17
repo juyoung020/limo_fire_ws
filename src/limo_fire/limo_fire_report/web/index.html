@@ -1,0 +1,434 @@
+<!DOCTYPE html>
+<html lang="ko" data-src="demo">
+<head>
+<meta charset="utf-8">
+<title>LIMO Fire 현장 앱</title>
+<meta name="claude:search" content="소방관이 화재 현장에 들어간 로봇을 폰으로 보는 앱. 평면도 위 로봇 위치, 사람과 불의 자리, 카메라·열화상·레이더 화면, 센서 상태를 보고 비상정지, 복귀, 탐사, 수색, 대피 방송, 수동 발사, 최고 속도를 조작한다. 로봇 관제 화면, 원격 모니터링 앱과 비슷하다.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="LIMO Fire">
+<style>
+:root{color-scheme:light dark;
+--bg:light-dark(#fff,#11151b);--pane:light-dark(#f1f3f6,#1a2029);--ink:light-dark(#1b2230,#eef1f5);--dim:light-dark(#566173,#a3adbb);--line:light-dark(#d9dee5,#303947);
+--free:light-dark(#f7f8fa,#2a323e);--wall:light-dark(#2f3a46,#d5dce5);--unk:light-dark(#d0d7de,#161b22);
+--fire:#d7263d;--ok:light-dark(#1a8549,#3ec27c);--warn:light-dark(#b95a08,#f39a4a);--blue:light-dark(#2369b8,#69a9f0);--radar:light-dark(#7a36b5,#bd8cec);--robot:#f2b705}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+html,body{height:100%}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.45 Pretendard,"Apple SD Gothic Neo","Noto Sans KR","Noto Sans CJK KR",system-ui,sans-serif;overflow:hidden;overscroll-behavior:none;-webkit-tap-highlight-color:transparent}
+button{font:inherit;color:inherit;border:0;background:none;cursor:pointer;touch-action:manipulation;min-height:44px}
+button:focus-visible,input:focus-visible,canvas:focus-visible{outline:3px solid var(--blue);outline-offset:2px}
+h2{font-size:17px;margin:0;font-weight:700}
+p{margin:0}
+[hidden]{display:none!important}
+#app{height:100%;display:grid;grid-template-rows:auto auto minmax(0,1fr) auto auto;padding:env(safe-area-inset-top,0) env(safe-area-inset-right,0) 0 env(safe-area-inset-left,0)}
+#note{background:var(--ink);color:var(--bg);font-size:13px;padding:5px 16px;text-align:center}
+#note.live{background:#1a8549;color:#fff;font-weight:600}
+#lost{background:var(--fire);color:#fff;padding:8px 16px;font-weight:600;font-size:15px}
+#top{padding:10px 16px 12px;display:grid;grid-template-columns:1fr auto;gap:2px 12px;align-items:start}
+#mode{font-size:28px;line-height:1.15;font-weight:800;letter-spacing:-.02em}
+#detail{grid-column:1/-1;color:var(--dim);min-height:1.45em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#chips{display:flex;gap:12px;font-size:14px;font-weight:600;padding-top:7px;white-space:nowrap}
+.dot::before{content:"";display:inline-block;width:9px;height:9px;border-radius:50%;background:var(--c,var(--dim));margin-right:6px}
+.ok{--c:var(--ok)}.warn{--c:var(--warn)}.bad{--c:var(--fire)}
+#modes{grid-column:1/-1;list-style:none;margin:8px 0 0;padding:0;display:grid;grid-template-columns:repeat(6,1fr);gap:4px}
+#modes li{display:grid;justify-items:center;gap:1px;padding:5px 0 4px;border-radius:10px;color:var(--dim);font-size:13px;font-weight:600;background:var(--pane)}
+#modes svg{width:22px;height:22px;fill:none;stroke:currentColor;stroke-width:2;stroke-linecap:round;stroke-linejoin:round}
+#modes li.on{background:var(--m);color:#fff;font-weight:800}
+#modes li.on svg{animation:beat 1.6s ease-in-out infinite}
+@keyframes beat{50%{transform:scale(1.18)}}
+.stopped #modes li{background:#ffffff26;color:#ffffffb0}
+#top.stopped{background:var(--fire);color:#fff}#top.stopped #detail{color:#fff}#top.stopped .dot{--c:#fff}
+main{position:relative;overflow:hidden}
+main>section{position:absolute;inset:0;overflow:auto;background:var(--bg)}
+#v-map{overflow:hidden;background:var(--unk)}
+#map{display:block;width:100%;height:100%;touch-action:none}
+.stale #map,.stale #v-cam,.stale #v-sense,.stale #v-man{opacity:.45}
+#found{position:absolute;left:12px;top:12px;display:flex;gap:8px}
+#found button{background:var(--bg);border-radius:10px;padding:6px 14px;font-weight:700;display:flex;gap:8px;align-items:center;box-shadow:0 1px 4px #0003}
+#found svg{width:22px;height:22px}
+#zoom{position:absolute;right:12px;bottom:12px;display:flex;gap:8px}
+#zoom button{background:var(--bg);border-radius:10px;width:48px;height:44px;box-shadow:0 1px 4px #0003;font-weight:700;font-size:14px;padding:0}
+#zoom button[aria-pressed=true]{background:var(--robot);color:#1b2230}
+.pad{padding:14px 16px 20px;display:grid;gap:18px;align-content:start}
+figure{margin:0;display:grid;gap:6px}
+figcaption{display:flex;justify-content:space-between;align-items:baseline;gap:12px}
+figcaption span{color:var(--dim);font-size:14px}
+figure .screen{position:relative;background:#0d1015;border-radius:10px;overflow:hidden;aspect-ratio:4/3}
+figure canvas,figure img{position:absolute;inset:0;width:100%;height:100%;object-fit:contain}
+.screen p{position:absolute;inset:0;display:grid;place-content:center;text-align:center;color:#c3cad4;padding:16px;font-size:15px}
+.pair{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+.pair .screen{aspect-ratio:1}
+.fan{background:var(--pane)!important}
+dl{margin:0;display:grid}
+dl div{display:grid;grid-template-columns:7.2em 1fr;padding:11px 0;border-bottom:1px solid var(--line);gap:8px}
+dl div:last-child{border:0}
+dt{color:var(--dim)}dd{margin:0;font-weight:600;text-align:right}
+ol{list-style:none;margin:0;padding:0}
+ol li{display:grid;grid-template-columns:5.2em 1fr;gap:8px;padding:11px 0;border-bottom:1px solid var(--line)}
+ol time{color:var(--dim);font-variant-numeric:tabular-nums;font-size:15px}
+li.fire b,li.stop b{color:light-dark(#c01c33,#ff7d8e)}li.person b{color:var(--blue)}li.warn b{color:var(--warn)}
+li b{font-weight:600}
+#acts{display:grid;grid-template-columns:1.6fr 1fr;gap:10px;padding:10px 16px;border-top:1px solid var(--line);background:var(--bg)}
+#acts button{min-height:62px;border-radius:14px;font-weight:800;font-size:20px;position:relative;overflow:hidden}
+#speed{display:grid;grid-auto-flow:column;grid-auto-columns:1fr;background:var(--pane);border-radius:12px;padding:3px}
+#speed button{grid-area:auto;min-height:52px;border-radius:10px;font-size:15px;font-weight:600;color:var(--dim);background:none}
+#speed button[aria-pressed=true]{background:var(--bg);color:var(--ink);font-weight:800;box-shadow:0 1px 3px #0004}
+#stop{background:var(--fire);color:#fff}
+#stop:active{background:#a81529}
+#stop.held{background:var(--ink);color:var(--bg)}
+#acts button{padding:0 4px}
+.hold{position:relative;overflow:hidden}
+.hold i{position:absolute;inset:0;background:var(--ok);transform-origin:left;transform:scaleX(0)}
+#f-go i{background:#8f1023}
+.hold.holding i{transform:scaleX(1);transition:transform 1s linear}
+.hold span{position:relative}
+#home{background:var(--pane);border:2px solid var(--line)!important}
+#home:disabled,.ctl button:disabled,#f-go:disabled{opacity:.45}
+#v-man .pad{gap:0}
+#m-no{background:var(--pane);border-radius:12px;padding:12px 14px;font-weight:600;margin-bottom:4px}
+.ctl{display:grid;grid-template-columns:minmax(0,1fr) 138px;gap:2px 14px;align-items:center;padding:14px 0;border-bottom:1px solid var(--line)}
+.ctl:last-child{border:0}
+.ctl p,#m-no,#toast,#lost,dialog p{word-break:keep-all}
+.ctl p{color:var(--dim);font-size:15px;grid-column:1}
+.ctl button{grid-column:2;grid-row:1/3;min-height:58px;border-radius:14px;font-weight:800;font-size:17px;padding:0 6px;background:var(--m,#2369b8);color:#fff}
+.ctl button.on{background:var(--ink);color:var(--bg);opacity:1}
+.ctl .sub{grid-row:3;min-height:48px;margin-top:8px;font-size:15px;background:var(--pane);color:var(--ink);border:2px solid var(--line)}
+.wide>*{grid-column:1/-1!important}.wide #speed{margin-top:8px}
+#fire{--m:var(--fire)}
+#f-go{background:var(--fire);color:#fff;min-height:62px;user-select:none;-webkit-user-select:none;touch-action:none}
+#d-fire figure{margin-top:10px}#d-fire .screen{aspect-ratio:16/9}#d-fire .screen>*{object-fit:cover}
+#d-fire .screen>:not([hidden])~p{display:none}
+#d-fire dl{margin:4px 0 10px}#d-fire dl div{padding:8px 0}
+@media(max-height:700px){#d-fire{padding:14px 18px}#d-fire .screen{aspect-ratio:2.6}#d-fire dl div{padding:4px 0}}
+#f-why{margin:0 0 12px;font-weight:600;color:var(--ink);min-height:2.9em}
+#home.on{background:var(--blue);color:var(--bg);opacity:1}
+nav{display:grid;grid-template-columns:repeat(5,1fr);border-top:1px solid var(--line);background:var(--bg);padding-bottom:env(safe-area-inset-bottom,0)}
+nav button{min-height:52px;font-weight:600;color:var(--dim);font-size:15px;border-top:3px solid transparent}
+nav button[aria-selected=true]{color:var(--ink);border-top-color:var(--ink)}
+dialog{border:0;border-radius:18px;background:var(--bg);color:var(--ink);padding:22px;width:min(400px,calc(100vw - 32px))}
+dialog::backdrop{background:#0009}
+dialog p{margin:8px 0 18px;color:var(--dim)}
+dialog .row{display:grid;gap:10px}
+dialog button{border-radius:12px;min-height:52px;font-weight:700;background:var(--pane)}
+dialog .go{background:var(--blue);color:var(--bg)}
+input{font:700 28px/1 ui-monospace,monospace;letter-spacing:.4em;text-align:center;width:100%;height:60px;border:2px solid var(--line);border-radius:12px;background:var(--bg);color:var(--ink);margin-bottom:8px}
+#pinerr{color:light-dark(#c01c33,#ff7d8e);min-height:1.5em;margin:0 0 8px}
+#toast{position:absolute;left:16px;right:16px;bottom:14px;background:var(--ink);color:var(--bg);border-radius:12px;padding:12px 16px;font-weight:600;z-index:5}
+#toast.bad{background:var(--fire);color:#fff}
+#side{position:absolute;inset:0}
+#side>section{position:absolute;inset:0;overflow:auto;background:var(--bg)}
+@media(min-width:900px){
+ #app{grid-template-columns:minmax(0,1.25fr) minmax(0,1fr);grid-template-rows:auto auto minmax(0,1fr) auto;max-width:none}
+ #bars{grid-column:1/-1}#top{grid-column:1/-1}
+ main{display:contents}
+ main>section{position:relative;inset:auto;display:block!important}
+ #v-map{grid-column:1;grid-row:3/5}
+ #side{display:grid!important;position:relative;inset:auto;grid-column:2;grid-row:3;overflow:auto;border-left:1px solid var(--line)}
+ #side>section{position:static;display:block!important;overflow:visible}
+ #acts{grid-column:2;grid-row:4;border-left:1px solid var(--line)}
+ nav{display:none}
+ .cams{grid-template-columns:1.35fr 1fr;align-items:start}.cams .pair{grid-template-columns:1fr}.cams .pair .screen{aspect-ratio:1.55}
+ #toast{left:auto;width:380px;bottom:100px;position:fixed}
+}
+@media(prefers-reduced-motion:reduce){#modes li.on svg{animation:none}.hold.holding i{transition:none;transform:none}}
+</style>
+</head>
+<body>
+<div id="app">
+ <div id="bars">
+  <div id="note" hidden>시연 모드: 지도는 실물 기록, 움직임과 센서는 가상</div>
+  <div id="lost" role="alert" hidden></div>
+ </div>
+ <header id="top">
+  <div id="mode" aria-live="polite">연결 중</div>
+  <div id="chips"><span id="c-link" class="dot">연결</span><span id="c-bat" class="dot">배터리</span></div>
+  <div id="detail"></div>
+  <ul id="modes" aria-hidden="true"></ul>
+ </header>
+ <main id="views">
+  <section id="v-map">
+   <canvas id="map" tabindex="0" aria-label="로봇 위치와 사람, 불이 그려진 평면도"></canvas>
+   <div id="found">
+    <button id="f-person"><svg viewBox="0 0 24 24" fill="var(--blue)"><circle cx="12" cy="6.5" r="4"/><path d="M4 22c0-6 3-10 8-10s8 4 8 10z"/></svg><span>사람 0명</span></button>
+    <button id="f-fire"><svg viewBox="0 0 24 24" fill="var(--fire)"><path d="M12 2c1 4 7 7 7 13a7 7 0 0 1-14 0c0-3 2-5 3-7 1 2 2 3 3 3 1-3 0-6 1-9z"/></svg><span>불 0곳</span></button>
+   </div>
+   <div id="zoom"><button id="z-fit" aria-pressed="true">전체</button><button id="z-me" aria-pressed="false">로봇</button><button id="z-in" aria-label="확대">＋</button><button id="z-out" aria-label="축소">－</button></div>
+  </section>
+  <div id="side">
+   <section id="v-cam" hidden><div class="pad cams">
+    <figure><figcaption><h2>카메라</h2><span id="cam-s"></span></figcaption><div class="screen"><canvas id="cam" hidden></canvas><img id="camimg" alt="로봇 카메라 영상" hidden><p id="cam-no">영상을 기다리는 중</p></div></figure>
+    <div class="pair">
+     <figure><figcaption><h2>열화상</h2><span id="th-s"></span></figcaption><div class="screen"><canvas id="th"></canvas><p id="th-no">값이 안 옴</p></div></figure>
+     <figure><figcaption><h2>레이더</h2><span id="ra-s"></span></figcaption><div class="screen fan"><canvas id="ra"></canvas></div></figure>
+    </div></div></section>
+   <section id="v-man" hidden><div class="pad">
+    <p id="m-no" role="status" hidden></p>
+    <div class="ctl"><h2>탐사</h2><p id="m-ex-t"></p><button id="m-ex"></button></div>
+    <div class="ctl"><h2>연기 속 수색</h2><p id="m-se-t"></p><button id="m-se"></button><button id="m-off" class="sub" hidden>연기 모드 끄기</button></div>
+    <div class="ctl"><h2>대피 방송</h2><p id="m-sp-t"></p><button id="m-sp"></button></div>
+    <div class="ctl"><h2>수동 발사</h2><p id="m-fi-t"></p><button id="fire">발사 준비</button></div>
+    <div class="ctl wide"><h2>최고 속도</h2><p id="m-v-t"></p><div id="speed" role="group" aria-label="최고 속도"></div></div>
+   </div></section>
+   <section id="v-sense" hidden><div class="pad"><h2>로봇 상태</h2><dl id="s-robot"></dl><h2>센서</h2><dl id="s-sense"></dl></div></section>
+   <section id="v-log" hidden><div class="pad"><h2>현장 기록</h2><ol id="log"></ol><p id="log-no">아직 기록이 없습니다.</p></div></section>
+  </div>
+  <div id="toast" role="status" hidden></div>
+ </main>
+ <div id="acts"><button id="stop" class="hold"><i></i><span>비상정지</span></button><button id="home">복귀</button></div>
+ <nav role="tablist"><button role="tab" data-v="v-map" aria-selected="true">지도</button><button role="tab" data-v="v-cam" aria-selected="false">영상</button><button role="tab" data-v="v-man" aria-selected="false">수동</button><button role="tab" data-v="v-sense" aria-selected="false">상태</button><button role="tab" data-v="v-log" aria-selected="false">기록</button></nav>
+</div>
+<dialog id="d-home"><h2>로봇을 복귀시킬까요?</h2><p id="d-home-t"></p><div class="row"><button class="go" id="h-go">복귀 시작</button><button id="h-set">지금 자리를 복귀 지점으로</button><button id="h-no">취소</button></div></dialog>
+<dialog id="d-fire"><h2>수동 발사</h2><figure><div class="screen"><canvas id="f-cam" hidden></canvas><img id="f-img" alt="로봇 카메라 영상" hidden><p>영상을 기다리는 중</p></div></figure><dl id="f-aim"></dl><p id="f-why" role="status"></p><div class="row"><button id="f-halt">로봇 멈추기</button><button id="f-go" class="hold"><i></i><span>1초 눌러 발사</span></button><button id="f-no" autofocus>닫기</button></div></dialog>
+<dialog id="d-pin"><form id="pinf"><h2>조작 PIN</h2><p>보기는 누구나 할 수 있고, 조작은 PIN을 넣은 폰만 할 수 있습니다.</p><input id="pin" inputmode="numeric" autocomplete="off" maxlength="12" aria-label="조작 PIN"><div id="pinerr" role="alert"></div><div class="row"><button class="go">확인</button><button type="button" id="p-no">취소</button></div></form></dialog>
+<script src="demo.js"></script>
+<script>
+{
+const $=i=>document.getElementById(i),root=document.documentElement,live=root.dataset.src==='robot',wide=matchMedia('(min-width:900px)');
+let watch='',S=null,at=0,map=null,bmp=null,mapRev=-1,tab='v-map',trail=[],show=null;
+const css=n=>getComputedStyle(root).getPropertyValue(n);
+// 캔버스는 light-dark() 를 못 풀 수 있어 실제 색으로 바꿔 둔다
+let C={};const probe=document.createElement('i');probe.hidden=true;document.body.append(probe);
+function colors(){for(const n of['bg','pane','ink','dim','line','free','wall','unk','fire','ok','warn','blue','radar','robot']){probe.style.color=`var(--${n})`;C[n]=getComputedStyle(probe).color}paintMap()}
+
+// ---- 명령
+const store={get(){try{return localStorage.getItem('pin')||''}catch{return this.v||''}},set(v){this.v=v;try{v?localStorage.setItem('pin',v):localStorage.removeItem('pin')}catch{}}};
+async function post(cmd,pin,more){
+ if(!live)return demo.cmd(cmd,more);
+ const a=new AbortController,t=setTimeout(()=>a.abort(),4000);
+ try{const r=await fetch('/api/cmd',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({cmd,pin,...more}),signal:a.signal});return await r.json()}
+ catch{return{ok:false,msg:cmd==='stop'?'로봇에 닿지 않았습니다. 리모컨 SWB를 내려 멈추세요.':'로봇에 닿지 않았습니다.',net:true}}
+ finally{clearTimeout(t)}
+}
+let pinDone=null;
+function askPin(){return new Promise(ok=>{pinDone=ok;$('pin').value='';$('pinerr').textContent='';$('d-pin').showModal();$('pin').focus()})}
+$('pinf').onsubmit=async e=>{e.preventDefault();const p=$('pin').value.trim(),r=await post('login',p);if(r.ok){store.set(p);const d=pinDone;pinDone=null;$('d-pin').close();d?.(true)}else $('pinerr').textContent=r.msg};
+$('p-no').onclick=()=>$('d-pin').close();
+$('d-pin').onclose=()=>{pinDone?.(false);pinDone=null};
+async function act(cmd,more){
+ if(watch)return toast(LOOK);
+ if(live&&!store.get()&&!await askPin())return;
+ let r=await post(cmd,store.get(),more);
+ if(!r.ok&&r.msg.startsWith('PIN이 맞지')){store.set('');if(!await askPin())return;r=await post(cmd,store.get(),more)}
+ toast(r.msg,!r.ok);
+}
+// 심사위원용 실시간 보기: 중계에는 명령을 받는 곳이 없다. 단추는 무엇이 있는지 보이게 두고, 누르면 알려 준다
+const LOOK='보기 전용 화면입니다. 로봇은 소방관의 앱에서만 조작합니다.';
+document.addEventListener('click',e=>{if(watch&&e.target.closest('#acts button,#v-man button')){e.stopImmediatePropagation();e.preventDefault();toast(LOOK)}},true);
+let toastT;
+function toast(m,bad){const t=$('toast');t.textContent=m;t.className=bad?'bad':'';t.hidden=false;clearTimeout(toastT);toastT=setTimeout(()=>t.hidden=true,bad?7000:Math.max(3000,m.length*90))}
+
+// 비상정지는 한 번 누르면 바로, 해제는 1초 눌러야
+function holder(b,can,go){let t=0;
+ const off=()=>{clearTimeout(t);t=0;b.classList.remove('holding')},on=()=>{if(can()&&!t){b.classList.add('holding');t=setTimeout(()=>{off();if(can())go()},1000)}};
+ b.addEventListener('pointerdown',on);for(const e of['pointerup','pointercancel','pointerleave','blur'])b.addEventListener(e,off);
+ b.addEventListener('keydown',e=>{if((e.key===' '||e.key==='Enter')&&!e.repeat)on()});b.addEventListener('keyup',off);
+ b.addEventListener('contextmenu',e=>e.preventDefault())}
+let skip=0;const sb=$('stop');
+holder(sb,()=>S?.estop,()=>{skip=Date.now();act('release')});
+sb.onclick=()=>{if(Date.now()-skip<600)return;if(S?.estop)toast('해제하려면 1초 동안 누르세요.');else act('stop')};
+$('home').onclick=()=>{const p=S?.pose,h=S?.home;$('d-home-t').textContent=p&&h?`복귀 지점까지 직선 ${Math.hypot(p[0]-h[0],p[1]-h[1]).toFixed(1)} m. 하던 일을 멈추고 스스로 돌아갑니다.`:'하던 일을 멈추고 복귀 지점으로 스스로 돌아갑니다.';$('d-home').showModal()};
+$('h-go').onclick=()=>{$('d-home').close();act('home')};
+$('h-set').onclick=()=>{$('d-home').close();act('sethome')};
+$('h-no').onclick=()=>$('d-home').close();
+
+// 발사: PIN 은 창을 열 때 확인한다 — 발사를 누른 뒤에 물으면 그 사이 로봇 앞이 달라진다
+$('fire').onclick=async()=>{
+ if(live){const r=store.get()?await post('login',store.get()):{};if(r.net)return toast(r.msg,true);if(!r.ok&&!await askPin())return}
+ aim();$('d-fire').showModal()};
+$('f-no').onclick=()=>$('d-fire').close();
+$('f-halt').onclick=()=>act('halt');
+const gone=()=>Date.now()-at>2000;
+holder($('f-go'),()=>S&&!gone()&&!S.fire.no,async()=>{$('d-fire').close();const r=await post('fire',store.get());toast(r.msg,!r.ok)}); // 창을 닫아야 비상정지가 눌린다
+function aim(){
+ if(!S)return;const p=S.pose,rel=q=>{const d=Math.hypot(q.x-p[0],q.y-p[1]),a=Math.atan2(q.y-p[1],q.x-p[0])-p[2];return{d,a:Math.atan2(Math.sin(a),Math.cos(a))*180/Math.PI}};
+ const f=p&&S.fires.map(rel).sort((a,b)=>a.d-b.d)[0],w=f&&Math.round(Math.abs(f.a));
+ const near=p&&S.people.map(rel).some(q=>q.d<3&&Math.abs(q.a)<20); // 잠정: 공이 닿을 만한 앞쪽
+ rows($('f-aim'),[['가까운 불',f?`${f.d.toFixed(1)} m`:'찾은 불 없음',null],['로봇 정면에서',f?(w<3?'정면':`${f.a>0?'왼쪽':'오른쪽'} ${w}°`):'모름',f?(w<3?'ok':'warn'):''],['정면에 찾은 사람',!p?'모름':near?'있음, 발사하지 마세요':'없음',!p?'':near?'bad':'ok']]);
+ const no=gone()?'로봇과 연결이 끊겼습니다.':S.fire.no;
+ $('f-go').disabled=!!no;$('f-halt').hidden=!S.fire.moving;$('f-why').textContent=no||'로봇이 향한 쪽으로 그대로 나갑니다. 영상을 보고 누르세요.';
+}
+
+// 최고 속도: 단 이름은 셋일 때만, 아니면 숫자만
+function speeds(){const st=S.speed_steps||[],el=$('speed');
+ if(el.childElementCount!==st.length)el.replaceChildren(...st.map((v,i)=>{const b=document.createElement('button');b.textContent=(st.length===3?['느리게 ','보통 ','빠르게 '][i]:'')+v+(st.length===3?'':' m/s');b.onclick=()=>act('speed',{step:i});return b}));
+ [...el.children].forEach((b,i)=>b.setAttribute('aria-pressed',S.speed===st[i]))}
+
+// ---- 화면 바꾸기
+function views(){for(const id of['v-map','v-cam','v-man','v-sense','v-log'])$(id).hidden=!wide.matches&&id!==tab;$('side').hidden=!wide.matches&&tab==='v-map';for(const b of document.querySelectorAll('nav button'))b.setAttribute('aria-selected',b.dataset.v===tab);render();fit()}
+for(const b of document.querySelectorAll('nav button'))b.onclick=()=>{tab=b.dataset.v;views()};
+wide.addEventListener('change',views);
+
+// ---- 수동
+for(const[id,k]of[['m-ex','explore'],['m-se','search'],['m-sp','speaker']])$(id).onclick=()=>act(k,{on:!S.man[k].on});
+$('m-off').onclick=()=>act('smoke_off');
+function manual(){
+ speeds();
+ const{explore:x,search:q,speaker:p}=S.man,all=x.no===q.no?x.no:null,set=(id,on,a,b,no)=>{const e=$(id);e.textContent=on?b:a;e.classList.toggle('on',on);e.disabled=!on&&!!no};
+ $('m-no').hidden=!all;$('m-no').textContent=all||'';
+ set('m-ex',x.on,'탐사 시작','일시정지',x.no);set('m-se',q.on,'수색 시작','일시정지',q.no);set('m-sp',p.on,'방송 켜기','방송 끄기',p.no);
+ $('m-ex-t').textContent=x.on?'지도를 만들며 이동하고 있습니다':x.no&&!all?x.no:'로봇이 스스로 돌며 지도를 만듭니다';
+ $('m-se-t').textContent=q.on?S.detail:q.no&&!all?q.no:S.smoke?'연기 모드로 서 있습니다. 시작하면 처음부터 훑습니다':'연기 모드를 켜고 사람을 찾습니다';
+ $('m-off').hidden=!S.smoke||q.on;$('m-off').disabled=!!q.no;
+ $('m-sp-t').textContent=p.on?'사이렌과 대피 안내가 나오고 있습니다':p.no||'사이렌과 대피 안내를 끌 때까지 냅니다';
+ const f=$('fire');f.disabled=!!S.estop||S.fire.on;f.classList.toggle('on',S.fire.on);f.textContent=S.fire.on?'발사 중':'발사 준비';
+ $('m-fi-t').textContent=S.fire.on?S.detail:S.fire.no&&S.fire.no!==all?S.fire.no:'영상을 확인한 뒤 1초 눌러 쏩니다';
+ $('m-v-t').textContent=S.speed==null?'지금은 로봇 설정 그대로입니다':S.speed_miss.length?`${S.speed_miss.join(', ')}에는 아직 적용되지 않았습니다`:`${S.speed_for.join(', ')}에 적용됩니다`;
+}
+// 모드 띠: 지금 하는 것만 색으로 찬다. 글은 위 #mode 가 읽어 주므로 화면 낭독에서는 뺌
+const MODES=[['idle','대기','light-dark(#4a5568,#66748a)','<circle cx="12" cy="12" r="8"/><path d="M10 9v6M14 9v6"/>'],['explore','탐사','#2369b8','<path d="M4 6l5-2 6 2 5-2v14l-5 2-6-2-5 2zM9 4v14M15 6v14"/>'],['patrol','순찰','#0f7a7a','<path d="M4 12a8 8 0 0 1 14-5l2 2M20 12a8 8 0 0 1-14 5l-2-2M20 4v5h-5M4 20v-5h5"/>'],['search','수색','#7a36b5','<circle cx="10.500" cy="10.500" r="6.500"/><path d="M15.500 15.500L21 21"/><path d="M7.500 13c.3-2 5.700-2 6 0"/><circle cx="10.500" cy="8.500" r="1.500"/>'],['fire','진압','#d7263d','<path d="M12 3c1 4 6 6 6 11a6 6 0 0 1-12 0c0-3 2-4 3-6 1 2 2 2 2 2 1-2 1-5 1-7z"/>'],['home','복귀','#1a8549','<path d="M3 11l9-8 9 8M6 9v11h12V9M10 20v-6h4v6"/>']];
+$('modes').innerHTML=MODES.map(m=>`<li data-k="${m[0]}" style="--m:${m[2]}"><svg viewBox="0 0 24 24">${m[3]}</svg>${m[1]}</li>`).join('');
+
+// ---- 글 상태
+const fmt=(v,d=1)=>v==null?'모름':v.toFixed(d);
+function rows(el,list){el.replaceChildren(...list.map(([k,v,c])=>{const d=document.createElement('div'),t=document.createElement('dt'),x=document.createElement('dd');t.textContent=k;const s=document.createElement('span');s.textContent=v;if(c!=null)s.className='dot '+c;x.append(s);d.append(t,x);return d}))}
+const clock=t=>{const d=new Date(t);return[d.getHours(),d.getMinutes(),d.getSeconds()].map(v=>String(v).padStart(2,'0')).join(':')};
+let logN=-1;
+function render(){
+ if(!S)return;
+ const old=(Date.now()-at)/1000,gone=old>2;
+ $('app').classList.toggle('stale',gone||!S.alive);
+ $('lost').hidden=!gone;
+ if(!gone&&!S.alive){$('lost').hidden=false;$('lost').textContent='앱은 연결됐지만 로봇 값이 안 옵니다. 로봇 프로그램이 켜져 있는지 확인하세요.'}
+ if(gone)$('lost').textContent=`로봇과 연결이 끊겼습니다. ${Math.round(old)}초 전 화면입니다.`+(watch?'':' 급하면 리모컨 SWB를 내려 멈추세요.');
+ const e=S.estop;
+ $('top').classList.toggle('stopped',!!e);
+ $('mode').textContent=e?'비상정지':S.mode;
+ $('detail').textContent=e?(e.still===true?'멈춤 확인. 해제할 때까지 움직이지 않습니다':e.still===false?'아직 움직임. 정지 명령을 계속 보냅니다':'멈췄는지 모름. 로봇을 직접 확인하세요'):S.detail;
+ $('c-link').className='dot '+(gone?'bad':'ok');$('c-link').textContent=gone?'끊김':'연결됨';
+ const low=S.fault&3;$('c-bat').className='dot '+(S.battery==null?'':low?'bad':'ok');$('c-bat').textContent=S.battery==null?'배터리 모름':S.battery.toFixed(1)+' V';
+ sb.classList.toggle('held',!!e);sb.lastElementChild.textContent=e?'길게 눌러 해제':'비상정지';
+ const h=$('home');h.disabled=!!e||S.ret==='going';h.classList.toggle('on',S.ret==='going');h.textContent=S.ret==='going'?'복귀 중':'복귀';
+ for(const l of $('modes').children)l.classList.toggle('on',!gone&&l.dataset.k===S.mode_key);
+ if(!$('v-man').hidden)manual();
+ if($('d-fire').open&&!$('f-go').classList.contains('holding'))aim();
+ $('f-person').lastElementChild.textContent=`사람 ${S.people.length}명`;$('f-fire').lastElementChild.textContent=`불 ${S.fires.length}곳`;
+ if(!$('v-sense').hidden){
+  const a=S.age,s=(v,ok,extra='')=>v==null?['안 옴','bad']:v>2?[`${Math.round(v)}초째 끊김`,'bad']:[extra||'정상',ok??'ok'];
+  const v=S.vel,so=S.sonar.map(x=>x==null?'멀리 없음':x.toFixed(2)+' m');
+  rows($('s-robot'),[['하는 일',S.mode,null],
+   ['속도',v?(Math.abs(v[0])<.02&&Math.abs(v[1])<.05?'멈춤':`${Math.abs(v[0]).toFixed(2)} m/s`):'모름',null],
+   ['최고 속도',S.speed==null?'로봇 설정 그대로':`${S.speed} m/s`+(S.speed_miss.length?`, ${S.speed_miss.join('·')} 안 바뀜`:''),S.speed_miss?.length?'warn':null],
+   ['위치',S.pose?`x ${fmt(S.pose[0])}, y ${fmt(S.pose[1])} m`:'모름',S.pose?(S.pose_unsure?'warn':'ok'):'bad'],
+   ['위치 잡는 방법',S.pose_by+(S.pose_unsure?' (불확실)':''),null],
+   ['주행 허용',S.auto==null?'리모컨 소식 없음':S.auto?'오토':'수동 (SWB를 위로)',S.auto==null?'':S.auto?'ok':'warn'],
+   ['배터리',S.battery==null?'모름':S.battery.toFixed(1)+' V'+(low?', 부족':''),S.battery==null?'':low?'bad':'ok'],
+   ['섀시 고장',S.chassis_age==null||S.chassis_age>2?'모름':S.fault&~3?'코드 '+(S.fault&~3).toString(16).toUpperCase():'없음',S.chassis_age==null||S.chassis_age>2?'':S.fault&~3?'bad':'ok'],
+   ['불 대응 임무',S.mission?'켜짐':'꺼짐',null],['대피 안내 방송',S.speaker?'방송 중':'꺼짐',S.speaker?'warn':null]]);
+  rows($('s-sense'),[['라이다',...s(a.lidar,S.smoke?'warn':'ok',S.smoke?'연기로 믿지 않음':'')],['카메라',...s(a.camera)],['열화상',...s(a.thermal,'ok',S.thermal?`최고 ${S.thermal.max.toFixed(1)} °C`:'')],
+   ['레이더',...s(a.radar,'ok',S.radar?`표적 ${S.radar.length}개`:'')],['초음파 왼쪽',...s(a.sonar,S.sonar[0]<.3?'warn':'ok',so[0])],['초음파 오른쪽',...s(a.sonar,S.sonar[1]<.3?'warn':'ok',so[1])],['바퀴',...s(a.wheel)]]);
+ }
+ if(!$('v-log').hidden&&(S.events[0]?.n??0)!==logN){logN=S.events[0]?.n??0;
+  $('log').replaceChildren(...S.events.map(v=>{const l=document.createElement('li'),t=document.createElement('time'),b=document.createElement('b');l.className=v.k;t.textContent=clock(v.t);b.textContent=v.s;l.append(t,b);return l}));$('log-no').hidden=!!S.events.length}
+ if(!$('v-cam').hidden){thermal();radar()}
+}
+
+// ---- 열화상·레이더
+function size(c){const r=c.getBoundingClientRect(),k=Math.min(devicePixelRatio||1,2),w=Math.round(r.width*k),h=Math.round(r.height*k);if(c.width!==w||c.height!==h){c.width=w;c.height=h}const g=c.getContext('2d');g.setTransform(k,0,0,k,0,0);return[g,r.width,r.height]}
+const heat=[[10,8,40],[90,20,110],[190,45,80],[240,130,30],[255,235,150]];
+const ramp=t=>{t=Math.max(0,Math.min(.999,t))*4;const i=t|0,f=t-i;return heat[i].map((v,k)=>v+(heat[i+1][k]-v)*f)};
+const tc=document.createElement('canvas');
+function thermal(){
+ const t=S.thermal,[g,w,h]=size($('th'));g.clearRect(0,0,w,h);$('th-no').hidden=!!t;$('th-s').textContent=t?`최고 ${t.max.toFixed(1)} °C`:'';if(!t)return;
+ const px=atob(t.px);tc.width=t.w;tc.height=t.h;const x=tc.getContext('2d'),im=x.createImageData(t.w,t.h);
+ const top=Math.max(40,t.max);for(let i=0;i<px.length;i++){const c=ramp((px.charCodeAt(i)/2-15)/(top-15));im.data.set([c[0],c[1],c[2],255],i*4)}x.putImageData(im,0,0);
+ const k=Math.max(w/t.w,h/t.h),ox=(w-t.w*k)/2,oy=(h-t.h*k)/2;g.imageSmoothingEnabled=true;g.drawImage(tc,ox,oy,t.w*k,t.h*k);
+ const X=ox+(t.at[0]+.5)*k,Y=oy+(t.at[1]+.5)*k;g.strokeStyle='#fff';g.lineWidth=2;g.beginPath();g.arc(X,Y,9,0,7);g.stroke();
+}
+function radar(){
+ const[g,w,h]=size($('ra')),R=Math.min(h-34,(w/2-24)/Math.sin(Math.PI/3)),x=w/2,y=(h+R)/2;g.clearRect(0,0,w,h);$('ra-s').textContent=S.radar?`${S.radar.length}개`:'안 옴';
+ g.strokeStyle=C.radar;g.fillStyle=C.radar;g.globalAlpha=.14;g.beginPath();g.moveTo(x,y);g.arc(x,y,R,-Math.PI*5/6,-Math.PI/6);g.closePath();g.fill();g.globalAlpha=.5;
+ for(const m of[1,2,3]){g.beginPath();g.arc(x,y,R*m/3,-Math.PI*5/6,-Math.PI/6);g.stroke()}g.globalAlpha=1;g.font='600 13px sans-serif';g.textAlign='center';
+ g.fillStyle=C.dim;for(const m of[1,2,3])g.fillText(m+' m',x-Math.sin(Math.PI/3)*R*m/3,y-R*m/6+15);
+ arrow(g,x,y-4,-Math.PI/2,9);
+ for(const p of S.radar||[]){const d=Math.min(Math.hypot(p[0],p[1]),3.15),a=Math.atan2(p[1],p[0]),X=x-Math.sin(a)*d*R/3,Y=y-Math.cos(a)*d*R/3;g.fillStyle=C.radar;g.beginPath();g.arc(X,Y,7,0,7);g.fill();g.fillStyle=C.ink;g.fillText(Math.hypot(p[0],p[1]).toFixed(1)+' m',X,Y-12)}
+}
+// 카메라: 볼 때만 가져온다
+let camBusy=0,camAt=0,camGap=0;
+setInterval(async()=>{
+ const fo=$('d-fire').open;if($('v-cam').hidden&&!fo||document.hidden){camAt=0;return}if(camBusy||watch&&Date.now()-camGap<500)return;camGap=Date.now();camAt||=Date.now();
+ if(!live&&!watch){$('cam').hidden=false;$('cam-no').hidden=true;$('cam-s').textContent='가상 영상';demo.camera($('cam'));if(fo){$('f-cam').hidden=false;demo.camera($('f-cam'))}return}
+ camBusy=1;try{const r=await fetch(watch+'/api/camera.jpg',{signal:AbortSignal.timeout?.(3000)});if(!r.ok)throw 0;const b=URL.createObjectURL(await r.blob()),i=$('camimg');const o=i.src;i.src=$('f-img').src=b;await i.decode().catch(()=>{});$('f-img').hidden=false;if(o)URL.revokeObjectURL(o);i.hidden=false;$('cam-no').hidden=true}
+ catch{$('camimg').hidden=$('f-img').hidden=true;$('cam-no').hidden=false;$('cam-no').textContent=Date.now()-camAt<6000?'영상을 기다리는 중':'카메라 영상이 안 옵니다'}camBusy=0},live?330:120); // 실시간 보기는 camBusy 와 아래 camGap 으로 늦춘다
+
+// ---- 평면도
+let V={x:0,y:0,s:60},follow='fit';const mc=$('map');
+function paintMap(){
+ if(!map)return;const{w,h,rle}=map,rgb=s=>{const m=s.match(/[\d.]+/g).map(Number);return/^color\(/.test(s)?m.slice(0,3).map(v=>v*255):m.slice(0,3)},col=[rgb(C.free),rgb(C.wall),rgb(C.unk)];
+ bmp=document.createElement('canvas');bmp.width=w;bmp.height=h;const g=bmp.getContext('2d'),im=g.createImageData(w,h);let i=0,x0=w,x1=0,y0=h,y1=0;
+ for(let k=0;k<rle.length;k+=2)for(let n=rle[k+1];n--;i++){const c=rle[k],x=i%w,y=i/w|0,o=((h-1-y)*w+x)*4;if(c===2)continue;im.data.set([...col[c],255],o);if(x<x0)x0=x;if(x>x1)x1=x;if(y<y0)y0=y;if(y>y1)y1=y}
+ g.putImageData(im,0,0);map.box=x1>=x0?[x0,y0,x1+1,y1+1].map(v=>v*map.res):null;fit()
+}
+function fit(){
+ const r=mc.getBoundingClientRect();if(!r.width)return;
+ if(follow==='fit'&&map?.box){const[a,b,c,d]=map.box,[ox,oy,q]=map.o,m=[(a+c)/2,(b+d)/2];V.s=Math.min((r.width-24)/(c-a),(r.height-136)/(d-b),140);V.x=ox+m[0]*Math.cos(q)-m[1]*Math.sin(q);V.y=oy+m[0]*Math.sin(q)+m[1]*Math.cos(q)}
+}
+function arrow(g,x,y,a,s){g.save();g.translate(x,y);g.rotate(a);g.beginPath();g.moveTo(s*1.5,0);g.lineTo(-s,s);g.lineTo(-s*.45,0);g.lineTo(-s,-s);g.closePath();g.fillStyle=C.robot;g.fill();g.lineWidth=2;g.strokeStyle='#1b2230';g.lineJoin='round';g.stroke();g.restore()}
+const P={person:[new Path2D('M0-7.5a3 3 0 1 0 .01 0zM-5.5 8C-5.5 2.5-3.5 0 0 0S5.500 2.500 5.500 8z')],fire:[new Path2D('M0-9c.8 3 5.500 5.500 5.500 10.500a5.500 5.500 0 0 1-11 0c0-2.500 1.500-4 2.500-5.500.8 1.500 1.500 2.300 2.300 2.300C0-3.500-.5-6 0-9z')],home:[new Path2D('M0-8L8-1H5.500V7H-5.500V-1H-8z')]};
+function pin(g,X,Y,kind,color,label){g.save();g.translate(X,Y);g.fillStyle=color;g.beginPath();g.arc(0,0,15,0,7);g.fill();g.lineWidth=2;g.strokeStyle='#fff';g.stroke();g.fillStyle='#fff';g.fill(P[kind][0]);
+ if(label){g.font='700 14px Pretendard,"Apple SD Gothic Neo","Noto Sans KR",sans-serif';const w=g.measureText(label).width+12;g.fillStyle=C.bg;g.beginPath();g.roundRect(-w/2,18,w,21,6);g.fill();g.fillStyle=C.ink;g.textAlign='center';g.fillText(label,0,33)}g.restore()}
+function draw(){
+ requestAnimationFrame(draw);if($('v-map').hidden||document.hidden)return;
+ const[g,w,h]=size(mc);g.fillStyle=C.unk;g.fillRect(0,0,w,h);if(!S)return;
+ const p=S.pose;if(p){if(!show)show=[...p];const k=.18;show[0]+=(p[0]-show[0])*k;show[1]+=(p[1]-show[1])*k;show[2]+=Math.atan2(Math.sin(p[2]-show[2]),Math.cos(p[2]-show[2]))*k;if(follow==='me'){V.x=show[0];V.y=show[1]}}
+ const X=x=>w/2+(x-V.x)*V.s,Y=y=>h/2-(y-V.y)*V.s;
+ if(bmp){const[ox,oy,q]=map.o,k=V.s*map.res;g.save();g.translate(X(ox),Y(oy));g.rotate(-q);g.imageSmoothingEnabled=false;g.drawImage(bmp,0,-bmp.height*k,bmp.width*k,bmp.height*k);g.restore()}
+ const line=(a,c,l,d=[])=>{if(a.length<2)return;g.beginPath();a.forEach((q,i)=>g[i?'lineTo':'moveTo'](X(q[0]),Y(q[1])));g.strokeStyle=c;g.lineWidth=l;g.lineJoin=g.lineCap='round';g.setLineDash(d);g.stroke();g.setLineDash([])};
+ if(p){g.fillStyle=C.radar;g.globalAlpha=.1;if(S.radar){g.beginPath();g.moveTo(X(show[0]),Y(show[1]));g.arc(X(show[0]),Y(show[1]),3*V.s,-show[2]-Math.PI/3,-show[2]+Math.PI/3);g.fill()}g.globalAlpha=1}
+ g.globalAlpha=.45;line(trail,C.dim,2,[2,6]);g.globalAlpha=1;
+ g.fillStyle=C.fire;g.globalAlpha=S.smoke?.25:.6;for(const q of S.scan||[])g.fillRect(X(q[0])-1.2,Y(q[1])-1.2,2.4,2.4);g.globalAlpha=1;
+ if(S.path)line(S.path,C.blue,5);
+ for(const q of S.radar_map||[]){g.strokeStyle=C.radar;g.lineWidth=3;g.beginPath();g.arc(X(q[0]),Y(q[1]),21,0,7);g.stroke()}
+ if(S.home)pin(g,X(S.home[0]),Y(S.home[1]),'home','#1a8549','');
+ for(const t of S.things||[]){g.fillStyle=t.c==='exit_sign'?'#1a8549':'#c8102e';g.fillRect(X(t.x)-12,Y(t.y)-12,24,24);g.fillStyle='#fff';g.font='700 12px sans-serif';g.textAlign='center';g.fillText(t.c==='exit_sign'?'출구':'소화',X(t.x),Y(t.y)+4)}
+ S.fires.forEach((q,i)=>pin(g,X(q.x),Y(q.y),'fire','#d7263d','불 '+(i+1)));
+ S.people.forEach((q,i)=>pin(g,X(q.x),Y(q.y),'person','#2369b8','사람 '+(i+1)));
+ if(p)arrow(g,X(show[0]),Y(show[1]),-show[2],13);
+}
+const mode=m=>{follow=m;$('z-fit').setAttribute('aria-pressed',m==='fit');$('z-me').setAttribute('aria-pressed',m==='me');if(m==='me')V.s=Math.max(V.s,80);fit()};
+const zoom=(k,x,y)=>{const r=mc.getBoundingClientRect(),s=Math.max(8,Math.min(400,V.s*k));if(follow==='fit')mode('');if(follow!=='me'&&x!=null){const dx=x-r.left-r.width/2,dy=y-r.top-r.height/2;V.x+=dx/V.s-dx/s;V.y-=dy/V.s-dy/s}V.s=s};
+$('z-fit').onclick=()=>mode('fit');$('z-me').onclick=()=>mode('me');$('z-in').onclick=()=>zoom(1.4);$('z-out').onclick=()=>zoom(1/1.4);
+const pt=new Map;
+mc.onpointerdown=e=>{mc.setPointerCapture(e.pointerId);pt.set(e.pointerId,[e.clientX,e.clientY])};
+mc.onpointermove=e=>{const o=pt.get(e.pointerId);if(!o)return;const n=[e.clientX,e.clientY];
+ if(pt.size===1){if(follow&&Math.hypot(n[0]-o[0],n[1]-o[1])<4)return;if(follow)mode('');V.x-=(n[0]-o[0])/V.s;V.y+=(n[1]-o[1])/V.s}
+ else if(pt.size===2){const q=[...pt].find(([i])=>i!==e.pointerId)[1];zoom(Math.hypot(n[0]-q[0],n[1]-q[1])/Math.max(20,Math.hypot(o[0]-q[0],o[1]-q[1])),(n[0]+q[0])/2,(n[1]+q[1])/2)}
+ pt.set(e.pointerId,n)};
+mc.onpointerup=mc.onpointercancel=e=>pt.delete(e.pointerId);
+mc.addEventListener('wheel',e=>{e.preventDefault();zoom(Math.exp(-e.deltaY*.0015),e.clientX,e.clientY)},{passive:false});
+mc.onkeydown=e=>{const d={ArrowLeft:[-1,0],ArrowRight:[1,0],ArrowUp:[0,1],ArrowDown:[0,-1]}[e.key];if(d){e.preventDefault();mode('');V.x+=d[0]*40/V.s;V.y+=d[1]*40/V.s}else if(e.key==='+')zoom(1.4);else if(e.key==='-')zoom(1/1.4)};
+const seek={};const goTo=k=>{const a=S?.[k];if(!a?.length)return toast(k==='people'?'아직 찾은 사람이 없습니다.':'아직 찾은 불이 없습니다.');seek[k]=((seek[k]??-1)+1)%a.length;mode('');V.x=a[seek[k]].x;V.y=a[seek[k]].y;V.s=Math.max(V.s,90)};
+$('f-person').onclick=()=>goTo('people');$('f-fire').onclick=()=>goTo('fires');
+new ResizeObserver(fit).observe(mc);
+
+// ---- 상태 받기
+function onMap(m){if(!m)return;map=m;paintMap()}
+async function onState(s){
+ S=s;at=Date.now();
+ const p=s.pose,l=trail.at(-1);if(p&&(!l||Math.hypot(p[0]-l[0],p[1]-l[1])>.05)){if(l&&Math.hypot(p[0]-l[0],p[1]-l[1])>1.5)trail=[];trail.push(p.slice(0,2));if(trail.length>1500)trail.shift()}
+ if((live||watch)&&s.map_rev!==mapRev){const r=s.map_rev;mapRev=r;try{onMap(await(await fetch(watch+'/api/map')).json())}catch{if(mapRev===r)mapRev=-1}}
+ render();
+}
+colors();matchMedia('(prefers-color-scheme:dark)').addEventListener('change',colors);new MutationObserver(colors).observe(root,{attributes:true,attributeFilter:['data-theme']});
+views();requestAnimationFrame(draw);setInterval(render,500);
+if(live){for(const[r,h]of[['manifest','/manifest.json'],['apple-touch-icon','/icon.png'],['icon','/icon.png']]){const l=document.createElement('link');l.rel=r;l.href=h;document.head.append(l)}
+ const go=()=>{const e=new EventSource('/api/events');e.onmessage=m=>onState(JSON.parse(m.data));e.onerror=()=>{if(e.readyState===2)setTimeout(go,1000)}};go()}
+else(async()=>{
+ // 공개 페이지: live.json 에 중계 주소가 있고 로봇 값이 오면 실시간(보기 전용), 아니면 가상 시연. 열어 둔 채로도 실시간이 켜지고 꺼지면 저절로 바뀐다
+ const pull=async u=>{const r=await fetch(u+'/api/state',{signal:AbortSignal.timeout(4000)});if(!r.ok)throw 0;const s=await r.json();if(!s.alive)throw 0;return s};
+ const find=async()=>{try{const u=(await(await fetch('live.json?'+Date.now())).json()).url;if(!/^https:\/\/[\w.-]+$/.test(u)&&!/^http:\/\/127\.0\.0\.1:\d+$/.test(u))return'';await pull(u);return u}catch{return''}};
+ const again=()=>setTimeout(()=>location.reload(),Math.random()*3000); // 모든 폰이 한꺼번에 몰리지 않게
+ $('note').hidden=false;
+ if(!new URLSearchParams(location.search).has('demo')&&(watch=await find())){
+  $('note').textContent='실시간: 실제 로봇의 지금 영상과 센서값 (보기 전용)';$('note').classList.add('live');
+  const go=async()=>{if(!document.hidden)try{await onState(await pull(watch))}catch{if(at&&Date.now()-at>15000)return again()}setTimeout(go,400)};at=Date.now();go();
+  document.addEventListener('visibilitychange',()=>{if(!document.hidden)at=Date.now()});
+ }else{
+  if(demo.locked)$('note').textContent='시연 화면: 지도 외에는 가상, 단추는 설명만 나옵니다';demo.start(s=>{if(s.reset){trail=[];show=null}onState(s)},onMap);
+  if(!new URLSearchParams(location.search).has('demo')&&!new URLSearchParams(location.search).has('control'))setInterval(async()=>{if(!document.hidden&&await find())again()},30000);
+ }
+})()
+}
+</script>
+</body>
+</html>

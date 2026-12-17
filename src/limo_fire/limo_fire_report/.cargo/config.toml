@@ -1,0 +1,3 @@
+# 쓰는 메시지 패키지만 Rust 로 만들어 빌드를 줄인다 (limo_fire_viewer 와 같은 방식). 새 메시지 타입을 쓰면 여기와 package.xml 에 더한다
+[env]
+IDL_PACKAGE_FILTER = "limo_fire_msgs;limo_msgs;vision_msgs;std_msgs;std_srvs;geometry_msgs;nav_msgs;sensor_msgs;visualization_msgs;tf2_msgs;nav2_msgs;rviz_2d_overlay_msgs;rosgraph_msgs;builtin_interfaces;action_msgs;unique_identifier_msgs;rcl_interfaces;lifecycle_msgs"

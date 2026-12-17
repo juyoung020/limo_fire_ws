@@ -1,0 +1,31 @@
+<?xml version="1.0"?>
+<?xml-model href="http://download.ros.org/schema/package_format3.xsd" schematypens="http://www.w3.org/2001/XMLSchema"?>
+<package format="3">
+  <name>limo_fire_report</name>
+  <version>0.1.0</version>
+  <description>소방관용 보고 앱 (Rust: r2r) — 폰 브라우저에 지도·로봇 위치·사람·불·센서·상태를 보이고 비상정지·복귀·수동 발사를 받음</description>
+  <maintainer email="151780134+juyoung020@users.noreply.github.com">juyoung020</maintainer>
+  <license>Apache-2.0</license>
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+  <!-- r2r 가 빌드 때 메시지 Rust 바인딩을 만든다 (.cargo/config.toml IDL_PACKAGE_FILTER 와 같은 목록) -->
+  <depend>std_msgs</depend>
+  <depend>std_srvs</depend>
+  <depend>geometry_msgs</depend>
+  <depend>nav_msgs</depend>
+  <depend>sensor_msgs</depend>
+  <depend>visualization_msgs</depend>
+  <depend>vision_msgs</depend>
+  <depend>tf2_msgs</depend>
+  <depend>nav2_msgs</depend>
+  <depend>rviz_2d_overlay_msgs</depend>
+  <depend>rosgraph_msgs</depend>
+  <depend>rcl_interfaces</depend>
+  <depend>limo_fire_msgs</depend>
+  <depend>limo_msgs</depend>
+  <depend>rcl</depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>
