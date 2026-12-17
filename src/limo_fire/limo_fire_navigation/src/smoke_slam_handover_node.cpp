@@ -16,7 +16,8 @@
 //   단계가 실패하면 되돌린다(새 궤적 시작 · 탐사 다시 켬)고 까닭을 답한다.
 //   지도 저장 (~/freeze true — 뷰어 💾 지도 저장, 2026-12-16 사용자 결정): 켜기 ①~③ 만 하고(탐사 멈춤 · 궤적 끝내기 · 얼린 지도 넘김 · 파일 저장)
 //     연기 모드는 안 켠 채 멈춘다(frozen). 그다음 로봇을 들어 옮겨도 지도가 안 바뀐다. 이때 연기 켜기는 ①~③ 을 건너뛰고 그 지도로 ④ 부터
-//     (위치는 smoke_mode 의 지도 전체 한 바퀴 찾기가 새로 잡음). ~/freeze false 는 연기 모드 끄기 ③ 처럼 지도 만들기를 이어 감. 상태 ~/frozen (Bool, latched)
+//     (위치는 smoke_mode 의 지도 전체 한 바퀴 찾기가 새로 잡음). 그 연기를 끄면 지도 만들기를 잇지 않고 저장한 지도로 멈춘 채 돌아감(다시 켜도 같은 지도).
+//     ~/freeze false 는 연기 모드 끄기 ③ 처럼 지도 만들기를 이어 감. 상태 ~/frozen (Bool, latched)
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -127,6 +128,14 @@ class SmokeSlamHandover : public rclcpp::Node {
         explorer_ + "/goal_marker", 10, [this](visualization_msgs::msg::MarkerArray::ConstSharedPtr m) { on_goal_marker(*m); });
     patrol_sub_ = create_subscription<std_msgs::msg::Bool>(
         patrol_topic_, latched, [this](std_msgs::msg::Bool::ConstSharedPtr m) { patrol_active_ = m->data; });
+    // 지도 저장(frozen) 중 운용 화면 '시작 자세'(/initialpose)를 연기 모드 노드의 자세 자리로 넘긴다 — 들어 옮긴 뒤 찍으면 연기를 켤 때 그 자리를
+    //   직전 위치로 씀 (2026-12-16 실물: 초음파 한 바퀴만으로는 지도 전체에서 자리가 애매해 틀린 곳에서 출발). 연기 중에는 smoke_mode 가 직접 받음
+    initialpose_sub_ = create_subscription<geometry_msgs::msg::PoseWithCovarianceStamped>(
+        "initialpose", 10, [this](geometry_msgs::msg::PoseWithCovarianceStamped::ConstSharedPtr m) {
+          if (phase_ != Phase::Frozen || m->header.frame_id != map_frame_) return;
+          pose_pub_->publish(*m);
+          say("저장한 지도 위 시작 자세를 받음 (" + xy(tf2::Vector3(m->pose.pose.position.x, m->pose.pose.position.y, 0.0)) + ") — 연기를 켜면 여기서 시작");
+        });
     search_sub_ = create_subscription<std_msgs::msg::String>("smoke_search/state", latched, [this](std_msgs::msg::String::ConstSharedPtr m) {
       searching_ = m->data == "armed" || m->data == "spin" || m->data == "search";
     });
@@ -512,6 +521,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   }
 
   void entered() {
+    keep_frozen_ = from_frozen_;   // 저장한 지도로 켰으면 끌 때도 그 지도로 멈춤
     from_frozen_ = false;
     set_phase(Phase::Smoke, "연기 모드");
     std::string extra;
@@ -579,6 +589,13 @@ class SmokeSlamHandover : public rclcpp::Node {
       if (!r->success) {
         set_phase(Phase::Smoke, "연기 모드");
         return finish_request(false, "연기 모드 못 끔: " + r->message);
+      }
+      if (keep_frozen_) {
+        // 저장한 지도로 켰던 연기: 지도 만들기를 다시 시작하지 않고 그 지도로 멈춘 채 — 다시 켜도 같은 지도 (2026-12-16 실물: 끄면서 고치지 못한
+        // 자세로 지도 만들기를 이어 가 다음 연기 때 섞인 지도를 얼림). 지도 만들기는 ↺(~/freeze false)로
+        keep_frozen_ = false;
+        set_phase(Phase::Frozen, "저장한 지도로 멈춤");
+        return finish_request(true, "연기 모드 끔 — 저장한 지도로 멈춘 채 (다시 켜면 같은 지도, 지도 만들기는 ↺ 지도 만들기 다시)");
       }
       begin_restart();
     });
@@ -769,6 +786,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   Phase phase_ = Phase::Slam;
   bool freeze_only_ = false;   // 켜기 ①~③ 만 하고 멈춤 (지도 저장)
   bool from_frozen_ = false;   // 저장한 지도로 연기 켜는 중
+  bool keep_frozen_ = false;   // 지금 연기는 저장한 지도로 켰음 — 끄면 저장한 지도로 돌아감
   Wait wait_ = Wait::None;
   rclcpp::Time wait_since_, finished_at_, frozen_sent_at_, smoke_asked_at_, held_since_;
   std::function<void(bool, const std::string&)> pending_;
@@ -787,6 +805,7 @@ class SmokeSlamHandover : public rclcpp::Node {
   rclcpp::Publisher<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr pose_pub_;
   rclcpp::Publisher<nav_msgs::msg::OccupancyGrid>::SharedPtr frozen_pub_;
   rclcpp::Publisher<std_msgs::msg::Bool>::SharedPtr frozen_state_pub_;
+  rclcpp::Subscription<geometry_msgs::msg::PoseWithCovarianceStamped>::SharedPtr initialpose_sub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, state_pub_;   // debug:=true 일 때만
   bool debug_ = false;
   rclcpp::Subscription<geometry_msgs::msg::PoseStamped>::SharedPtr tracked_sub_;

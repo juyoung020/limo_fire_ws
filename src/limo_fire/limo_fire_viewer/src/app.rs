@@ -39,6 +39,8 @@ pub struct App {
     pub(crate) scene: Arc<Mutex<Scene>>,
     pub(crate) tx: Sender<Cmd>,
     pub(crate) follow: bool,
+    /// 119 카드를 '확인'으로 닫은 알림의 받은 때 — 새 알림이 오면 다시 뜸
+    pub(crate) call119_ack: Option<Instant>,
     pub(crate) center: [f64; 2],
     pub(crate) offset: [f64; 2],
     pub(crate) scale: f32,
@@ -82,6 +84,7 @@ impl App {
         touch::install(&cc.egui_ctx, cfg.touch);
         App {
             follow: !cfg.view.target_frame.is_empty(),
+            call119_ack: None,
             center: [0.0, 0.0],
             offset: [0.0, 0.0],
             scale: cfg.view.scale,
@@ -193,6 +196,7 @@ impl eframe::App for App {
         self.topic_window(ctx);
         self.fire_window(ctx);
         self.mission_window(ctx);
+        self.call119_card(ctx);
     }
 }
 
@@ -639,6 +643,39 @@ impl App {
         touch::scroll(ui, "left", h, |ui| self.left_panel_inner(ui));
     }
 
+    /// 불을 찾아 119 에 알렸으면 화면 가운데 카드 (2026-12-16 사용자 결정) — '확인'으로 닫고, 새 신고가 오면 다시 뜸
+    fn call119_card(&mut self, ctx: &egui::Context) {
+        let Some((at, text)) = self.scene.lock().unwrap().mission.call119.clone() else { return };
+        if self.call119_ack == Some(at) {
+            return;
+        }
+        egui::Area::new(egui::Id::new("call119"))
+            .order(egui::Order::Foreground)
+            .anchor(egui::Align2::CENTER_CENTER, egui::vec2(0.0, 0.0))
+            .show(ctx, |ui| {
+                egui::Frame::none()
+                    .fill(theme::FIRE)
+                    .rounding(16.0)
+                    .inner_margin(egui::Margin::same(28.0))
+                    .shadow(egui::epaint::Shadow { offset: egui::vec2(0.0, 6.0), blur: 24.0, spread: 0.0, color: Color32::from_black_alpha(90) })
+                    .show(ui, |ui| {
+                        ui.set_min_width(420.0);
+                        ui.vertical_centered(|ui| {
+                            ui.label(RichText::new("🚒 소방당국(119)에 연락함").font(font(28.0, true)).color(Color32::WHITE));
+                            ui.add_space(8.0);
+                            ui.label(RichText::new(&text).font(font(16.0, false)).color(Color32::WHITE));
+                            let ago = at.elapsed().as_secs();
+                            ui.label(RichText::new(format!("{} 분 {} 초 전", ago / 60, ago % 60)).font(font(13.0, false)).color(Color32::WHITE));
+                            ui.add_space(14.0);
+                            if ui.add(egui::Button::new(RichText::new("확인").font(font(18.0, true)).color(theme::FIRE)).fill(Color32::WHITE).min_size(egui::vec2(200.0, touch::cfg().button_h))).tap(ui) {
+                                self.call119_ack = Some(at);
+                            }
+                        });
+                    });
+            });
+        ctx.request_repaint_after(std::time::Duration::from_secs(1));
+    }
+
     fn left_panel_inner(&mut self, ui: &mut egui::Ui) {
         ui.set_max_width(ui.available_width());
         // 칸(card) 안 너비 = 칸 밖 너비 − 안 여백 12 × 2 (egui Frame 은 안 너비를 스스로 줄이지 않음)
@@ -664,7 +701,14 @@ impl App {
                 let fb = if main.is_some() {
                     None
                 } else {
-                    sc.cam.get(&i).and_then(|c| c.image.as_ref().map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone())))
+                    // 원본도 끊겼으면(연기 모드에서 카메라를 끔 등) 마지막 장을 남기지 않고 '카메라 없음'
+                    let stale = self.cfg.panels.sensors.stale_s;
+                    sc.cam.get(&i).and_then(|c| {
+                        c.image
+                            .as_ref()
+                            .filter(|img| img.recv.elapsed().as_secs_f64() < stale)
+                            .map(|img| (img.w, img.h, img.version, img.rgba.clone(), img.orig_w, img.orig_h, c.dets.clone(), c.dets_recv, c.mask.clone()))
+                    })
                 };
                 (main, fb, depths)
             };
@@ -713,7 +757,11 @@ impl App {
                 draw_depths(ui, r, ow, oh, &depths);
                 ui.label(RichText::new(if fresh { "카메라 + 탐지 겹침" } else { "카메라 (탐지 없음)" }).font(font(12.0, false)).color(theme::MUTED));
             } else {
-                ui.label(RichText::new("영상이 안 옴 — 카메라와 인식(perception)이 떠 있는지 보세요").color(theme::MUTED));
+                let h = (avail * 0.5).max(120.0);
+                let (r, _) = ui.allocate_exact_size(egui::vec2(avail, h), egui::Sense::hover());
+                ui.painter().rect_filled(r, 8.0, Color32::from_gray(40));
+                ui.painter().text(r.center(), egui::Align2::CENTER_CENTER, "📷 카메라 없음", font(26.0, true), Color32::WHITE);
+                ui.label(RichText::new("영상이 안 옴 — 연기 모드면 카메라를 꺼 둠, 아니면 카메라·인식(perception)이 떠 있는지 보세요").font(font(12.0, false)).color(theme::MUTED));
             }
         });
         ui.add_space(10.0);
@@ -1144,7 +1192,7 @@ impl App {
             let _ = self.tx.send(Cmd::MapFreeze(!s.frozen));
         }
         if s.frozen {
-            ui.label(RichText::new("지도 저장됨 — 로봇을 시작 자리에 두고 💨 연기 모드").color(theme::OK));
+            ui.label(RichText::new("지도 저장됨 — 로봇을 시작 자리에 두고 📌 2D Pose Estimate 로 그 자리를 찍은 뒤 💨 연기 모드").color(theme::OK));
         }
         if !s.freeze_msg.is_empty() {
             ui.label(RichText::new(&s.freeze_msg).font(font(12.0, false)).color(theme::MUTED));

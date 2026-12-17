@@ -97,6 +97,7 @@ class SmokeSearch : public rclcpp::Node {
     stamp_off_ = declare_parameter<double>("hough.stamp_offset", 0.09);
     imu_scale_ = declare_parameter<double>("hough.imu_scale", 0.9968);
     use_prior_ = declare_parameter<bool>("hough.use_prior", false);
+    spin_ = declare_parameter<bool>("spin", true);
     start_pose_ = declare_parameter<std::string>("hough.start_pose", "basic_xy_hough_yaw");
     if (start_pose_ != "basic" && start_pose_ != "hough" && start_pose_ != "basic_xy_hough_yaw")
       throw std::invalid_argument("smoke_search: hough.start_pose 는 basic · hough · basic_xy_hough_yaw");
@@ -116,6 +117,9 @@ class SmokeSearch : public rclcpp::Node {
     const double hold = declare_parameter<double>("announce.hold_s", 16.0);
     announce_ = AnnounceTimer(hold, declare_parameter<double>("announce.near", 1.5));
     announce_stop_ = declare_parameter<bool>("announce.stop", false);
+    // 불을 찾으면 임무 BT Call119 와 같은 알림(/mission/events, {"event":"CALL_119",...})을 냄 — 운용 화면이 '소방당국에 연락함' 카드를 띄움.
+    //   연기 속에서는 카메라가 꺼져 임무 BT 가 불을 못 보므로 여기서 (2026-12-16 사용자 결정). 실제 신고는 보내지 않음 (BT 와 같음)
+    report_pub_ = create_publisher<std_msgs::msg::String>(declare_parameter<std::string>("report.topic", "/mission/events"), rclcpp::QoS(50).reliable());
     radar_on_ = declare_parameter<bool>("radar.enabled", true);
     const double radar_timeout = declare_parameter<double>("radar.timeout_s", 1.0);
     radar_ = RadarWatch(radar_on_, radar_timeout, declare_parameter<double>("radar.back_s", 3.0));
@@ -278,6 +282,10 @@ class SmokeSearch : public rclcpp::Node {
     pending_.reset();
     hough_bad_.clear();
     basic_done_.reset();
+    if (!spin_) {   // 한 바퀴 안 돎: 켜기 직전 위치 그대로 바퀴 + IMU 로
+      if (!mo) return refuse("지도 위 위치를 몰라 시작하지 않음");
+      return send_start(compose(prior_, ob0_), "한 바퀴 안 돌고 켜기 직전 위치로 바퀴 + IMU 만으로 출발");
+    }
     phase_ = Phase::kSpin;
     phase_t_ = now();
     say("한 바퀴 돌며 초음파 모으는 중");
@@ -398,13 +406,19 @@ class SmokeSearch : public rclcpp::Node {
         const BeamLocateResult l = spin_beam_locate(board_.grid(), beams, c.x, c.y, r.cands, refine_p_, p.alt_xy, p.alt_yaw);
         ok = false;
         if (l.best.ok) {
-          char b[160];
+          char b[200];
           std::snprintf(b, sizeof(b), " · 후보 %d 개 중 고름 (비용 %.4f, 2 등/1 등 %.2f)", l.tried, l.best.cost, l.ratio);
           fix = b;
           dx = l.best.dx, dy = l.best.dy, dyaw = l.best.dyaw;
-          if (l.ratio < min_ratio_) bad = "애매함 — 비슷하게 맞는 다른 자리가 있음";
-          else if (l.best.cost > max_cost_) bad = "지도와 잘 안 맞음";
-          else ok = true;
+          // 애매하거나 덜 맞아도 출발한다 (2026-12-16 사용자 결정: 경유지가 안 생겨 서 있는 것보다 나음).
+          // 애매하면 1 · 2 등 중 켜기 직전 자세에 가까운 쪽 — 옮기지 않았으면 그쪽이 맞음 (12-16 실물: 2 등/1 등 1.00 ~ 1.09 로 두 번 다 멈춤)
+          ok = true;
+          if (l.ratio < min_ratio_) {
+            const bool alt = std::hypot(l.alt_dx, l.alt_dy) < std::hypot(l.best.dx, l.best.dy);
+            if (alt) dx = l.alt_dx, dy = l.alt_dy, dyaw = l.alt_dyaw;
+            fix += alt ? " · 애매함 — 켜기 직전 자세에 가까운 2 등으로" : " · 애매함 — 켜기 직전 자세에 가까운 1 등으로";
+          }
+          if (l.best.cost > max_cost_) fix += " · 지도와 덜 맞음";
         } else {
           bad = "설 수 있는 자리를 못 찾음";
         }
@@ -472,7 +486,9 @@ class SmokeSearch : public rclcpp::Node {
     hough_bad_.clear();
     if (!hough_bad.empty()) {   // 허프+빔은 못 씀 — 기본 한 바퀴 답이 있을 때만 출발
       if (basic_ok_ && rp) return send_start(*rp, hough_bad + " · 시작 자세 [기본 한 바퀴 그대로]");
-      return finish(hough_bad + (basic_spun_ ? " · 기본 한 바퀴도 못 고침" : " · 기본 한 바퀴 없음") + " — 출발 안 함");
+      // 초음파로 못 고쳤어도 켜기 직전 위치에서 바퀴 + IMU 로 출발 (2026-12-17 사용자 결정: 초음파가 끊겨도 수색은 함)
+      if (rp) return send_start(*rp, hough_bad + (basic_spun_ ? " · 기본 한 바퀴도 못 고침" : " · 기본 한 바퀴 없음") + " — 켜기 직전 위치로 바퀴 + IMU 만으로 출발");
+      return finish(hough_bad + " · 지도 위 위치도 모름 — 출발 안 함");
     }
     if (basic_ok_ && rp) {
       char b[200];
@@ -676,6 +692,7 @@ class SmokeSearch : public rclcpp::Node {
   void announce_fire() {
     const auto rp = look("map", "base_link");
     if (!announce_on_ || !rp || !announce_.found(fires(), now().seconds(), rp->x, rp->y)) return;
+    report_fire(*rp);
     speaker(true);
     if (!announce_.active(now().seconds())) return;   // 스피커 없음 — 멈추지 않음
     if (!announce_stop_) return say(progress("불 찾음 — 가면서 대피 안내 방송"));
@@ -685,6 +702,19 @@ class SmokeSearch : public rclcpp::Node {
       phase_ = Phase::kPick;
     }
     say(progress("불 찾음 — 멈춰서 대피 안내 방송"));
+  }
+  // 119 신고 알림 (로그·알림만): 위치 = 로봇에서 가장 가까운 확인된 불
+  void report_fire(const Pose2& rp) {
+    const Hot* best = nullptr;
+    for (const auto& h : hots_)
+      if (h.fire && h.hits >= confirm_ && (!best || std::hypot(h.x - rp.x, h.y - rp.y) < std::hypot(best->x - rp.x, best->y - rp.y))) best = &h;
+    char b[200];
+    std::snprintf(b, sizeof(b), "{\"event\":\"CALL_119\",\"source\":\"smoke_search\",\"location\":[%.2f,%.2f,0],\"temp_c\":%.1f}",
+                  best ? best->x : rp.x, best ? best->y : rp.y, best ? best->temp : 0.0);
+    std_msgs::msg::String m;
+    m.data = b;
+    report_pub_->publish(m);
+    RCLCPP_WARN(get_logger(), "[119 신고 (로그만)] %s", b);
   }
   // 방송하느라 서 있는 중인가
   bool holding() { return announce_stop_ && announce_.active(now().seconds()); }
@@ -896,7 +926,7 @@ class SmokeSearch : public rclcpp::Node {
   RadarWatch radar_;
   AnnounceTimer announce_;
   rclcpp::Client<std_srvs::srv::SetBool>::SharedPtr speaker_;
-  bool use_prior_, basic_spun_ = false, basic_ok_ = false;
+  bool use_prior_, spin_ = true, basic_spun_ = false, basic_ok_ = false;
   std::string start_pose_;
   std::optional<Pose2> pending_;   // start_pose: 허프+빔 답의 map → odom
   std::string pending_note_;
@@ -929,6 +959,7 @@ class SmokeSearch : public rclcpp::Node {
   size_t next_ = 0;   // 다음에 갈 경유지
   std::vector<Person> people_;
   std::vector<Hot> hots_;
+  rclcpp::Publisher<std_msgs::msg::String>::SharedPtr report_pub_;
   rclcpp::Publisher<std_msgs::msg::String>::SharedPtr status_pub_, state_pub_, sensor_pub_;
   rclcpp::Publisher<geometry_msgs::msg::PoseArray>::SharedPtr people_pub_;
   rclcpp::Publisher<visualization_msgs::msg::MarkerArray>::SharedPtr marker_pub_;

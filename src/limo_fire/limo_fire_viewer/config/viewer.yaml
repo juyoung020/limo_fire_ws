@@ -65,6 +65,7 @@ panels:
     replan_s: 30.0          # 지도가 바뀌었으면 이 간격으로 다시 물음 (점을 안 바꿔도)
     mission_set: /mission/set_enabled   # 위 띠 "불 대응" 단추 — 임무 BT 를 켜고 끔
     mission_enabled: /mission/enabled
+    mission_events: /mission/events   # 119 신고 알림(임무 BT · 연기 속 수색) → 화면 가운데 '소방당국에 연락함' 카드
     mission_overlay: /mission/overlay   # 임무 BT 현황판 — "단계" 줄을 위 흐름 띠에
   fire:                     # 위 띠 "불 감지" 단추 — 왜 감지되지 않는지. 기준은 임무 BT IsFireDetected 와 같게
     detections: /perception/detections

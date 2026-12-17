@@ -460,6 +460,8 @@ pub struct MissionSwitch {
     pub enabled: Option<bool>,
     pub pending: Option<Instant>,
     pub error: String,
+    /// 마지막 119 신고 알림 (받은 때, 사람이 읽는 한 줄)
+    pub call119: Option<(Instant, String)>,
 }
 
 impl MissionSwitch {

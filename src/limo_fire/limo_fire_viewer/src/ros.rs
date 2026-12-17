@@ -606,6 +606,11 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
         }
     });
     sub!(RBool, pc.patrol.mission_enabled, latched(), |sc, m| { sc.mission.enabled = Some(m.data); });
+    sub!(RString, pc.patrol.mission_events, QosProfile::default().keep_last(50).reliable(), |sc, m| {
+        if let Some(t) = call119_text(&m.data) {
+            sc.mission.call119 = Some((Instant::now(), t));
+        }
+    });
     sub!(RBool, pc.patrol.active, latched(), |sc, m| {
         sc.patrol.known = true;
         sc.patrol.active = m.data;
@@ -1178,4 +1183,25 @@ pub fn start(scene_slot: Arc<Mutex<Option<Shared>>>, tx_started: Sender<Result<C
             }
         }
     }
+}
+
+/// 임무 알림 한 줄 JSON 이 119 신고면 사람이 읽는 글: 어디서 봤나 · 사건 · 위치
+fn call119_text(json: &str) -> Option<String> {
+    let v: serde_json::Value = serde_json::from_str(json).ok()?;
+    if v.get("event")?.as_str()? != "CALL_119" {
+        return None;
+    }
+    let mut t = if v.get("source").and_then(|s| s.as_str()) == Some("smoke_search") { "열화상으로 불 발견 (연기 속)".to_string() } else { "카메라로 불 발견".to_string() };
+    if let Some(n) = v.get("incident").and_then(|n| n.as_i64()) {
+        t += &format!(" · 사건 {n}");
+    }
+    if let Some(p) = v.get("location").and_then(|p| p.as_array()) {
+        if let (Some(x), Some(y)) = (p.first().and_then(|x| x.as_f64()), p.get(1).and_then(|y| y.as_f64())) {
+            t += &format!(" · 위치 ({x:.1}, {y:.1}) m");
+        }
+    }
+    if let Some(c) = v.get("temp_c").and_then(|c| c.as_f64()) {
+        t += &format!(" · {c:.0} °C");
+    }
+    Some(t)
 }

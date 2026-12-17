@@ -95,7 +95,7 @@ smoke_mode:
     #   2026-11-24 녹화(spin_scan 실험): 제자리 350° 한 바퀴 15 판 모두 0.08 m · 0.3° 안. 서 있거나 달리며 돌면 못 찾음 → 제자리로.
     #   값은 그 실험에서 옮김(잠정), smoke_replay --spin 으로 11-27 녹화에서 확인 (README "연기 모드" 시작 자세)
     spin_localize:
-      enabled: true
+      enabled: false         # 2026-12-17 사용자 결정(시연): 초음파가 안 들어와 한 바퀴 안 돎 — 연기를 켜면 바로 바퀴 + IMU 로 (smoke_search.spin 과 같이)
       when: always           # uncertain: 시작 자세가 불확실할 때만 · always: 들어갈 때마다 (2026-11-28 사용자 결정: 자리 찾기는 초음파로)
       search: global         # global: 지도 전체 · 모든 방향에서 찾음(AMCL 자세 없이도 켤 수 있음, 애매하면 사전이 있을 때 local 로 다시) · local: 지금 추정 ±search_xy · ±search_yaw 만
       cmd_vel_topic: /cmd_vel

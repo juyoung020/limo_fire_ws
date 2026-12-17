@@ -188,6 +188,9 @@ pub struct PatrolPanelCfg {
     pub mission_set: String,
     #[serde(default = "d_mission_enabled")]
     pub mission_enabled: String,
+    /// 임무 알림 (std_msgs/String 한 줄 JSON) — {"event":"CALL_119",...} 이면 화면 가운데 '소방당국에 연락함' 카드
+    #[serde(default = "d_mission_events")]
+    pub mission_events: String,
 }
 
 fn d_mission_set() -> String {
@@ -195,6 +198,9 @@ fn d_mission_set() -> String {
 }
 fn d_mission_enabled() -> String {
     "/mission/enabled".into()
+}
+fn d_mission_events() -> String {
+    "/mission/events".into()
 }
 
 /// "불 감지" 단추. 기준은 임무 BT IsFireDetected(min_score·min_hits·hit_window_s)와 같게
