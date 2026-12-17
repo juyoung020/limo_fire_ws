@@ -132,6 +132,38 @@ impl App {
                     }
                 }
             }
+            (DisplayKind::PoseArray, Data::PoseArray(p)) if d.fov_deg > 0.0 => {
+                // 레이더: 끊기면(sensors.stale_s) 마지막 표적을 남기지 않는다 — 옛 점이 지금 사람처럼 보이지 않게
+                if sc.status[i].last.map_or(true, |t| t.elapsed().as_secs_f64() > self.cfg.panels.sensors.stale_s) {
+                    return;
+                }
+                let Some(f) = sc.tf.lookup(&fixed, &p.frame, p.stamp) else { return };
+                let col = color(d.alpha);
+                let o = [f.t[0], f.t[1]];
+                let (half, view) = ((d.fov_deg as f64 / 2.0).to_radians(), d.view_m as f64);
+                layers.push(f.t[2], draw::fan(v, o, f.yaw(), half, view, col.gamma_multiply(0.10)));
+                let mut edge = vec![v.to_screen(o)];
+                edge.extend((0..=24).map(|k| {
+                    let a = f.yaw() - half + 2.0 * half * k as f64 / 24.0;
+                    v.to_screen([o[0] + view * a.cos(), o[1] + view * a.sin()])
+                }));
+                edge.push(edge[0]);
+                layers.push(f.t[2] + 0.001, Shape::line(edge, Stroke::new(1.5, col.gamma_multiply(0.6))));
+                for q in &p.poses {
+                    let g = f.mul(q);
+                    let at = v.to_screen([g.t[0], g.t[1]]);
+                    let dist = (q.t[0].powi(2) + q.t[1].powi(2)).sqrt();
+                    // 수색이 세는 거리(view_m) 밖은 옅게
+                    let c = if dist <= view { col } else { col.gamma_multiply(0.5) };
+                    layers.push(260.0, Shape::line_segment([v.to_screen(o), at], Stroke::new(2.0, c.gamma_multiply(0.6))));
+                    layers.push(303.0, Shape::circle_filled(at, 9.0, c));
+                    layers.push(303.1, Shape::circle_stroke(at, 9.0, Stroke::new(2.0, Color32::WHITE)));
+                    let t = ctx.fonts(|fo| fo.layout_no_wrap(format!("{} {:.1} m", d.label, dist), theme::font(13.0, true), Color32::WHITE));
+                    let r = Rect::from_min_size(at + egui::vec2(13.0, -0.5 * t.size().y - 2.0), t.size() + egui::vec2(10.0, 4.0));
+                    layers.push(304.0, Shape::rect_filled(r, 6.0, c));
+                    layers.push(304.1, Shape::galley(r.min + egui::vec2(5.0, 2.0), t, Color32::WHITE));
+                }
+            }
             (DisplayKind::PoseArray, Data::PoseArray(p)) => {
                 let Some(f) = sc.tf.lookup(&fixed, &p.frame, p.stamp) else { return };
                 let col = color(d.alpha);

@@ -68,6 +68,35 @@ TEST(SmokeSearch, DropsTargetsOutside) {
   EXPECT_FALSE(b.on_floor(-0.5, 1.5, 0.1));   // 바깥벽 너머
   EXPECT_FALSE(b.on_floor(3.5, 2.6, 0.1));    // 못 가는 작은 칸
 }
+TEST(SmokeSearch, DropsTargetsBehindWall) {
+  auto b = board();
+  const Pose2 eye{1.0, 2.0, 0.0};   // 벽은 x = 2.0
+  EXPECT_FALSE(b.behind_wall(eye, 1.8, 2.0, 0.35));
+  EXPECT_FALSE(b.behind_wall(eye, 2.2, 2.0, 0.35));   // 벽에 붙음 — 자세 오차로 봐줌
+  EXPECT_TRUE(b.behind_wall(eye, 2.8, 2.0, 0.35));    // 벽 너머 방
+  EXPECT_FALSE(b.behind_wall({1.0, 0.5, 0.0}, 2.8, 0.5, 0.35));   // 문으로는 보임
+}
+TEST(SmokeSearch, StandsInFrontOfCandidate) {
+  auto b = board();
+  b.update_reach(1.0, 2.0);
+  const auto p = b.stand_near(1.85, 2.0, 0.6, 1.2, 0.9, 0.35);   // 벽에 기댄 후보
+  ASSERT_TRUE(p.has_value());
+  const double d = std::hypot(1.85 - p->x, 2.0 - p->y);
+  EXPECT_GE(d, 0.6);
+  EXPECT_LE(d, 1.2);
+  EXPECT_LT(p->x, 2.0);   // 벽 너머에 서지 않음
+  EXPECT_TRUE(b.reachable(p->x, p->y));
+  EXPECT_NEAR(std::remainder(p->yaw - std::atan2(2.0 - p->y, 1.85 - p->x), 2 * M_PI), 0.0, 1e-6);
+  EXPECT_FALSE(b.stand_near(3.6, 2.7, 0.6, 1.2, 0.9, 0.35).has_value());   // 막힌 작은 칸 안 — 볼 자리 없음
+}
+TEST(SmokeSearch, RadarAndThermalSamePerson) {
+  const Pose2 ray{0.0, 0.0, 0.0};
+  EXPECT_TRUE(same_person(ray, 0.8, 0.5, 1.7, 0.6));    // 32° 지만 옆으로 0.5 m — 레이더 자리 오차
+  EXPECT_FALSE(same_person(ray, 0.8, 0.8, 1.7, 0.6));
+  EXPECT_TRUE(same_person(ray, 2.8, 0.5, 1.7, 0.6));    // 멀면 방향만 봄
+  EXPECT_FALSE(same_person(ray, 2.8, 1.0, 1.7, 0.6));
+  EXPECT_FALSE(same_person(ray, -0.5, 0.1, 1.7, 0.6));  // 뒤쪽
+}
 TEST(SmokeSearch, NowhereToGo) {
   auto b = board();
   EXPECT_TRUE(b.plan(20.0, 20.0).stops.empty());
@@ -80,21 +109,56 @@ TEST(SmokeSearch, BodySizeTellsNearFromFar) {
       for (int x = 2; x < 2 + bw; ++x) t[y * 32 + x] = 25.0f;
     for (int y = 24 - bh; y < 24 - bh + 3; ++y)
       for (int x = 3; x < 7; ++x) t[y * 32 + x] = 30.0f;
-    return hot_blobs(t, 32, 24, 27.0, 4.0);
+    return hot_blobs(t, 32, 24, 27.0, 4.0, 50.0);
   };
   const auto far = shot(8, 10), near = shot(24, 22);
   ASSERT_EQ(far.size(), 1u);
   ASSERT_EQ(near.size(), 1u);
   EXPECT_EQ(far[0].px, 12);
   EXPECT_EQ(near[0].px, 12);
-  EXPECT_EQ(far[0].body, 80);
-  EXPECT_EQ(near[0].body, 528);
+  EXPECT_NEAR(far[0].body, 80, 2);
+  EXPECT_NEAR(near[0].body, 528, 2);   // 무늬를 고르며 모서리 화소가 빠짐
   EXPECT_NEAR(near[0].col, 5.0, 1e-6);
   EXPECT_FLOAT_EQ(near[0].top, 30.0f);
-  EXPECT_TRUE(hot_blobs(std::vector<float>(32 * 24, 19.5f), 32, 24, 27.0, 4.0).empty());
-  EXPECT_TRUE(hot_blobs({}, 32, 24, 27.0, 4.0).empty());
+  EXPECT_TRUE(hot_blobs(std::vector<float>(32 * 24, 19.5f), 32, 24, 27.0, 4.0, 50.0).empty());
+  EXPECT_TRUE(hot_blobs({}, 32, 24, 27.0, 4.0, 50.0).empty());
 }
 // 사람을 찾으면 hold 동안 한 번 방송, 같은 자리 둘레에서는 다시 안 틀고, 떨어진 곳에서 새로 찾으면 다시 튼다
+// 불 옆의 사람: 불 덩어리에 먹히지 않고, 불 크기가 몸에 더해지지 않고, 불만 있으면 사람이 없음
+TEST(SmokeSearch, PersonBesideFire) {
+  const auto shot = [](double person, double fire, double r, double halo) {   // 가운데 열, 없으면 음수
+    std::vector<float> t(32 * 24, 21.0f);
+    for (int y = 0; y < 24; ++y)
+      for (int x = 0; x < 32; ++x) {
+        double v = 21.0;
+        if (person >= 0 && std::fabs(x + 0.5 - person) < 5.5 && y >= 3) v = y < 9 ? 31.0 : 26.5;
+        const double d = std::hypot(x + 0.5 - fire, y - 17.0);
+        if (fire >= 0) v = std::max(v, d < r ? 100.0 : 21.0 + 79.0 * std::exp(-(d - r) / halo));
+        t[y * 32 + x] = static_cast<float>(v);
+      }
+    int fires = 0, people = 0;
+    for (const auto& b : hot_blobs(t, 32, 24, 27.0, 4.0, 50.0)) (b.fire ? fires : people) += b.fire || b.body >= 150;
+    return std::make_pair(fires, people);
+  };
+  EXPECT_EQ(shot(10, -1, 0, 1), std::make_pair(0, 1));
+  EXPECT_EQ(shot(-1, 24, 2, 1), std::make_pair(1, 0));
+  EXPECT_EQ(shot(-1, 22, 5, 3), std::make_pair(1, 0));   // 둘레까지 데운 큰 불
+  EXPECT_EQ(shot(8, 26, 2, 1), std::make_pair(1, 1));    // 떨어짐
+  EXPECT_EQ(shot(12, 20, 2, 1), std::make_pair(1, 1));   // 붙어 보임
+}
+// 센서의 바둑판무늬(±1 °C)에도 몸이 한 덩어리로 남음
+TEST(SmokeSearch, CheckerNoiseKeepsBodyWhole) {
+  std::vector<float> t(32 * 24);
+  for (int y = 0; y < 24; ++y)
+    for (int x = 0; x < 32; ++x) {
+      const bool body = x >= 8 && x < 20 && y >= 6;
+      t[y * 32 + x] = (body ? (y < 10 ? 30.0f : 24.6f) : 21.0f) + ((x + y) % 2 ? 1.0f : -1.0f);
+    }
+  const auto b = hot_blobs(t, 32, 24, 27.0, 3.0, 40.0);
+  ASSERT_EQ(b.size(), 1u);
+  EXPECT_FALSE(b[0].fire);
+  EXPECT_GT(b[0].body, 150);
+}
 TEST(SmokeSearch, AnnounceOncePerPlace) {
   AnnounceTimer a(10.0, 1.5);
   EXPECT_FALSE(a.people(0, 0.0, 0, 0));

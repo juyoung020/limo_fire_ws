@@ -299,6 +299,11 @@ pub struct DisplayCfg {
     /// range·temperature·pose_array: 센서 값 글에 넣을 이름 (비면 안 넣음)
     #[serde(default)]
     pub label: String,
+    /// pose_array: 센서 표적(레이더) — 0 보다 크면 화살 대신 시야 부채꼴(전체 각, 도 · view_m 까지)과 센서에서 잇는 선·점·"이름 거리 m" 로 그림
+    #[serde(default)]
+    pub fov_deg: f32,
+    #[serde(default)]
+    pub view_m: f32,
     /// image: 이 토픽(이미 그려 낸 결과 영상)이 fallback_after_s 넘게 안 오면 대신 볼 영상 (카메라 원본 압축).
     /// 그때에만 구독한다 — 구독자가 있으면 카메라 드라이버가 장마다 JPEG 을 만들기 때문
     #[serde(default)]

@@ -60,6 +60,13 @@ recorder:
       - /smoke_mode/map         # 초음파로 더한 갱신 지도 (바뀔 때 1 s 마다)
       - /amcl_pose              # 저장 지도 모드의 평상시 자세
       - /smoke_slam_handover/slam_pose   # 지도 만들기 모드의 평상시 자세 (Cartographer)
+      - /radar/targets          # 연기 속 수색이 사람을 잘못 세는 까닭을 가르려고 (2026-12-16 — 빈 미로에서 5 명인데 레이더·열화상이 녹화에 없었음)
+      - /thermal/image          # 32×24, 약 4 Hz
+      - /smoke_search/status
+      - /smoke_search/state
+      - /smoke_search/people
+      - /smoke_search/people_sensor
+      - /smoke_search/markers
       - /smoke_slam_handover/status
       - /smoke_slam_handover/state
       # 발사대 (ESP32 다리 레버 상태 · 조준 노드 상태·점검·후보 · 불 관측)

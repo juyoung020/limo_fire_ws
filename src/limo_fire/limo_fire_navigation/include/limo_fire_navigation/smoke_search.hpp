@@ -186,6 +186,32 @@ class SearchBoard {
     return false;
   }
 
+  // 센서에서 표적까지 사이에 지도의 벽·물체가 있고, 표적이 그보다 slack 넘게 뒤인가 (레이더는 얇은 호스를 뚫고 뒤쪽 것도 찍는다).
+  // 벽 앞면에 붙은 사람과 지도에 물체로 들어간 사람은 slack 안이라 남는다
+  bool behind_wall(const Pose2& eye, double x, double y, double slack) const {
+    const double d = std::hypot(x - eye.x, y - eye.y);
+    if (d <= slack) return false;
+    return cast(g_, eye.x, eye.y, std::atan2(y - eye.y, x - eye.x), 0.1, d - slack, -1.0) >= 0.0;
+  }
+
+  // (x, y) 를 열화상으로 확인하러 설 자리: 지금 갈 수 있고, lo ~ hi m 떨어졌고, 사이에 벽이 없는 칸 중 길이 짧고 want m 에 가까운 곳. yaw 는 (x, y) 쪽
+  std::optional<Pose2> stand_near(double x, double y, double lo, double hi, double want, double slack) const {
+    std::optional<Pose2> best;
+    double low = std::numeric_limits<double>::infinity();
+    for (size_t i = 0; i < reach_.size(); ++i) {
+      if (!std::isfinite(reach_[i]) || clear_[i] < p_.clearance) continue;
+      const auto [cx, cy] = center(static_cast<long>(i));
+      const double d = std::hypot(x - cx, y - cy);
+      if (d < lo || d > hi) continue;
+      const double cost = reach_[i] + 2.0 * std::fabs(d - want);
+      if (cost >= low) continue;
+      const Pose2 p{cx, cy, std::atan2(y - cy, x - cx)};
+      if (behind_wall(p, x, y, slack)) continue;
+      low = cost, best = p;
+    }
+    return best;
+  }
+
   std::pair<double, double> center(long i) const {
     const double lx = (i % g_.width + 0.5) * g_.resolution, ly = (i / g_.width + 0.5) * g_.resolution;
     const double c = std::cos(g_.origin_yaw), s = std::sin(g_.origin_yaw);
@@ -298,52 +324,93 @@ class SearchBoard {
   }
 };
 
-// 열화상 한 장에서 뜨거운 덩어리(core °C 이상, 4 방향으로 이어짐). body = 그 덩어리를 품은 "바탕보다 over °C 높은" 덩어리의 화소 수 —
-// 얼굴만 세면 몸을 돌린 각도에 따라 거리와 상관없이 크기가 바뀌어, 옷 입은 몸까지 센 이 값으로 가까운지를 본다.
+// 열화상이 본 방향(ray)과 레이더 자리 (x, y) 가 같은 사람인가: 방향 차 0.25 rad 안, 또는 near 안에서 옆으로 벗어난 거리 side 안.
+// 가까이서는 레이더 자리가 0.5 m 만 틀려도 30° 넘게 벌어지므로 각도만 보면 놓친다
+inline bool same_person(const Pose2& ray, double x, double y, double near, double side) {
+  const double d = std::hypot(x - ray.x, y - ray.y), off = std::fabs(std::remainder(std::atan2(y - ray.y, x - ray.x) - ray.yaw, 2 * M_PI));
+  return off < 0.25 || (d < near && off < 0.5 * M_PI && d * std::sin(off) < side);
+}
+
+// 열화상 한 장에서 불과 사람 후보. 불 = fire °C 이상으로 이어진 덩어리.
+// 사람 후보 = 불과 그 둘레를 뺀 나머지에서, 바탕보다 over °C 높게 이어진 덩어리(몸) 중 core °C 이상인 화소(살)가 있는 것. 몸 하나에 하나만 나온다.
+//   불에 붙어 보이는 사람이 불 덩어리에 먹히지 않고, 불 크기가 몸 크기에 더해지지 않게 한다.
+//   빼는 둘레: kSkinMax °C 를 넘는 화소(사람 살보다 뜨거움)에서 그 덩어리 반지름만큼(적어도 2 화소) — 불이 데운 곳·번진 빛이 사람 온도로 보이는 띠.
+// body = 몸 화소 수. 얼굴만 세면 몸을 돌린 각도에 따라 거리와 상관없이 크기가 바뀌어, 옷 입은 몸까지 센 이 값으로 가까운지를 본다.
 // 바탕 = 화면에서 시원한 쪽 20 % 값 (가운데값은 사람이 화면 반을 채우면 사람 온도가 된다)
 struct HotBlob {
+  bool fire;
   double col;   // 가운데 열 (화소, 왼쪽 끝 0)
   double top;   // 최고 °C
   int px, body;
 };
-inline std::vector<HotBlob> hot_blobs(const std::vector<float>& t, int w, int h, double core, double over) {
+inline std::vector<HotBlob> hot_blobs(const std::vector<float>& t, int w, int h, double core, double over, double fire) {
+  constexpr double kSkinMax = 42.0;
   std::vector<HotBlob> out;
   if (w <= 0 || h <= 0 || t.size() != static_cast<size_t>(w) * h) return out;
-  std::vector<float> s = t;
+  // 몸은 1-2-1 로 고른 영상에서 봄: 센서가 화소를 바둑판으로 번갈아 읽어 0.5 ~ 2 °C 무늬가 남고, 그대로면 몸이 조각난다 (2026-12-16 실물). 불 · 살 온도는 원래 값
+  std::vector<float> even(t.size());
+  for (int y = 0; y < h; ++y)
+    for (int x = 0; x < w; ++x) {
+      float sum = 0.f, n = 0.f;
+      for (int dy = -1; dy <= 1; ++dy)
+        for (int dx = -1; dx <= 1; ++dx) {
+          if (x + dx < 0 || x + dx >= w || y + dy < 0 || y + dy >= h) continue;
+          const float k = (dx ? 1.f : 2.f) * (dy ? 1.f : 2.f);
+          sum += k * t[static_cast<size_t>(y + dy) * w + x + dx], n += k;
+        }
+      even[static_cast<size_t>(y) * w + x] = sum / n;
+    }
+  std::vector<float> s = even;
   std::nth_element(s.begin(), s.begin() + s.size() / 5, s.end());
   const double cool = s[s.size() / 5] + over;
-  const auto flood = [&](std::vector<int>& id, double th, const auto& each) {   // 덩어리마다 each(화소들, 번호)
-    id.assign(t.size(), -1);
-    int n = 0;
+  // 조건에 맞는 화소가 4 방향으로 이어진 덩어리들
+  const auto flood = [&](const auto& in) {
+    std::vector<std::vector<size_t>> blobs;
+    std::vector<char> done(t.size(), 0);
     for (size_t i = 0; i < t.size(); ++i) {
-      if (id[i] >= 0 || !(t[i] >= th)) continue;
+      if (done[i] || !in(i)) continue;
       std::vector<size_t> st{i}, blob;
-      id[i] = n;
+      done[i] = 1;
       while (!st.empty()) {
         const size_t k = st.back();
         st.pop_back();
         blob.push_back(k);
         const int x = static_cast<int>(k) % w, y = static_cast<int>(k) / w;
         const auto push = [&](size_t j) {
-          if (id[j] < 0 && t[j] >= th) id[j] = n, st.push_back(j);
+          if (!done[j] && in(j)) done[j] = 1, st.push_back(j);
         };
         if (x > 0) push(k - 1);
         if (x + 1 < w) push(k + 1);
         if (y > 0) push(k - w);
         if (y + 1 < h) push(k + w);
       }
-      each(blob);
-      ++n;
+      blobs.push_back(std::move(blob));
     }
+    return blobs;
   };
-  std::vector<int> body_id, id;
-  std::vector<int> body_px;
-  flood(body_id, cool, [&](const std::vector<size_t>& b) { body_px.push_back(static_cast<int>(b.size())); });
-  flood(id, std::max(core, cool), [&](const std::vector<size_t>& b) {
-    HotBlob o{0.0, -1e9, static_cast<int>(b.size()), body_px[body_id[b.front()]]};
-    for (const size_t k : b) o.col += (static_cast<int>(k) % w + 0.5) / b.size(), o.top = std::max<double>(o.top, t[k]);
+  const auto make = [&](bool is_fire, const std::vector<size_t>& px, size_t body) {
+    HotBlob o{is_fire, 0.0, -1e9, static_cast<int>(px.size()), static_cast<int>(body)};
+    for (const size_t k : px) o.col += (static_cast<int>(k) % w + 0.5) / px.size(), o.top = std::max<double>(o.top, t[k]);
     out.push_back(o);
-  });
+  };
+  for (const auto& b : flood([&](size_t i) { return t[i] >= fire; })) make(true, b, b.size());
+  std::vector<char> skip(t.size(), 0);
+  for (const auto& b : flood([&](size_t i) { return t[i] > std::min(kSkinMax, fire); })) {
+    const double r = std::max(2.0, std::sqrt(b.size() / M_PI));
+    const int n = static_cast<int>(std::ceil(r));
+    for (const size_t k : b)
+      for (int dy = -n; dy <= n; ++dy)
+        for (int dx = -n; dx <= n; ++dx) {
+          const int x = static_cast<int>(k) % w + dx, y = static_cast<int>(k) / w + dy;
+          if (x >= 0 && x < w && y >= 0 && y < h && dx * dx + dy * dy <= r * r) skip[static_cast<size_t>(y) * w + x] = 1;
+        }
+  }
+  for (const auto& b : flood([&](size_t i) { return !skip[i] && even[i] >= cool; })) {
+    std::vector<size_t> skin;
+    for (const size_t k : b)
+      if (t[k] >= core) skin.push_back(k);
+    if (!skin.empty()) make(false, skin, b.size());
+  }
   return out;
 }
 

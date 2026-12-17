@@ -51,7 +51,7 @@
   </joint>
   <link name="radar_link"/>
   <joint name="radar_joint" type="fixed">
-    <origin xyz="0.12 0 0.14" rpy="0 0 0"/>
+    <origin xyz="0.12 0 0.14" rpy="0 0 0.14"/>  <!-- 왼쪽으로 8°: 사람 자리를 카메라와 맞춰 잼, 10 자리 중앙값 −7.8° · sd 3.7° (2026-12-16) -->
     <parent link="base_link"/>
     <child link="radar_link"/>
   </joint>

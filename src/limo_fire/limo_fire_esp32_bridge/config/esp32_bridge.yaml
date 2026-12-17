@@ -27,6 +27,7 @@ esp32_bridge:
       thermal_stale_s: 5.0       # 모듈 온도가 이 시간(s) 넘게 안 오면 고정 기온으로 물러나고 /diagnostics WARN
     thermal:
       frame_id: thermal_link     # 장착 자리는 URDF (limo_fire_description). /thermal/image = 32FC1 (°C), /thermal/max = sensor_msgs/Temperature
+      rotate_180: true           # 모듈을 거꾸로 달아 영상을 180° 돌려 냄 (2026-12-16 카메라와 맞춰 봄). 바로 달면 false — 틀리면 왼쪽 사람을 오른쪽으로 봄
     radar:
       frame_id: radar_link       # /radar/targets (PoseArray, REP-103 m)
     launcher:

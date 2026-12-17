@@ -3,7 +3,9 @@
 //   벽 선(sonar_lines.hpp)으로 펴서 지도 전체에서 후보를 찾고, 후보마다 빔 모델로 다시 맞춰(spin_beam_locate) 가장 잘 맞는 자세를
 //   /initialpose 로 준다. 켜기 직전 라이다 위치는 안 본다(hough.use_prior: false) — 다른 자리도 비슷하게 맞으면 출발하지 않는다
 //   (한 바퀴 뒤 smoke_mode 가 스스로 찾은 자세는 이걸로 덮는다). 그다음 Nav2 로 경유지마다 가서, 안 본 쪽으로 서서 멈춘 동안 사람을 센다.
-// 사람 = 멈춰 있을 때 레이더에 같은 자리로 여러 번 잡힌, 지도 안쪽 바닥의 표적 (달리는 동안은 벽도 움직이는 것으로 잡혀 안 셈).
+// 사람 = 레이더가 찾고 열화상이 확인한 것. 레이더 후보 = 멈춰 있을 때 같은 자리로 여러 번 잡힌, 지도 안쪽 바닥의 표적 (달리는 동안은 벽도 움직이는 것으로 잡혀 안 셈).
+//   레이더는 멈춘 사람과 상자를 구별 못 하므로(2026-12-16 실물: 빈 미로에서 5 명) 후보 앞 radar.check_dist 로 가서 그쪽을 보고, 열화상에 몸이 보이면 사람, 안 보이면 사람 아님.
+//   radar.verify false 거나 열화상이 안 들어오면 확인 없이 레이더 후보를 바로 사람으로 센다.
 //   레이더가 radar.timeout_s 넘게 안 들어오면 그동안은 열화상으로 센다(달리는 동안에도). radar.back_s 동안 다시 이어서 들어오면 레이더로 돌아간다.
 //   어느 쪽으로 찾은 사람이든 수색이 끝날 때까지 남는다. 지금 무엇을 쓰는지는 smoke_search/people_sensor (뷰어가 보임).
 // 시작: smoke_search/set true 로 예약하고 연기 모드를 켬 (임무 BT SearchSmokeZone 이 이렇게 함). 예약 없이 켠 연기 모드에서는 안 움직인다 (auto_start: true 면 늘 시작).
@@ -66,14 +68,19 @@ class SmokeSearch : public rclcpp::Node {
     radar_settle_ = declare_parameter<double>("radar.settle", 0.5);
     radar_merge_ = declare_parameter<double>("radar.merge", 0.6);
     radar_margin_ = declare_parameter<double>("radar.wall_margin", 0.1);
+    radar_slack_ = declare_parameter<double>("radar.wall_slack", 0.35);
+    verify_ = declare_parameter<bool>("radar.verify", true);
+    check_dist_ = declare_parameter<double>("radar.check_dist", 0.9);
+    check_side_ = declare_parameter<double>("radar.check_side", 0.6);
+    check_max_ = declare_parameter<int>("radar.check_max", 6);
     fov_ = declare_parameter<double>("thermal_fov_deg", 55.0) * M_PI / 180;
     view_ = declare_parameter<double>("thermal_view", 3.0);
     thermal_seen_ = declare_parameter<double>("thermal_seen", 1.2);
     board_ = SearchBoard(sp);
     mirror_ = declare_parameter<bool>("thermal_mirror", false);
-    fire_c_ = declare_parameter<double>("fire_c", 50.0);
+    fire_c_ = declare_parameter<double>("fire_c", 40.0);
     person_c_ = declare_parameter<double>("person_c", 27.0);
-    person_over_ = declare_parameter<double>("person_over", 4.0);
+    person_over_ = declare_parameter<double>("person_over", 3.0);
     blob_px_ = declare_parameter<int>("blob_px", 4);
     body_px_ = declare_parameter<int>("body_px", 0);
     confirm_ = declare_parameter<int>("confirm_frames", 4);
@@ -184,12 +191,16 @@ class SmokeSearch : public rclcpp::Node {
     Pose2 ray;       // 마지막으로 본 카메라 자리와 방향
     int alone = 0;   // 그중 레이더가 안 들어올 때 본 장 수 — 이것이 confirm_frames 를 채워야 사람으로 셈
   };
+  enum class Check { kWait, kNow, kNo };   // 확인 기다림 · 확인하러 가는 중이거나 보는 중 · 가 봤는데 체온이 없음
   struct Person {   // 레이더
     double x, y;
     int hits;      // 이번 경유지에서 잡힌 장 수
-    bool sure;
+    bool sure;     // 레이더에 confirm_frames 만큼 잡힌 후보
     double temp;   // 같은 방향 열화상 최고 온도, 없으면 0
     bool near = false;   // announce.radar_within 안에서 잡힌 적 있음 — 방송할 사람
+    int warm = 0;        // 가까이서 같은 방향에 몸 크기 체온이 보인 열화상 장 수
+    bool person = false; // 사람으로 셈 (열화상이 확인함, 또는 확인 없이 셈)
+    Check check = Check::kWait;
   };
 
   static double yaw_of(const geometry_msgs::msg::TransformStamped& t) { return tf2::getYaw(t.transform.rotation); }
@@ -306,7 +317,11 @@ class SmokeSearch : public rclcpp::Node {
       fail_goal("너무 오래 걸림");
     } else if (phase_ == Phase::kDwell) {
       if (looking() && (radar_.ok() || thermal_ok())) board_.mark(*eye);   // 아무 센서도 안 들어오면 본 것이 아님
-      if (since(phase_t_) > dwell_s_ && !holding()) phase_ = Phase::kPick;   // 방송하는 동안은 사람 곁에 머묾
+      const Person* c = checking();
+      if (((c && c->person) || since(phase_t_) > dwell_s_) && !holding()) {   // 방송하는 동안은 사람 곁에 머묾
+        end_check("체온이 안 보임");
+        phase_ = Phase::kPick;
+      }
     } else if (phase_ == Phase::kPick && !holding()) {   // 방송이 끝나야 출발
       pick(*rp);
     }
@@ -427,6 +442,7 @@ class SmokeSearch : public rclcpp::Node {
     sigma_ = 0.0;
     hots_.clear();
     people_.clear();
+    checks_ = 0;
     route_ = {};
     next_ = 0;
     fails_ = visits_ = 0;
@@ -447,15 +463,63 @@ class SmokeSearch : public rclcpp::Node {
   }
 
   void pick(const Pose2& rp) {
-    if (next_ >= route_.stops.size()) return finish("경유지를 다 돎", visits_ > 0);
     if (!nav_->action_server_is_ready()) return finish("Nav2 가 없음");
     board_.update_reach(rp.x, rp.y);
+    if (pick_check(rp)) return;
+    if (next_ >= route_.stops.size()) return finish("경유지를 다 돎", visits_ > 0);
     goal_ = route_.stops[next_++];
     if (!board_.reachable(goal_.x, goal_.y)) {
       RCLCPP_WARN(get_logger(), "경유지 %zu (%.2f, %.2f) 건너뜀: 지금 지도에서 길이 막힘", next_, goal_.x, goal_.y);
       return;
     }
     goal_.yaw = board_.look(goal_.x, goal_.y);
+    char b[120];
+    std::snprintf(b, sizeof(b), "%zu/%zu 번째 경유지로 (%.2f, %.2f) %.0f°", next_, route_.stops.size(), goal_.x, goal_.y, goal_.yaw * 180 / M_PI);
+    drive(b);
+  }
+
+  Person* checking() {
+    for (auto& p : people_)
+      if (p.check == Check::kNow) return &p;
+    return nullptr;
+  }
+  // 확인을 끝냄: 그동안 사람으로 세지 않았으면 사람 아님 (나중에 지나가다 체온이 보이면 그때 셈)
+  void end_check(const char* why) {
+    Person* p = checking();
+    if (!p) return;
+    p->check = p->person ? Check::kWait : Check::kNo;
+    if (!p->person) RCLCPP_INFO(get_logger(), "사람 아님 (%s): 레이더 후보 (%.2f, %.2f)", why, p->x, p->y);
+  }
+  // 사람으로 셈
+  void accept(Person& p, const char* how) {
+    p.person = true;
+    RCLCPP_WARN(get_logger(), "사람 찾음 (%s): (%.2f, %.2f)", how, p.x, p.y);
+    publish_people();
+  }
+  // 아직 확인 안 한 레이더 후보가 있으면 가까운 것부터 그 앞으로 감
+  bool pick_check(const Pose2& rp) {
+    if (!verify_ || !thermal_ok()) return false;
+    for (;;) {
+      Person* best = nullptr;
+      for (auto& p : people_)
+        if (p.sure && !p.person && p.check == Check::kWait && (!best || std::hypot(p.x - rp.x, p.y - rp.y) < std::hypot(best->x - rp.x, best->y - rp.y))) best = &p;
+      if (!best || checks_ >= check_max_) return false;
+      const auto at = board_.stand_near(best->x, best->y, 0.6, thermal_seen_, check_dist_, radar_slack_);
+      best->check = Check::kNow;
+      if (!at) {
+        end_check("확인하러 설 자리가 없음");
+        continue;
+      }
+      ++checks_;
+      goal_ = *at;
+      char b[120];
+      std::snprintf(b, sizeof(b), "레이더 후보 (%.2f, %.2f) 를 열화상으로 확인하러 감", best->x, best->y);
+      drive(b);
+      return true;
+    }
+  }
+
+  void drive(const char* what) {
     Nav::Goal goal;
     goal.pose.header.frame_id = "map";
     goal.pose.header.stamp = now();
@@ -475,23 +539,27 @@ class SmokeSearch : public rclcpp::Node {
       handle_.reset();
       if (r.code != rclcpp_action::ResultCode::SUCCEEDED) return fail_goal("못 감");
       fails_ = 0;
-      ++visits_;
+      const bool check = checking() != nullptr;
+      if (!check) ++visits_;
       phase_ = Phase::kDwell;
       phase_t_ = now();
       dwell_again_ = false;
       people_.erase(std::remove_if(people_.begin(), people_.end(), [](const Person& p) { return !p.sure; }), people_.end());
       for (auto& p : people_) p.hits = 0;
-      say(progress("멈춰서 살펴보는 중"));
+      say(progress(check ? "레이더 후보를 열화상으로 확인하는 중" : "멈춰서 살펴보는 중"));
     };
     phase_ = Phase::kDrive;
     phase_t_ = now();
     nav_->async_send_goal(goal, o);
-    char b[120];
-    std::snprintf(b, sizeof(b), "%zu/%zu 번째 경유지로 (%.2f, %.2f) %.0f°", next_, route_.stops.size(), goal_.x, goal_.y, goal_.yaw * 180 / M_PI);
-    say(progress(b));
+    say(progress(what));
   }
 
   void fail_goal(const char* why) {
+    if (checking()) {   // 후보 앞까지 못 감 — 경유지 실패로는 안 침
+      end_check(why);
+      phase_ = Phase::kPick;
+      return;
+    }
     RCLCPP_WARN(get_logger(), "경유지 (%.2f, %.2f) 건너뜀: %s", goal_.x, goal_.y, why);
     if (++fails_ >= 4) return finish("목표를 이어서 4 번 못 감");
     phase_ = Phase::kPick;
@@ -537,7 +605,7 @@ class SmokeSearch : public rclcpp::Node {
   std::vector<Pose2> people() const {
     std::vector<Pose2> out;
     for (const auto& p : people_)
-      if (p.sure) out.push_back({p.x, p.y, 0.0});
+      if (p.person) out.push_back({p.x, p.y, 0.0});
     for (const auto& h : hots_)
       if (counted(h)) out.push_back({h.x, h.y, 0.0});
     return out;
@@ -546,7 +614,7 @@ class SmokeSearch : public rclcpp::Node {
   bool counted(const Hot& h) const { return !h.fire && h.alone >= confirm_; }
   // 방송할 만큼 가까이서 찾은 사람 수
   size_t near_people() const {
-    return std::count_if(people_.begin(), people_.end(), [](const Person& p) { return p.sure && p.near; }) +
+    return std::count_if(people_.begin(), people_.end(), [](const Person& p) { return p.person && p.near; }) +
            std::count_if(hots_.begin(), hots_.end(), [this](const Hot& h) { return counted(h); });
   }
   std::string progress(const std::string& s) const {
@@ -554,9 +622,11 @@ class SmokeSearch : public rclcpp::Node {
     for (const auto& h : hots_)
       if (h.hits >= confirm_ && !counted(h)) (h.fire ? f : p) += 1;
     char b[300];
-    std::snprintf(b, sizeof(b), "%s · 들른 경유지 %d/%zu · 본 바닥 %.0f %% · 사람 %zu · 불 %d", s.c_str(), visits_, route_.stops.size(), 100 * board_.ratio(), people().size(), f);
+    std::snprintf(b, sizeof(b), "%s · 들른 경유지 %d/%zu · 본 바닥 %.0f %% · 사람 %zu · 불 %s", s.c_str(), visits_, route_.stops.size(), 100 * board_.ratio(), people().size(), f ? "있음" : "없음");   // 열화상은 거리를 몰라 같은 불을 여러 자리로 봄 — 개수는 안 적음
     std::string o = b;
     if (p) o += " · 열화상에만 " + std::to_string(p);
+    const auto wait = std::count_if(people_.begin(), people_.end(), [](const Person& q) { return q.sure && !q.person && q.check != Check::kNo; });
+    if (wait) o += " · 확인할 레이더 후보 " + std::to_string(wait);
     if (!radar_.ok() && !thermal_ok()) o += " (레이더·열화상이 둘 다 안 들어옴 — 사람을 못 찾음)";
     else if (radar_on_ && !radar_.ok()) o += " (레이더가 안 들어옴 — 열화상으로 사람을 찾음)";
     else if (!thermal_ok()) o += " (열화상 영상이 안 들어옴)";
@@ -575,7 +645,8 @@ class SmokeSearch : public rclcpp::Node {
     if (!announce_stop_) return say(progress("사람 찾음 — 가면서 대피 안내 방송"));
     if (phase_ == Phase::kDrive) {   // 달리던 중: 바로 서고, 방송 뒤 같은 경유지로 다시
       cancel_goal();
-      --next_;
+      if (checking()) end_check("");
+      else --next_;
       phase_ = Phase::kPick;
     }
     say(progress("사람 찾음 — 멈춰서 대피 안내 방송"));
@@ -616,7 +687,7 @@ class SmokeSearch : public rclcpp::Node {
       const double dist = std::hypot(q.position.x, q.position.y);
       if (dist > radar_view_) continue;
       const Pose2 t = compose(*eye, Pose2{q.position.x, q.position.y, 0.0});
-      if (!board_.on_floor(t.x, t.y, radar_margin_)) continue;   // 벽 밖
+      if (!board_.on_floor(t.x, t.y, radar_margin_) || board_.behind_wall(*eye, t.x, t.y, radar_slack_)) continue;   // 벽 밖 · 벽 너머
       size_t best = people_.size();
       double gap = radar_merge_;
       for (size_t i = 0; i < people_.size(); ++i) {
@@ -638,13 +709,17 @@ class SmokeSearch : public rclcpp::Node {
       if (!p.sure && p.hits >= radar_frames_) {
         p.sure = true;
         for (size_t i = hots_.size(); i-- > 0;)   // 레이더보다 먼저 열화상에 잡힌 같은 사람
-          if (!hots_[i].fire && std::hypot(p.x - hots_[i].ray.x, p.y - hots_[i].ray.y) < view_ && along(hots_[i].ray, p.x, p.y)) {
+          if (!hots_[i].fire && std::hypot(p.x - hots_[i].ray.x, p.y - hots_[i].ray.y) < (verify_ ? warm_range() : view_) && along(hots_[i].ray, p.x, p.y)) {
             p.temp = std::max(p.temp, hots_[i].temp);
+            p.warm += hots_[i].hits;
             hots_.erase(hots_.begin() + static_cast<long>(i));
           }
-        RCLCPP_WARN(get_logger(), "사람 찾음 (레이더): (%.2f, %.2f)", p.x, p.y);
-        publish_people();
-      } else if (came && p.sure) {
+        if (verify_ && p.warm >= confirm_) p.near = true;
+        if (!verify_) accept(p, "레이더");
+        else if (p.warm >= confirm_) accept(p, "레이더 + 열화상");
+        else if (!thermal_ok()) accept(p, "레이더, 열화상이 안 들어와 확인 못 함");
+        else RCLCPP_INFO(get_logger(), "레이더 후보: (%.2f, %.2f) — 열화상으로 확인할 것", p.x, p.y);
+      } else if (came && p.person) {
         publish_people();
       }
     }
@@ -659,8 +734,8 @@ class SmokeSearch : public rclcpp::Node {
     if (!cam) return;
     std::vector<float> t(n);
     std::memcpy(t.data(), m.data.data(), n * 4);
-    for (const auto& b : hot_blobs(t, static_cast<int>(m.width), static_cast<int>(m.height), person_c_, person_over_)) {
-      const bool fire = b.top >= fire_c_;
+    for (const auto& b : hot_blobs(t, static_cast<int>(m.width), static_cast<int>(m.height), person_c_, person_over_, fire_c_)) {
+      const bool fire = b.fire;
       if (b.px < (fire ? 1 : blob_px_) || (!fire && b.body < body_px_)) continue;   // 몸이 작게 보이면 먼 사람 — 안 셈
       const double top = b.top;
       double f = 0.5 - b.col / m.width;   // 왼쪽 +
@@ -671,22 +746,40 @@ class SmokeSearch : public rclcpp::Node {
       add_hot(fire, cam->x + r * std::cos(a), cam->y + r * std::sin(a), top, {cam->x, cam->y, a});
     }
   }
+  // 열화상에 body_px 를 넘게 보이는 사람이 있을 거리 (자세·레이더 오차 0.5 m 를 더함)
+  double warm_range() const { return thermal_seen_ + 0.5; }
+  // 레이더 후보와 같은 방향에 가까운 사람 크기의 체온: 그 후보를 사람으로 확인. 앞뒤로 겹친 후보 중에는 확인하러 온 것 → 가까운 것 하나만
+  bool confirm(const Pose2& cam, double bearing, double temp) {
+    Person* best = nullptr;
+    double low = 1e9;
+    for (auto& p : people_) {
+      if (!p.sure || p.person) continue;
+      const double d = std::hypot(p.x - cam.x, p.y - cam.y);
+      if (d > warm_range() || !along({cam.x, cam.y, bearing}, p.x, p.y)) continue;
+      const double rank = d - (p.check == Check::kNow ? 10.0 : 0.0);
+      if (rank < low) low = rank, best = &p;
+    }
+    if (!best) return false;
+    best->temp = std::max(best->temp, temp);
+    if (++best->warm < confirm_) return true;
+    best->near = true;
+    accept(*best, "레이더 + 열화상");
+    return true;
+  }
   // 레이더로 찾은 사람과 같은 방향이면 그 사람의 온도로 (열화상은 거리를 몰라 벽 앞 자리로 잡힌다 — 두 번 세지 않게)
   bool same_as_radar(const Pose2& cam, double bearing, double range, double temp) {
     bool same = false, came = false;
     for (auto& p : people_) {
-      if (!p.sure || std::hypot(p.x - cam.x, p.y - cam.y) > range + 0.5 || !along({cam.x, cam.y, bearing}, p.x, p.y)) continue;
+      if (!p.person || std::hypot(p.x - cam.x, p.y - cam.y) > range + 0.5 || !along({cam.x, cam.y, bearing}, p.x, p.y)) continue;
       p.temp = std::max(p.temp, temp);
       came |= !radar_.ok() && !p.near;   // body_px 를 넘게 크게 보임 = 가까움
       if (!radar_.ok()) p.near = true;
       same = true;
     }
     if (came) publish_people();
-    return same;
+    return same || confirm(cam, bearing, temp);
   }
-  static bool along(const Pose2& ray, double x, double y) {
-    return std::fabs(std::remainder(std::atan2(y - ray.y, x - ray.x) - ray.yaw, 2 * M_PI)) < 0.25;
-  }
+  bool along(const Pose2& ray, double x, double y) const { return same_person(ray, x, y, warm_range(), check_side_); }
   void add_hot(bool fire, double x, double y, double temp, const Pose2& ray) {
     for (auto& h : hots_)
       if (h.fire == fire && std::hypot(h.x - x, h.y - y) < 0.8) {
@@ -770,6 +863,13 @@ class SmokeSearch : public rclcpp::Node {
     char b[60];
     for (const auto& p : people_) {
       if (!p.sure) continue;
+      if (!p.person) {   // 회색 글만: 확인 전 "레이더 후보", 가 봤는데 체온이 없으면 "사람 아님"
+        Marker t = marker("label", id++, Marker::TEXT_VIEW_FACING, 0.15, 0.45f, 0.45f, 0.45f, 1.0f);
+        t.pose.position.x = p.x, t.pose.position.y = p.y;
+        t.text = p.check == Check::kNo ? "사람 아님" : "레이더 후보";
+        out.markers.push_back(t);
+        continue;
+      }
       if (p.temp > 0) std::snprintf(b, sizeof(b), "사람 %.0f°C", p.temp);
       else std::snprintf(b, sizeof(b), "사람");
       found(false, p.x, p.y, b);
@@ -793,8 +893,9 @@ class SmokeSearch : public rclcpp::Node {
   bool use_prior_;
   bool auto_start_, explore_, mirror_, turning_ = false, smoke_ = false, heard_active_ = false, rc_auto_ = false, rc_required_ = true, armed_ = false, localizing_ = false;
   double fov_, view_, fire_c_, person_c_, person_over_, dwell_s_, total_s_, goal_s_, max_sigma_, max_shift_, max_turn_, min_ratio_, max_cost_, echo_max_, stamp_off_, imu_scale_, free_margin_;
-  double radar_fov_, radar_view_, radar_settle_, radar_merge_, radar_margin_, thermal_seen_, announce_radar_;
-  int radar_frames_;
+  double radar_fov_, radar_view_, radar_settle_, radar_merge_, radar_margin_, radar_slack_, check_dist_, check_side_, thermal_seen_, announce_radar_;
+  bool verify_ = true;
+  int radar_frames_, check_max_, checks_ = 0;
   int blob_px_, body_px_, confirm_, auto_button_, auto_value_, fails_ = 0, visits_ = 0, goal_id_ = 0;
   double sigma_ = 0.0, last_yaw_ = 0.0, turned_ = 0.0, conv_yaw_ = 0.0, conv_turn_ = 0.0;
   Phase phase_ = Phase::kIdle;
